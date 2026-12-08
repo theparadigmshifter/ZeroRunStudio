@@ -117,7 +117,7 @@ export interface RoadmapItem {
   title: string;
   detail: string;
   railOrStack: string;
-  status: 'do_now' | 'done' | 'in_progress' | 'planned' | 'parked';
+  status: 'do_now' | 'done' | 'in_progress' | 'paused' | 'planned' | 'parked';
   isCustom?: boolean;
   sortOrder?: number;
   progressPercent?: number;
@@ -130,6 +130,8 @@ export interface RoadmapItem {
   estimatedTokens?: number;
   assignedAgents?: string[];
   turnaroundMode?: 'standard' | 'turbo' | 'blitz';
+  pausedFromStatus?: 'do_now' | 'in_progress';
+  pausedAt?: string;
 }
 
 export type QualityTier = 'draft' | 'standard' | 'cinema';

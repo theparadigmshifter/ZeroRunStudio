@@ -468,6 +468,8 @@ service cloud.firestore {
           'estimatedTokens',
           'assignedAgents',
           'turnaroundMode',
+          'pausedFromStatus',
+          'pausedAt',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -478,7 +480,7 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
         data.detail is string && data.detail.size() <= 600 &&
         data.railOrStack is string && data.railOrStack.size() <= 160 &&
-        data.status is string && data.status in ['do_now', 'done', 'in_progress', 'planned', 'parked'] &&
+        data.status is string && data.status in ['do_now', 'done', 'in_progress', 'paused', 'planned', 'parked'] &&
         data.isCustom is bool &&
         (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 500)) &&
         (!('progressPercent' in data) || (data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100)) &&
@@ -491,6 +493,8 @@ service cloud.firestore {
         (!('estimatedTokens' in data) || (data.estimatedTokens is int && data.estimatedTokens >= 0 && data.estimatedTokens <= 5000000)) &&
         (!('assignedAgents' in data) || (data.assignedAgents is list && data.assignedAgents.size() <= 6 && (data.assignedAgents.size() == 0 || (data.assignedAgents[0] is string && data.assignedAgents[0].size() <= 64)))) &&
         (!('turnaroundMode' in data) || (data.turnaroundMode is string && data.turnaroundMode in ['standard', 'turbo', 'blitz'])) &&
+        (!('pausedFromStatus' in data) || (data.pausedFromStatus is string && data.pausedFromStatus in ['do_now', 'in_progress'])) &&
+        (!('pausedAt' in data) || (data.pausedAt is string && data.pausedAt.size() <= 40)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -732,6 +736,8 @@ service cloud.firestore {
             'estimatedTokens',
             'assignedAgents',
             'turnaroundMode',
+            'pausedFromStatus',
+            'pausedAt',
             'updatedAt'
           ]) &&
           hasValidParentWorkspace(userId);

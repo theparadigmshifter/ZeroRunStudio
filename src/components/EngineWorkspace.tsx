@@ -10,6 +10,7 @@ import {
   Pencil,
   Play,
   Sparkles,
+  Trash2,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -40,7 +41,7 @@ import { EditableAgentStepInspector } from './EditableAgentStepInspector.tsx';
 import { PostRunVideoReviewPlayer } from './PostRunVideoReviewPlayer.tsx';
 import { ReferenceInputChainCard } from './ReferenceInputChainCard.tsx';
 import { resolveAgentProfile } from '../lib/agentCrew.ts';
-import { runEnginePipelineStreamApi } from '../lib/api.ts';
+import { runEnginePipelineStreamApi, updateRunLifecycleApi } from '../lib/api.ts';
 import {
   DEFAULT_IDEA_MODEL_ID,
   IDEA_MODEL_OPTIONS,
@@ -107,7 +108,7 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
         ? engineDef.presets
         : [`Breaking story in ${engineDef.name}`],
   };
-  const engineRuns = state.runs.filter((r) => r.engineId === engineId);
+  const engineRuns = state.runs.filter((r) => r.engineId === engineId && !r.trashedAt);
   const activeHiredForEngine = (state.config.hiredAgents ?? []).filter(
     (a) => a.active && a.engines.includes(engineId)
   );
@@ -133,6 +134,8 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   const [liveDetail, setLiveDetail] = useState('');
   const [liveLog, setLiveLog] = useState<Array<{ time: string; step: string; detail: string; progress: number }>>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [confirmDeleteRunId, setConfirmDeleteRunId] = useState<string | null>(null);
+  const [deletingRunId, setDeletingRunId] = useState<string | null>(null);
   const [justCompletedRunId, setJustCompletedRunId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'active' | 'start'>('active');
   const [error, setError] = useState<string | null>(null);
@@ -699,19 +702,66 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
                 </span>
               </div>
 
-              {engineRuns.length > 1 && (
-                <select
-                  value={activeRun.id}
-                  onChange={(e) => setSelectedRunId(e.target.value)}
-                  className="rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1 font-mono text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+              <div className="flex flex-wrap items-center gap-2">
+                {engineRuns.length > 1 && (
+                  <select
+                    value={activeRun.id}
+                    onChange={(e) => {
+                      setConfirmDeleteRunId(null);
+                      setSelectedRunId(e.target.value);
+                    }}
+                    className="rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1 font-mono text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+                  >
+                    {engineRuns.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.createdAt.slice(11, 19)} UTC · {r.topicTitle.slice(0, 42)} ({r.status})
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  disabled={deletingRunId === activeRun.id}
+                  onClick={async () => {
+                    if (confirmDeleteRunId !== activeRun.id) {
+                      setConfirmDeleteRunId(activeRun.id);
+                      return;
+                    }
+                    setDeletingRunId(activeRun.id);
+                    try {
+                      const nextState = await updateRunLifecycleApi(activeRun.id, 'trash');
+                      onStateUpdate(nextState);
+                      setConfirmDeleteRunId(null);
+                      const remaining = nextState.runs.filter(
+                        (r) => r.engineId === engineId && !r.trashedAt
+                      );
+                      setSelectedRunId(remaining[0]?.id ?? null);
+                    } finally {
+                      setDeletingRunId(null);
+                    }
+                  }}
+                  onBlur={() => {
+                    if (confirmDeleteRunId === activeRun.id) {
+                      setConfirmDeleteRunId(null);
+                    }
+                  }}
+                  title="Delete this draft (moves to 3-day Trash)"
+                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 ${
+                    confirmDeleteRunId === activeRun.id
+                      ? 'border-red-500 bg-red-600/30 text-red-100'
+                      : 'border-red-500/35 bg-red-950/20 text-red-300 hover:border-red-500/60 hover:bg-red-950/40'
+                  }`}
                 >
-                  {engineRuns.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.createdAt.slice(11, 19)} UTC · {r.topicTitle.slice(0, 42)} ({r.status})
-                    </option>
-                  ))}
-                </select>
-              )}
+                  {deletingRunId === activeRun.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {confirmDeleteRunId === activeRun.id ? 'Confirm Delete' : 'Delete Draft'}
+                  </span>
+                </button>
+              </div>
             </div>
 
             <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">

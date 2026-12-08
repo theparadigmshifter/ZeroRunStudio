@@ -534,7 +534,7 @@ export const ImageIdeasToggleButton: React.FC<{
     type="button"
     onClick={onToggle}
     aria-expanded={open}
-    className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+    className={`inline-flex w-full items-center justify-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
       open
         ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
         : 'border-slate-700 bg-[#0A0E17] text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300'

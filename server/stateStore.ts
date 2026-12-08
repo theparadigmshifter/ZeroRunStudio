@@ -306,6 +306,14 @@ const DEFAULT_ROADMAP_ITEMS = [
     railOrStack: 'Visual Ref: stockcake.com/i/futuristic-control-room_2269326_1403231 · Parallax 3D/WebGL',
     status: 'planned' as const,
   },
+  {
+    id: 'rm-28',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'HR Department · Studio Team & Agent People Operations',
+    detail: 'Dedicated HR hub to manage core and hired studio team members: onboard new specialists, assign departments & engines, review Critic scorecards and workload balance, promote or reassign roles, toggle standby/PTO status, and offboard underperforming personas.',
+    railOrStack: 'HR Roster Hub · Onboarding & Performance Reviews · Role Reassignment & Standby Controls',
+    status: 'planned' as const,
+  },
 ];
 
 const DEFAULT_ROADMAP_ESTIMATES: Record<
@@ -344,6 +352,7 @@ const DEFAULT_ROADMAP_ESTIMATES: Record<
   'rm-25': { estimatedDuration: '4–6 hrs', estimatedTokens: 60000 },
   'rm-26': { estimatedDuration: '4–6 hrs', estimatedTokens: 58000 },
   'rm-27': { estimatedDuration: '2–4 days', estimatedTokens: 140000 },
+  'rm-28': { estimatedDuration: '1–2 days', estimatedTokens: 82000 },
 };
 
 const ENRICHED_DEFAULT_ROADMAP_ITEMS = DEFAULT_ROADMAP_ITEMS.map((item) => {

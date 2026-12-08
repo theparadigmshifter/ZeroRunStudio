@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  ArrowUpDown,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -11,8 +12,12 @@ import {
   Coins,
   Flame,
   Loader2,
+  Pause,
   PauseCircle,
+  Play,
   Plus,
+  RefreshCw,
+  Sparkles,
   Timer,
   Trash2,
   UserPlus,
@@ -85,6 +90,7 @@ const STATUS_CYCLE: Record<RoadmapItem['status'], RoadmapItem['status']> = {
   planned: 'do_now',
   do_now: 'in_progress',
   in_progress: 'done',
+  paused: 'in_progress',
   done: 'planned',
   parked: 'planned',
 };
@@ -93,6 +99,7 @@ const STATUS_LABEL: Record<RoadmapItem['status'], string> = {
   do_now: 'Do Now',
   done: 'Live / Done',
   in_progress: 'In Progress',
+  paused: 'Paused',
   planned: 'Planned',
   parked: 'Parked',
 };
@@ -117,6 +124,25 @@ function formatRelativeChecked(iso?: string): string {
   return `${Math.floor(diffHr / 24)}d ago`;
 }
 
+type RoadmapSortMode = 'manual' | 'best_now' | 'eta_asc' | 'tokens_asc' | 'tokens_desc';
+
+function parseDurationHoursRange(rawDuration: string): [number, number] | null {
+  const normalized = rawDuration.toLowerCase().replace(/–|—/g, '-');
+  const rangeMatch = normalized.match(
+    /(\d+(?:\.\d+)?)\s*(?:-\s*(\d+(?:\.\d+)?))?\s*(min|mins|minute|minutes|hr|hrs|hour|hours|day|days)/
+  );
+  if (!rangeMatch) return null;
+  const lowRaw = Number(rangeMatch[1]);
+  const highRaw = rangeMatch[2] ? Number(rangeMatch[2]) : lowRaw;
+  const unit = rangeMatch[3];
+  const unitToHours = unit.startsWith('day')
+    ? 8
+    : unit.startsWith('hr') || unit.startsWith('hour')
+      ? 1
+      : 1 / 60;
+  return [lowRaw * unitToHours, highRaw * unitToHours];
+}
+
 function computeBoostedMetrics(
   baseDuration: string,
   baseTokens: number,
@@ -124,6 +150,7 @@ function computeBoostedMetrics(
   delegatedCount: number
 ): {
   effectiveDuration: string;
+  effectiveHours: number;
   effectiveTokens: number;
   speedFactor: number;
   isAccelerated: boolean;
@@ -136,34 +163,35 @@ function computeBoostedMetrics(
   const effectiveTokens = Math.round(baseTokens * preset.tokenMultiplier * agentTokenFactor);
   const isAccelerated = totalSpeed > 1.05;
 
+  const parsedRange = parseDurationHoursRange(baseDuration);
+  const baseMidHours = parsedRange
+    ? (parsedRange[0] + parsedRange[1]) / 2
+    : baseDuration.toLowerCase() === 'shipped'
+      ? 0
+      : 4;
+
   if (!isAccelerated || baseDuration.toLowerCase() === 'shipped') {
     return {
       effectiveDuration: baseDuration,
+      effectiveHours: baseMidHours,
       effectiveTokens,
       speedFactor: totalSpeed,
       isAccelerated: false,
     };
   }
 
-  // Parse durations like "3–4 days", "1-2 days", "4–6 hrs", "1 day", "45 min"
-  const normalized = baseDuration.toLowerCase().replace(/–|—/g, '-');
-  const rangeMatch = normalized.match(/(\d+(?:\.\d+)?)\s*(?:-\s*(\d+(?:\.\d+)?))?\s*(min|mins|minute|minutes|hr|hrs|hour|hours|day|days)/);
-  if (!rangeMatch) {
+  if (!parsedRange) {
     return {
       effectiveDuration: `${baseDuration} (${totalSpeed.toFixed(1)}× faster)`,
+      effectiveHours: baseMidHours / totalSpeed,
       effectiveTokens,
       speedFactor: totalSpeed,
       isAccelerated: true,
     };
   }
 
-  const lowRaw = Number(rangeMatch[1]);
-  const highRaw = rangeMatch[2] ? Number(rangeMatch[2]) : lowRaw;
-  const unit = rangeMatch[3];
-  const unitToHours = unit.startsWith('day') ? 8 : unit.startsWith('hr') || unit.startsWith('hour') ? 1 : 1 / 60;
-
-  const lowHours = (lowRaw * unitToHours) / totalSpeed;
-  const highHours = (highRaw * unitToHours) / totalSpeed;
+  const lowHours = parsedRange[0] / totalSpeed;
+  const highHours = parsedRange[1] / totalSpeed;
 
   const formatHoursRange = (loH: number, hiH: number): string => {
     if (hiH < 1) {
@@ -189,10 +217,63 @@ function computeBoostedMetrics(
 
   return {
     effectiveDuration: formatHoursRange(lowHours, highHours),
+    effectiveHours: (lowHours + highHours) / 2,
     effectiveTokens,
     speedFactor: totalSpeed,
     isAccelerated: true,
   };
+}
+
+function computeBestNowScore(
+  item: RoadmapItem,
+  effectiveHours: number,
+  effectiveTokens: number,
+  fitsBalance: boolean
+): { score: number; reason: string } {
+  if (item.status === 'done') return { score: -500, reason: 'Shipped' };
+  if (item.status === 'parked') return { score: -100, reason: 'Parked' };
+  if (item.status === 'paused') {
+    const savedPct = Math.max(0, Math.min(100, item.progressPercent ?? 0));
+    return {
+      score: Math.round(55 + savedPct * 0.25 + (fitsBalance ? 10 : 0)),
+      reason: `Paused at ${savedPct}% · Resume anytime`,
+    };
+  }
+
+  let score = 0;
+  if (item.status === 'do_now') score += 110;
+  else if (item.status === 'in_progress') {
+    score += 85 + Math.round((item.progressPercent ?? 35) * 0.35);
+  } else {
+    score += 40;
+  }
+
+  const phaseIdx = PHASES.indexOf(item.phase);
+  const phaseBonus = phaseIdx === 0 ? 34 : phaseIdx === 1 ? 24 : phaseIdx === 2 ? 18 : phaseIdx === 4 ? 14 : 8;
+  score += phaseBonus;
+
+  if (fitsBalance) score += 20;
+  // Quick-win speed & token efficiency bonus
+  const speedBonus = Math.max(0, 24 - Math.min(24, effectiveHours * 1.1));
+  const tokenBonus = Math.max(0, 12 - effectiveTokens / 18000);
+  score += speedBonus + tokenBonus;
+
+  let reason = 'High priority';
+  if (item.status === 'in_progress' && (item.progressPercent ?? 0) >= 60) {
+    reason = 'Close to finish · High momentum';
+  } else if (item.status === 'do_now' && fitsBalance) {
+    reason = 'Do Now · Fits today’s balance';
+  } else if (effectiveHours <= 5 && fitsBalance) {
+    reason = 'Quick win · Fits today’s balance';
+  } else if (phaseIdx === 0) {
+    reason = 'Phase 0 core priority';
+  } else if (fitsBalance) {
+    reason = 'Fits today’s balance';
+  } else {
+    reason = 'Multi-day build';
+  }
+
+  return { score: Math.round(score), reason };
 }
 
 export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
@@ -204,6 +285,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
 }) => {
   const items = useMemo(() => config.roadmapItems ?? [], [config.roadmapItems]);
   const [filter, setFilter] = useState<'all' | RoadmapItem['status']>('all');
+  const [sortMode, setSortMode] = useState<RoadmapSortMode>('manual');
   const [newTitle, setNewTitle] = useState('');
   const [newDetail, setNewDetail] = useState('');
   const [newPhase, setNewPhase] = useState<RoadmapItem['phase']>(
@@ -215,6 +297,10 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const [saving, setSaving] = useState(false);
   const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
+  const [refreshingAll, setRefreshingAll] = useState<{ current: number; total: number } | null>(
+    null
+  );
+  const [refreshAllNotice, setRefreshAllNotice] = useState<string | null>(null);
   const [expandedReportIds, setExpandedReportIds] = useState<Record<string, boolean>>({});
   const [expandedDelegateIds, setExpandedDelegateIds] = useState<Record<string, boolean>>({});
   const [statusErrors, setStatusErrors] = useState<Record<string, string>>({});
@@ -248,8 +334,13 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   }, [delegatableAgents]);
 
   const doNowItems = useMemo(() => items.filter((i) => i.status === 'do_now'), [items]);
+  const activeStatusItems = useMemo(
+    () => items.filter((i) => i.status === 'do_now' || i.status === 'in_progress'),
+    [items]
+  );
   const doneCount = items.filter((i) => i.status === 'done').length;
   const inProgressCount = items.filter((i) => i.status === 'in_progress').length;
+  const pausedCount = items.filter((i) => i.status === 'paused').length;
   const plannedCount = items.filter((i) => i.status === 'planned').length;
   const parkedCount = items.filter((i) => i.status === 'parked').length;
   const completionPct =
@@ -325,6 +416,42 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     await handleSetStatus(item.id, item.status === 'do_now' ? 'planned' : 'do_now');
   };
 
+  const handlePauseItem = async (item: RoadmapItem) => {
+    const resumeTarget: 'do_now' | 'in_progress' =
+      item.status === 'do_now' ? 'do_now' : 'in_progress';
+    const preservedProgress =
+      typeof item.progressPercent === 'number'
+        ? item.progressPercent
+        : item.status === 'in_progress'
+          ? 35
+          : 15;
+    const nextItems = items.map((entry) =>
+      entry.id === item.id
+        ? {
+            ...entry,
+            status: 'paused' as const,
+            pausedFromStatus: resumeTarget,
+            pausedAt: new Date().toISOString(),
+            progressPercent: preservedProgress,
+          }
+        : entry
+    );
+    await persistOrder(nextItems, item.id);
+  };
+
+  const handleResumeItem = async (item: RoadmapItem) => {
+    const resumeTarget: 'do_now' | 'in_progress' = item.pausedFromStatus ?? 'in_progress';
+    const nextItems = items.map((entry) => {
+      if (entry.id !== item.id) return entry;
+      const { pausedFromStatus: _prevFrom, pausedAt: _prevAt, ...rest } = entry;
+      return {
+        ...rest,
+        status: resumeTarget,
+      };
+    });
+    await persistOrder(nextItems, item.id);
+  };
+
   const handleTogglePark = async (item: RoadmapItem) => {
     await handleSetStatus(item.id, item.status === 'parked' ? 'planned' : 'parked');
   };
@@ -371,6 +498,49 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
       setStatusErrors((prev) => ({ ...prev, [item.id]: msg }));
     } finally {
       setCheckingId(null);
+    }
+  };
+
+  const handleRefreshAllActive = async () => {
+    if (refreshingAll || activeStatusItems.length === 0) return;
+    const targets = [...activeStatusItems];
+    setRefreshAllNotice(null);
+    setRefreshingAll({ current: 0, total: targets.length });
+    let succeeded = 0;
+    let failed = 0;
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const target = targets[i];
+        setRefreshingAll({ current: i + 1, total: targets.length });
+        setCheckingId(target.id);
+        setStatusErrors((prev) => {
+          const next = { ...prev };
+          delete next[target.id];
+          return next;
+        });
+        try {
+          const res = await requestRoadmapItemStatusApi(target.id);
+          if (onStateUpdate) {
+            onStateUpdate(res.state);
+          } else {
+            await onSaveConfig({ roadmapItems: res.state.config.roadmapItems });
+          }
+          succeeded += 1;
+        } catch (error) {
+          failed += 1;
+          const msg = error instanceof Error ? error.message : 'Status check failed.';
+          setStatusErrors((prev) => ({ ...prev, [target.id]: msg }));
+        }
+      }
+      setRefreshAllNotice(
+        failed > 0
+          ? `Refreshed ${succeeded}/${targets.length} active items (${failed} failed).`
+          : `Refreshed all ${succeeded} active progress statuses.`
+      );
+    } finally {
+      setCheckingId(null);
+      setRefreshingAll(null);
     }
   };
 
@@ -455,18 +625,72 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     if (status === 'do_now') return <Flame className="h-4 w-4 text-cyan-400" />;
     if (status === 'done') return <CheckCircle2 className="h-4 w-4 text-emerald-400" />;
     if (status === 'in_progress') return <Clock className="h-4 w-4 text-amber-400" />;
+    if (status === 'paused') return <Pause className="h-4 w-4 text-indigo-400" />;
     if (status === 'parked') return <PauseCircle className="h-4 w-4 text-slate-500" />;
     return <Circle className="h-4 w-4 text-slate-500" />;
   };
+
+  const sortedFlatEntries = useMemo(() => {
+    const filtered = items.filter((i) => filter === 'all' || i.status === filter);
+    const enriched = filtered.map((item) => {
+      const isDone = item.status === 'done';
+      const baseDuration = item.estimatedDuration ?? (isDone ? 'Shipped' : '2–4 hrs');
+      const baseTokens =
+        typeof item.estimatedTokens === 'number' ? item.estimatedTokens : isDone ? 0 : 35000;
+      const metrics = computeBoostedMetrics(
+        baseDuration,
+        baseTokens,
+        item.turnaroundMode ?? 'standard',
+        item.assignedAgents?.length ?? 0
+      );
+      const fitsBalance = metrics.effectiveTokens <= tokensRemainingToday;
+      const best = computeBestNowScore(
+        item,
+        metrics.effectiveHours,
+        metrics.effectiveTokens,
+        fitsBalance
+      );
+      return { item, metrics, best };
+    });
+
+    if (sortMode === 'best_now') {
+      enriched.sort((a, b) => b.best.score - a.best.score);
+    } else if (sortMode === 'eta_asc') {
+      enriched.sort((a, b) => {
+        const aDone = a.item.status === 'done' ? 1 : 0;
+        const bDone = b.item.status === 'done' ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        return a.metrics.effectiveHours - b.metrics.effectiveHours;
+      });
+    } else if (sortMode === 'tokens_asc') {
+      enriched.sort((a, b) => {
+        const aDone = a.item.status === 'done' ? 1 : 0;
+        const bDone = b.item.status === 'done' ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        return a.metrics.effectiveTokens - b.metrics.effectiveTokens;
+      });
+    } else if (sortMode === 'tokens_desc') {
+      enriched.sort((a, b) => {
+        const aDone = a.item.status === 'done' ? 1 : 0;
+        const bDone = b.item.status === 'done' ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        return b.metrics.effectiveTokens - a.metrics.effectiveTokens;
+      });
+    }
+
+    return enriched;
+  }, [items, filter, sortMode, tokensRemainingToday]);
 
   const renderRow = (
     item: RoadmapItem,
     indexInGroup: number,
     groupLength: number,
-    scope: 'phase' | 'do_now'
+    scope: 'phase' | 'do_now' | 'sorted',
+    rankMeta?: { rank: number; reason?: string }
   ) => {
     const isDoNow = item.status === 'do_now';
     const isInProgress = item.status === 'in_progress';
+    const isPaused = item.status === 'paused';
     const isDone = item.status === 'done';
     const isParked = item.status === 'parked';
     const isBusy = mutatingId === item.id;
@@ -488,7 +712,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         : 0;
 
     const showProgressBar =
-      isInProgress || (isDoNow && typeof item.progressPercent === 'number');
+      isInProgress || isPaused || (isDoNow && typeof item.progressPercent === 'number');
     const progressPct = Math.max(
       0,
       Math.min(100, item.progressPercent ?? (isDone ? 100 : isInProgress ? 35 : 0))
@@ -515,36 +739,51 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         className={`flex flex-col gap-3 p-4 transition-colors ${
           isDoNow
             ? 'bg-cyan-950/20 hover:bg-cyan-950/30'
-            : isParked
-              ? 'bg-[#0A0E17]/40 opacity-70 hover:opacity-95'
-              : 'hover:bg-slate-800/20'
+            : isPaused
+              ? 'bg-indigo-950/20 hover:bg-indigo-950/30'
+              : isParked
+                ? 'bg-[#0A0E17]/40 opacity-70 hover:opacity-95'
+                : 'hover:bg-slate-800/20'
         }`}
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-start gap-3 min-w-0 flex-1">
-            {/* Up / Down Reorder Arrows */}
-            <div className="mt-0.5 flex flex-col gap-0.5 shrink-0">
-              <button
-                type="button"
-                disabled={isBusy || indexInGroup === 0}
-                onClick={() => void handleMoveItem(item.id, 'up', scope)}
-                title="Move up"
-                aria-label={`Move ${item.title} up`}
-                className="rounded border border-slate-800 bg-[#0A0E17] p-0.5 text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-100 disabled:opacity-25 disabled:cursor-not-allowed"
+            {/* Up / Down Reorder Arrows (or Rank Badge in Sorted View) */}
+            {scope === 'sorted' && rankMeta ? (
+              <div
+                className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded border border-slate-800 bg-[#0A0E17] font-mono text-[11px] font-semibold text-cyan-300 tabular-nums"
+                title="Switch sort to Phase Order to manually reorder with arrows"
               >
-                <ArrowUp className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                disabled={isBusy || indexInGroup === groupLength - 1}
-                onClick={() => void handleMoveItem(item.id, 'down', scope)}
-                title="Move down"
-                aria-label={`Move ${item.title} down`}
-                className="rounded border border-slate-800 bg-[#0A0E17] p-0.5 text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-100 disabled:opacity-25 disabled:cursor-not-allowed"
-              >
-                <ArrowDown className="h-3 w-3" />
-              </button>
-            </div>
+                #{rankMeta.rank}
+              </div>
+            ) : (
+              <div className="mt-0.5 flex flex-col gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={isBusy || indexInGroup === 0}
+                  onClick={() =>
+                    void handleMoveItem(item.id, 'up', scope === 'do_now' ? 'do_now' : 'phase')
+                  }
+                  title="Move up"
+                  aria-label={`Move ${item.title} up`}
+                  className="rounded border border-slate-800 bg-[#0A0E17] p-0.5 text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-100 disabled:opacity-25 disabled:cursor-not-allowed"
+                >
+                  <ArrowUp className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy || indexInGroup === groupLength - 1}
+                  onClick={() =>
+                    void handleMoveItem(item.id, 'down', scope === 'do_now' ? 'do_now' : 'phase')
+                  }
+                  title="Move down"
+                  aria-label={`Move ${item.title} down`}
+                  className="rounded border border-slate-800 bg-[#0A0E17] p-0.5 text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-100 disabled:opacity-25 disabled:cursor-not-allowed"
+                >
+                  <ArrowDown className="h-3 w-3" />
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
@@ -568,8 +807,14 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                 >
                   {item.title}
                 </p>
-                {scope === 'do_now' && (
+                {(scope === 'do_now' || scope === 'sorted') && (
                   <span className="font-mono text-[10px] text-slate-500">{item.phase}</span>
+                )}
+                {scope === 'sorted' && sortMode === 'best_now' && rankMeta?.reason && (
+                  <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                    <Sparkles className="h-2.5 w-2.5" />
+                    <span>{rankMeta.reason}</span>
+                  </span>
                 )}
               </div>
 
@@ -762,24 +1007,46 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                 </div>
               )}
 
-              {/* Progress Bar for In-Progress (and checked Do Now) items */}
+              {/* Progress Bar for In-Progress, Paused (progress saved), and checked Do Now items */}
               {showProgressBar && (
-                <div className="mt-2 max-w-xl rounded-md border border-slate-800/90 bg-[#0A0E17]/80 px-3 py-2">
+                <div
+                  className={`mt-2 max-w-xl rounded-md border px-3 py-2 ${
+                    isPaused
+                      ? 'border-indigo-500/35 bg-indigo-950/30'
+                      : 'border-slate-800/90 bg-[#0A0E17]/80'
+                  }`}
+                >
                   <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-slate-300">
-                        {isDoNow ? 'Active Progress' : 'Build Progress'}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`font-medium ${
+                          isPaused ? 'text-indigo-200' : 'text-slate-300'
+                        }`}
+                      >
+                        {isPaused
+                          ? 'Paused · progress saved'
+                          : isDoNow
+                            ? 'Active Progress'
+                            : 'Build Progress'}
                       </span>
-                      {item.statusCheckedAt && (
+                      {isPaused && item.pausedAt ? (
+                        <span className="font-mono text-[10px] text-indigo-300/80">
+                          Paused {formatRelativeChecked(item.pausedAt)}
+                        </span>
+                      ) : item.statusCheckedAt ? (
                         <span className="font-mono text-[10px] text-slate-500">
                           Checked {formatRelativeChecked(item.statusCheckedAt)}
                         </span>
-                      )}
+                      ) : null}
                     </div>
                     <div className="flex items-center gap-2">
                       <span
                         className={`font-mono font-semibold tabular-nums ${
-                          isDoNow ? 'text-cyan-300' : 'text-amber-300'
+                          isPaused
+                            ? 'text-indigo-300'
+                            : isDoNow
+                              ? 'text-cyan-300'
+                              : 'text-amber-300'
                         }`}
                       >
                         {progressPct}%
@@ -808,9 +1075,11 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                   <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                     <div
                       className={`h-full rounded-full transition-all duration-500 ${
-                        isDoNow
-                          ? 'bg-gradient-to-r from-cyan-500 to-emerald-400'
-                          : 'bg-gradient-to-r from-amber-500 to-emerald-400'
+                        isPaused
+                          ? 'bg-indigo-400/80'
+                          : isDoNow
+                            ? 'bg-gradient-to-r from-cyan-500 to-emerald-400'
+                            : 'bg-gradient-to-r from-amber-500 to-emerald-400'
                       }`}
                       style={{ width: `${progressPct}%` }}
                     />
@@ -939,21 +1208,50 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
               </button>
             )}
 
-            {/* Do Now Quick Action */}
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => void handleToggleDoNow(item)}
-              title={isDoNow ? 'Remove from Do Now queue' : 'Prioritize to Do Now queue'}
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                isDoNow
-                  ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
-                  : 'border-slate-700 bg-[#0A0E17] text-slate-300 hover:border-cyan-500/60 hover:text-cyan-300'
-              }`}
-            >
-              <Flame className="h-3 w-3" />
-              <span>Do Now</span>
-            </button>
+            {/* Pause / Resume Without Losing Progress */}
+            {(isInProgress || isDoNow) && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void handlePauseItem(item)}
+                title="Pause task without losing progress, status report, or delegated crew"
+                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/45 bg-indigo-500/15 px-2 py-1 text-xs font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Pause className="h-3 w-3" />
+                <span>Pause</span>
+              </button>
+            )}
+
+            {isPaused && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void handleResumeItem(item)}
+                title={`Resume back to ${item.pausedFromStatus === 'do_now' ? 'Do Now' : 'In Progress'} at ${progressPct}%`}
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/50 bg-emerald-600/25 px-2.5 py-1 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-600/35 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Play className="h-3 w-3" />
+                <span>Resume</span>
+              </button>
+            )}
+
+            {/* Do Now Quick Action (hidden for Live / Done items) */}
+            {!isDone && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void handleToggleDoNow(item)}
+                title={isDoNow ? 'Remove from Do Now queue' : 'Prioritize to Do Now queue'}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  isDoNow
+                    ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+                    : 'border-slate-700 bg-[#0A0E17] text-slate-300 hover:border-cyan-500/60 hover:text-cyan-300'
+                }`}
+              >
+                <Flame className="h-3 w-3" />
+                <span>Do Now</span>
+              </button>
+            )}
 
             {/* Park Quick Action */}
             <button
@@ -983,9 +1281,11 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                     ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
                     : item.status === 'in_progress'
                       ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-                      : item.status === 'parked'
-                        ? 'border-slate-700 bg-slate-900 text-slate-400'
-                        : 'border-slate-700 bg-[#0A0E17] text-slate-300 hover:border-slate-500'
+                      : item.status === 'paused'
+                        ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300'
+                        : item.status === 'parked'
+                          ? 'border-slate-700 bg-slate-900 text-slate-400'
+                          : 'border-slate-700 bg-[#0A0E17] text-slate-300 hover:border-slate-500'
               }`}
             >
               {STATUS_LABEL[item.status]}
@@ -1019,10 +1319,39 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             Product Roadmap &amp; To-Do Tracker
           </h1>
         </div>
-        <span className="font-mono text-xs text-emerald-400 tabular-nums">
-          Monthly Target: ${config.revenueGoals.monthlyGoalUsd.toLocaleString()}/mo
-        </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={Boolean(refreshingAll) || Boolean(checkingId) || activeStatusItems.length === 0}
+            onClick={() => void handleRefreshAllActive()}
+            title="Audit live workspace and refresh progress for every Do Now and In Progress item"
+            className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshingAll ? 'animate-spin' : ''}`} />
+            <span>
+              {refreshingAll
+                ? `Refreshing ${refreshingAll.current}/${refreshingAll.total}...`
+                : `Refresh All Active (${activeStatusItems.length})`}
+            </span>
+          </button>
+          <span className="font-mono text-xs text-emerald-400 tabular-nums">
+            Monthly Target: ${config.revenueGoals.monthlyGoalUsd.toLocaleString()}/mo
+          </span>
+        </div>
       </div>
+
+      {refreshAllNotice && (
+        <div className="flex items-center justify-between gap-2 rounded-md border border-emerald-500/35 bg-emerald-950/25 px-3.5 py-2 text-xs text-emerald-200">
+          <span>{refreshAllNotice}</span>
+          <button
+            type="button"
+            onClick={() => setRefreshAllNotice(null)}
+            className="text-[11px] text-emerald-300/80 hover:text-white"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Top Priority Video Instead of Slides Blueprint & Cost Calculator */}
       <VideoChainBlueprint blendedRpmUsd={config.revenueGoals.blendedRpmUsd} />
@@ -1049,7 +1378,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             <span className="text-sm text-amber-400">/ {inProgressCount} active</span>
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {doneCount} live · {parkedCount} parked
+            {doneCount} live · {pausedCount} paused · {parkedCount} parked
           </p>
         </div>
 
@@ -1090,7 +1419,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         </div>
       </div>
 
-      {/* Filter Tabs */}
+      {/* Filter Tabs & Sort Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#111827] p-1">
           {(
@@ -1098,6 +1427,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
               ['all', `All (${items.length})`],
               ['do_now', `Do Now (${doNowItems.length})`],
               ['in_progress', `In Progress (${inProgressCount})`],
+              ['paused', `Paused (${pausedCount})`],
               ['planned', `Planned (${plannedCount})`],
               ['parked', `Parked (${parkedCount})`],
               ['done', `Live (${doneCount})`],
@@ -1111,7 +1441,9 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                 filter === key
                   ? key === 'do_now'
                     ? 'bg-cyan-600 text-white'
-                    : 'bg-emerald-600 text-white'
+                    : key === 'paused'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-emerald-600 text-white'
                   : 'text-slate-400 hover:text-slate-100'
               }`}
             >
@@ -1119,9 +1451,38 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             </button>
           ))}
         </div>
-        <span className="text-xs text-slate-400">
-          Delegate to crew or boost tokens on any task to accelerate turnaround
-        </span>
+
+        {/* Sort Controls */}
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#111827] p-1">
+          <span className="inline-flex items-center gap-1 px-2 text-[11px] font-medium text-slate-400">
+            <ArrowUpDown className="h-3 w-3 text-slate-500" />
+            <span>Sort:</span>
+          </span>
+          {(
+            [
+              ['manual', 'Phase Order'],
+              ['best_now', 'Best to Do Now'],
+              ['eta_asc', 'Fastest ETA'],
+              ['tokens_asc', 'Lowest Tokens'],
+              ['tokens_desc', 'Highest Tokens'],
+            ] as const
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setSortMode(mode)}
+              className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                sortMode === mode
+                  ? mode === 'best_now'
+                    ? 'bg-cyan-600 text-white'
+                    : 'bg-slate-700 text-white'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Add To-Do Form */}
@@ -1208,43 +1569,83 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         </form>
       </div>
 
-      {/* Pinned Do Now Queue (when active) */}
-      {doNowItems.length > 0 && (filter === 'all' || filter === 'do_now') && (
+      {/* Pinned Do Now Queue (shown in Phase Order mode) */}
+      {sortMode === 'manual' &&
+        doNowItems.length > 0 &&
+        (filter === 'all' || filter === 'do_now') && (
+          <section className="space-y-2.5">
+            <div className="flex items-center gap-2">
+              <Flame className="h-4 w-4 text-cyan-400" />
+              <h2 className="text-sm font-semibold text-cyan-300">
+                Do Now · Immediate Action Queue ({doNowItems.length})
+              </h2>
+            </div>
+            <div className="divide-y divide-cyan-900/40 rounded-lg border border-cyan-500/40 bg-[#111827]">
+              {doNowItems.map((item, idx) =>
+                renderRow(item, idx, doNowItems.length, 'do_now')
+              )}
+            </div>
+          </section>
+        )}
+
+      {/* Sorted Ranked View OR Grouped Phase Sections */}
+      {sortMode !== 'manual' ? (
         <section className="space-y-2.5">
-          <div className="flex items-center gap-2">
-            <Flame className="h-4 w-4 text-cyan-400" />
-            <h2 className="text-sm font-semibold text-cyan-300">
-              Do Now · Immediate Action Queue ({doNowItems.length})
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {sortMode === 'best_now' ? (
+                <Sparkles className="h-4 w-4 text-cyan-400" />
+              ) : (
+                <ArrowUpDown className="h-4 w-4 text-emerald-400" />
+              )}
+              <h2 className="text-sm font-semibold text-slate-100">
+                {sortMode === 'best_now'
+                  ? `Recommended Order · Best to Do Now (${sortedFlatEntries.length})`
+                  : sortMode === 'eta_asc'
+                    ? `Sorted by Fastest ETA First (${sortedFlatEntries.length})`
+                    : sortMode === 'tokens_asc'
+                      ? `Sorted by Lowest Token Cost First (${sortedFlatEntries.length})`
+                      : `Sorted by Highest Token Cost First (${sortedFlatEntries.length})`}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSortMode('manual')}
+              className="text-xs text-slate-400 hover:text-slate-100"
+            >
+              Reset to Phase Order
+            </button>
           </div>
-          <div className="divide-y divide-cyan-900/40 rounded-lg border border-cyan-500/40 bg-[#111827]">
-            {doNowItems.map((item, idx) =>
-              renderRow(item, idx, doNowItems.length, 'do_now')
+          <div className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-[#111827]">
+            {sortedFlatEntries.map(({ item, best }, idx) =>
+              renderRow(item, idx, sortedFlatEntries.length, 'sorted', {
+                rank: idx + 1,
+                reason: best.reason,
+              })
             )}
           </div>
         </section>
+      ) : (
+        <div className="space-y-6">
+          {PHASES.map((phase) => {
+            const phaseItems = items.filter(
+              (i) => i.phase === phase && (filter === 'all' || i.status === filter)
+            );
+            if (phaseItems.length === 0) return null;
+
+            return (
+              <section key={phase} className="space-y-2.5">
+                <h2 className="text-sm font-semibold text-slate-200">{phase}</h2>
+                <div className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-[#111827]">
+                  {phaseItems.map((item, idx) =>
+                    renderRow(item, idx, phaseItems.length, 'phase')
+                  )}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       )}
-
-      {/* Grouped Phase Sections */}
-      <div className="space-y-6">
-        {PHASES.map((phase) => {
-          const phaseItems = items.filter(
-            (i) => i.phase === phase && (filter === 'all' || i.status === filter)
-          );
-          if (phaseItems.length === 0) return null;
-
-          return (
-            <section key={phase} className="space-y-2.5">
-              <h2 className="text-sm font-semibold text-slate-200">{phase}</h2>
-              <div className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-[#111827]">
-                {phaseItems.map((item, idx) =>
-                  renderRow(item, idx, phaseItems.length, 'phase')
-                )}
-              </div>
-            </section>
-          );
-        })}
-      </div>
     </div>
   );
 };

@@ -49,6 +49,7 @@ const VALID_ROADMAP_STATUSES = new Set<RoadmapItem['status']>([
   'do_now',
   'done',
   'in_progress',
+  'paused',
   'planned',
   'parked',
 ]);
@@ -414,6 +415,12 @@ function buildRoadmapMutableFields(item: RoadmapItem) {
   ) {
     fields.turnaroundMode = item.turnaroundMode;
   }
+  if (item.pausedFromStatus === 'do_now' || item.pausedFromStatus === 'in_progress') {
+    fields.pausedFromStatus = item.pausedFromStatus;
+  }
+  if (typeof item.pausedAt === 'string' && item.pausedAt.trim().length > 0) {
+    fields.pausedAt = item.pausedAt.trim().slice(0, 40);
+  }
   return fields;
 }
 
@@ -599,6 +606,10 @@ export async function loadCloudStudioState(
         data.turnaroundMode === 'blitz'
           ? { turnaroundMode: data.turnaroundMode }
           : {}),
+        ...(data.pausedFromStatus === 'do_now' || data.pausedFromStatus === 'in_progress'
+          ? { pausedFromStatus: data.pausedFromStatus }
+          : {}),
+        ...(typeof data.pausedAt === 'string' ? { pausedAt: data.pausedAt } : {}),
       };
     })
     .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
@@ -786,6 +797,8 @@ export async function syncConfigToCloud(
       prior.estimatedDuration !== item.estimatedDuration ||
       prior.estimatedTokens !== item.estimatedTokens ||
       prior.turnaroundMode !== item.turnaroundMode ||
+      prior.pausedFromStatus !== item.pausedFromStatus ||
+      prior.pausedAt !== item.pausedAt ||
       JSON.stringify(prior.assignedAgents ?? []) !== JSON.stringify(item.assignedAgents ?? [])
     ) {
       const ref = doc(db, 'users', uid, 'roadmapItems', id);

@@ -10,6 +10,7 @@ import {
   Loader2,
   Lock,
   ShieldCheck,
+  Trash2,
   Unlock,
 } from 'lucide-react';
 import type {
@@ -26,7 +27,11 @@ import {
   extractEditableFields,
   getEffectiveReviewStatus,
 } from '../lib/deliveryValidation.ts';
-import { updateRunContentApi, updateRunReviewStatusApi } from '../lib/api.ts';
+import {
+  updateRunContentApi,
+  updateRunLifecycleApi,
+  updateRunReviewStatusApi,
+} from '../lib/api.ts';
 import {
   DEFAULT_IDEA_MODEL_ID,
   IDEA_MODEL_OPTIONS,
@@ -93,6 +98,7 @@ export const RunReviewGateCard: React.FC<RunReviewGateCardProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [ideaModelId, setIdeaModelId] = useState<IdeaModelOptionId>(DEFAULT_IDEA_MODEL_ID);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     setTitleInput(extracted.title);
@@ -257,6 +263,40 @@ export const RunReviewGateCard: React.FC<RunReviewGateCardProps> = ({
             <Edit3 className="h-3.5 w-3.5" />
             <span>{editing ? 'Cancel Edit' : 'Edit Copy'}</span>
           </button>
+
+          {!run.trashedAt && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                if (!confirmDelete) {
+                  setConfirmDelete(true);
+                  return;
+                }
+                setBusy(true);
+                setError(null);
+                try {
+                  const updated = await updateRunLifecycleApi(run.id, 'trash');
+                  setConfirmDelete(false);
+                  onStateUpdate(updated);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Could not delete draft.');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              onBlur={() => setConfirmDelete(false)}
+              title="Delete draft (moves to 3-day Trash)"
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 whitespace-nowrap ${
+                confirmDelete
+                  ? 'border-red-500 bg-red-600/30 text-red-100'
+                  : 'border-red-500/35 bg-red-950/20 text-red-300 hover:border-red-500/60 hover:bg-red-950/40'
+              }`}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{confirmDelete ? 'Confirm Delete' : 'Delete Draft'}</span>
+            </button>
+          )}
         </div>
       </div>
 

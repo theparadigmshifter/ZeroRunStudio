@@ -291,7 +291,7 @@ export const VideoLibrarySection: React.FC<VideoLibrarySectionProps> = ({
     { id: 'all', label: 'All Active', count: counts.all },
     { id: 'video', label: 'Video Ready', count: counts.video },
     { id: 'approved', label: 'Approved', count: counts.approved },
-    { id: 'needs_review', label: 'In Review', count: counts.needsReview },
+    { id: 'needs_review', label: 'Drafts / In Review', count: counts.needsReview },
     { id: 'archived', label: 'Archived', count: counts.archived, tone: 'muted' },
     { id: 'trash', label: 'Trash', count: counts.trash, tone: 'danger' },
   ];
@@ -714,11 +714,12 @@ export const VideoLibrarySection: React.FC<VideoLibrarySectionProps> = ({
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleLifecycle(run.id, 'trash')}
-                        title="Send to Trash (3-day retention)"
-                        className="rounded-md border border-slate-800 bg-[#111827] p-1.5 text-slate-400 hover:border-red-500/50 hover:text-red-300 disabled:opacity-50 transition-colors shrink-0"
-                        aria-label="Send project to trash"
+                        title="Delete draft (moves to Trash with 3-day recovery)"
+                        className="inline-flex items-center gap-1 rounded-md border border-red-500/35 bg-red-950/20 px-2 py-1 text-[11px] font-medium text-red-300 hover:border-red-500/60 hover:bg-red-950/40 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                        aria-label="Delete draft"
                       >
                         <Trash2 className="h-3 w-3" />
+                        <span>Delete</span>
                       </button>
                     </div>
                   </div>

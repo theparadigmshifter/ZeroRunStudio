@@ -526,70 +526,81 @@ export const TrendScoutPanel: React.FC<TrendScoutPanelProps> = ({
               const ideasOpen = expandedImageIdeaId === item.id;
               return (
                 <div key={item.id} className="transition-colors hover:bg-slate-800/20">
-                  <div className="flex flex-col gap-3.5 px-4 py-3.5 xl:flex-row xl:items-center xl:justify-between">
-                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                  <div className="flex flex-col gap-3 px-4 py-4">
+                    <div className="flex items-start gap-3.5 min-w-0">
                       <FeedPreviewThumb item={item} />
 
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex items-start gap-2 min-w-0">
                           <a
                             href={item.url}
                             target="_blank"
                             rel="noreferrer"
-                            className="truncate text-sm font-medium text-slate-100 hover:text-emerald-400 transition-colors"
+                            className="line-clamp-2 text-sm font-semibold leading-snug text-slate-100 hover:text-emerald-400 transition-colors"
                           >
                             {item.title}
                           </a>
-                          <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                          <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-400 tabular-nums">
-                          <span>{item.community}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{item.score.toLocaleString()} pts</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{item.comments.toLocaleString()} comments</span>
-                          <span aria-hidden="true">·</span>
-                          <span>hash {item.topicHash}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className={item.isDuplicate ? 'text-amber-400' : 'text-emerald-400'}>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-slate-400 tabular-nums">
+                          <span className="whitespace-nowrap text-slate-300">{item.community}</span>
+                          <span aria-hidden="true" className="text-slate-600">·</span>
+                          <span className="whitespace-nowrap">{item.score.toLocaleString()} pts</span>
+                          <span aria-hidden="true" className="text-slate-600">·</span>
+                          <span className="whitespace-nowrap">
+                            {item.comments.toLocaleString()} comments
+                          </span>
+                          <span aria-hidden="true" className="text-slate-600">·</span>
+                          <span className="whitespace-nowrap text-slate-500">
+                            hash {item.topicHash}
+                          </span>
+                          <span aria-hidden="true" className="text-slate-600">·</span>
+                          <span
+                            className={`whitespace-nowrap font-medium ${
+                              item.isDuplicate ? 'text-amber-400' : 'text-emerald-400'
+                            }`}
+                          >
                             {item.isDuplicate ? 'Duplicate (<48h)' : 'Fresh'}
                           </span>
                         </div>
                         {item.snippet && (
-                          <p className="line-clamp-1 text-xs text-slate-500">{item.snippet}</p>
+                          <p className="line-clamp-2 text-xs leading-relaxed text-slate-500">
+                            {item.snippet}
+                          </p>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-start gap-2 shrink-0">
-                      <div className="flex flex-col items-center gap-1">
+                    {/* Clean Aligned Dispatch & Visual Preview Action Bar */}
+                    <div className="grid grid-cols-2 gap-2 border-t border-slate-800/60 pt-3 sm:grid-cols-3 lg:grid-cols-5">
+                      <div className="flex flex-col items-stretch gap-1">
                         <ImageIdeasToggleButton
                           open={ideasOpen}
                           onToggle={() =>
                             setExpandedImageIdeaId((prev) => (prev === item.id ? null : item.id))
                           }
                         />
-                        <span className="font-mono text-[10px] text-slate-500 tabular-nums whitespace-nowrap">
+                        <span className="truncate text-center font-mono text-[10px] text-slate-500 tabular-nums">
                           4 visual previews
                         </span>
                       </div>
 
                       {ENGINE_DISPATCH_BUTTONS.map((eng) => (
-                        <div key={eng.id} className="flex flex-col items-center gap-1">
+                        <div key={eng.id} className="flex flex-col items-stretch gap-1 min-w-0">
                           <button
                             type="button"
                             onClick={() => onDispatchToEngine(eng.id, item)}
-                            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                            className={`inline-flex w-full items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                               eng.id === 'satire-commentary'
                                 ? 'border-slate-700 bg-[#0A0E17] text-slate-100 hover:border-emerald-500/60 hover:text-emerald-300'
                                 : 'border-slate-700 bg-[#0A0E17] text-slate-300 hover:border-emerald-500/50 hover:text-slate-100'
                             }`}
                           >
-                            {eng.id === 'satire-commentary' && <Send className="h-3 w-3" />}
-                            <span>{eng.buttonLabel}</span>
+                            {eng.id === 'satire-commentary' && <Send className="h-3 w-3 shrink-0" />}
+                            <span className="truncate">{eng.buttonLabel}</span>
                           </button>
                           <span
-                            className="font-mono text-[10px] text-emerald-400/90 tabular-nums whitespace-nowrap"
+                            className="truncate text-center font-mono text-[10px] text-emerald-400/90 tabular-nums"
                             title={`${eng.costLine} (${eng.paidNote})`}
                           >
                             {eng.costLine} · <span className="text-slate-500">{eng.paidNote}</span>

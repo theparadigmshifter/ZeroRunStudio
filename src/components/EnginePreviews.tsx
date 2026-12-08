@@ -12,6 +12,7 @@ import {
   Play,
   RotateCcw,
   Save,
+  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -109,6 +110,8 @@ export const Engine1Preview: React.FC<{
   const [metaTitleEdit, setMetaTitleEdit] = useState(artifact.youtubeTitle);
   const [metaCommentEdit, setMetaCommentEdit] = useState(artifact.pinnedComment);
   const [savingMetaEdit, setSavingMetaEdit] = useState(false);
+  const [confirmDeleteDraftId, setConfirmDeleteDraftId] = useState<string | null>(null);
+  const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null);
 
   const timerRef = useRef<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -304,6 +307,38 @@ export const Engine1Preview: React.FC<{
       setPreviewDraftIdx(draftIdx);
     } finally {
       setApplyingDraftId(null);
+    }
+  };
+
+  const handleDeleteDraft = async (draftIdx: number) => {
+    const target = artifact.drafts[draftIdx];
+    if (!target || !onStateUpdate || artifact.drafts.length <= 1) return;
+    if (confirmDeleteDraftId !== target.id) {
+      setConfirmDeleteDraftId(target.id);
+      return;
+    }
+    setDeletingDraftId(target.id);
+    try {
+      const nextDrafts = artifact.drafts.filter((_, i) => i !== draftIdx);
+      const nextWinningIdx =
+        draftIdx < artifact.winningDraftIndex
+          ? artifact.winningDraftIndex - 1
+          : Math.min(artifact.winningDraftIndex, nextDrafts.length - 1);
+      const updated = await patchRunArtifactApi(
+        run.id,
+        { drafts: nextDrafts, winningDraftIndex: Math.max(0, nextWinningIdx) },
+        `Deleted Writers' Room Draft ${draftIdx + 1}.`
+      );
+      onStateUpdate(updated);
+      setConfirmDeleteDraftId(null);
+      if (editingDraftIdx === draftIdx) setEditingDraftIdx(null);
+      if (previewDraftIdx >= nextDrafts.length) {
+        setPreviewDraftIdx(Math.max(0, nextDrafts.length - 1));
+      } else if (draftIdx < previewDraftIdx) {
+        setPreviewDraftIdx((p) => Math.max(0, p - 1));
+      }
+    } finally {
+      setDeletingDraftId(null);
     }
   };
 
@@ -641,6 +676,40 @@ export const Engine1Preview: React.FC<{
                         )}
                         <span>{copiedDraftId === draft.id ? 'Copied' : 'Copy'}</span>
                       </button>
+
+                      {onStateUpdate && (
+                        <button
+                          type="button"
+                          disabled={artifact.drafts.length <= 1 || deletingDraftId === draft.id}
+                          onClick={() => void handleDeleteDraft(idx)}
+                          onBlur={() => {
+                            if (confirmDeleteDraftId === draft.id) {
+                              setConfirmDeleteDraftId(null);
+                            }
+                          }}
+                          title={
+                            artifact.drafts.length <= 1
+                              ? 'Keep at least 1 draft in this run (delete the whole run above to remove all)'
+                              : confirmDeleteDraftId === draft.id
+                                ? 'Click again to confirm deleting this draft'
+                                : 'Delete this draft'
+                          }
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap ${
+                            confirmDeleteDraftId === draft.id
+                              ? 'border-red-500 bg-red-600/30 text-red-100'
+                              : 'border-red-500/35 bg-red-950/20 text-red-300 hover:border-red-500/60 hover:bg-red-950/40'
+                          }`}
+                        >
+                          {deletingDraftId === draft.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3 w-3" />
+                          )}
+                          <span>
+                            {confirmDeleteDraftId === draft.id ? 'Confirm?' : 'Delete'}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
