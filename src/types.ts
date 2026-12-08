@@ -120,6 +120,14 @@ export interface RoadmapItem {
   status: 'do_now' | 'done' | 'in_progress' | 'planned' | 'parked';
   isCustom?: boolean;
   sortOrder?: number;
+  progressPercent?: number;
+  statusSummary?: string;
+  statusCompleted?: string[];
+  statusRemaining?: string[];
+  statusNextAction?: string;
+  statusCheckedAt?: string;
+  estimatedDuration?: string;
+  estimatedTokens?: number;
 }
 
 export type QualityTier = 'draft' | 'standard' | 'cinema';

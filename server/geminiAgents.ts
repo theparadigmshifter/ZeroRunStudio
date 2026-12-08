@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type {
   AgentRoomDepartment,
@@ -23,6 +25,7 @@ import type {
   RevenueEngineDefinition,
   ReviewLogEntry,
   ReviewStatus,
+  RoadmapItem,
   SatireDraft,
   SceneVisualCue,
   ScriptPolishMeta,
@@ -2884,4 +2887,225 @@ Answer the Studio Owner's interview question in character — funny, sharp, conc
   }
   throw formatGeminiError(lastError);
 }
+
+function collectStudioWorkspaceSnapshot(): string {
+  const root = process.cwd();
+  const safeList = (relDir: string): string[] => {
+    try {
+      const abs = path.join(root, relDir);
+      if (!fs.existsSync(abs)) return [];
+      return fs.readdirSync(abs).slice(0, 40);
+    } catch {
+      return [];
+    }
+  };
+  let deps: string[] = [];
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8')) as {
+      dependencies?: Record<string, string>;
+    };
+    deps = Object.keys(pkg.dependencies ?? {});
+  } catch {
+    deps = [];
+  }
+
+  const state = loadStudioState();
+  const activeRuns = state.runs.filter((r) => !r.trashedAt);
+  const approvedRuns = activeRuns.filter(
+    (r) => r.reviewStatus === 'approved' || r.reviewStatus === 'locked'
+  );
+  const connectedGates = (state.socialGates ?? []).filter((g) => g.connected);
+  const todayUsage = getTodayAiUsageSummary();
+  const firebaseConfigured = fs.existsSync(path.join(root, 'firebase-applet-config.json'));
+
+  return [
+    `Components (${safeList('src/components').length}): ${safeList('src/components').join(', ')}`,
+    `Client Libs: ${safeList('src/lib').join(', ')}`,
+    `Server Modules: ${safeList('server').join(', ')}`,
+    `Workflows: ${safeList('.github/workflows').join(', ') || 'none'}`,
+    `Dependencies: ${deps.join(', ')}`,
+    `Firebase Configured: ${firebaseConfigured}`,
+    `Live Studio Metrics: ${activeRuns.length} active runs (${approvedRuns.length} approved/locked), ${connectedGates.length} connected social gates, ${(state.config.hiredAgents ?? []).length} hired crew, ${(state.config.customEngines ?? []).length} custom engines, today AI usage ${todayUsage.tokensToday}/${state.config.aiBudget?.dailyTokenLimit ?? DEFAULT_AI_BUDGET.dailyTokenLimit} tokens.`,
+  ].join('\n');
+}
+
+export async function checkRoadmapItemStatus(params: {
+  item: RoadmapItem;
+}): Promise<{
+  progressPercent: number;
+  statusSummary: string;
+  statusCompleted: string[];
+  statusRemaining: string[];
+  statusNextAction: string;
+  estimatedDuration: string;
+  estimatedTokens: number;
+  statusCheckedAt: string;
+  modelUsed: string;
+  latencyMs: number;
+}> {
+  assertDailyAiBudget();
+  const ai = getGeminiClient();
+  const start = Date.now();
+  const { item } = params;
+  const workspaceSnapshot = collectStudioWorkspaceSnapshot();
+
+  const systemInstruction = `You are the Technical Producer & Engineering Lead for ZeroRun Studio.
+Audit an IN-PROGRESS roadmap milestone against the REAL live workspace inventory and studio metrics provided.
+Rules:
+- Be 100% honest and grounded in what files, libraries, and live features actually exist right now. Never claim something is built if it is not present in the snapshot.
+- Calculate a realistic integer progressPercent between 5 and 95 (or 100 only if every part of the milestone is completely live).
+- Keep statusSummary crisp and plain-language (1-2 sentences).
+- Provide 2-4 concise statusCompleted items (what is already live) and 1-4 concise statusRemaining items (what is still needed to finish).
+- Provide a concrete 1-sentence statusNextAction, plus realistic remaining estimatedDuration (e.g. "2–3 hrs", "1–2 days") and estimatedTokens integer (realistic AI build/dev token estimate between 5000 and 250000).`;
+
+  const prompt = [
+    `Roadmap Milestone:`,
+    `- ID: ${item.id}`,
+    `- Phase: ${item.phase}`,
+    `- Title: ${item.title}`,
+    `- Detail: ${item.detail}`,
+    `- Stack / Rail: ${item.railOrStack}`,
+    `- Current Status: ${item.status}`,
+    `- Prior Progress Estimate: ${typeof item.progressPercent === 'number' ? `${item.progressPercent}%` : 'unset'}`,
+    `- Prior Duration Estimate: ${item.estimatedDuration || 'unset'}`,
+    `- Prior Token Estimate: ${typeof item.estimatedTokens === 'number' ? item.estimatedTokens : 'unset'}`,
+    ``,
+    `Live ZeroRun Studio Workspace Snapshot:`,
+    workspaceSnapshot,
+  ].join('\n');
+
+  const responseSchema = {
+    type: Type.OBJECT,
+    properties: {
+      progressPercent: {
+        type: Type.INTEGER,
+        description: 'Grounded completion percentage from 0 to 100.',
+      },
+      statusSummary: {
+        type: Type.STRING,
+        description: '1-2 sentence plain-language update on current milestone progress.',
+      },
+      statusCompleted: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: '2-4 short items already implemented and live.',
+      },
+      statusRemaining: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: '1-4 short remaining steps needed to reach 100%.',
+      },
+      statusNextAction: {
+        type: Type.STRING,
+        description: 'Single concrete next engineering step.',
+      },
+      estimatedDuration: {
+        type: Type.STRING,
+        description: 'Remaining estimated duration (e.g., "2–3 hrs", "1 day").',
+      },
+      estimatedTokens: {
+        type: Type.INTEGER,
+        description: 'Estimated remaining AI tokens required (integer 0 to 500000).',
+      },
+    },
+    required: [
+      'progressPercent',
+      'statusSummary',
+      'statusCompleted',
+      'statusRemaining',
+      'statusNextAction',
+      'estimatedDuration',
+      'estimatedTokens',
+    ],
+  };
+
+  const attempts = [
+    { model: FALLBACK_MODEL, delayMs: 0 },
+    { model: MODEL_NAME, delayMs: 350 },
+  ];
+
+  let lastError: unknown;
+  for (const attempt of attempts) {
+    if (attempt.delayMs > 0) await sleep(attempt.delayMs);
+    try {
+      const response = await ai.models.generateContent({
+        model: attempt.model,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: responseSchema as never,
+        },
+      });
+      const latencyMs = Date.now() - start;
+      const raw = stripJsonFence(response.text ?? '');
+      if (!raw) throw new Error('Status check returned empty payload.');
+      const parsed = JSON.parse(raw) as {
+        progressPercent?: number;
+        statusSummary?: string;
+        statusCompleted?: string[];
+        statusRemaining?: string[];
+        statusNextAction?: string;
+        estimatedDuration?: string;
+        estimatedTokens?: number;
+      };
+
+      const usage = response.usageMetadata;
+      const inputTokens =
+        usage?.promptTokenCount ?? Math.ceil((systemInstruction.length + prompt.length) / 4);
+      const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(raw.length / 4);
+      try {
+        appendAiUsageEntry({
+          operation: 'search-ideas',
+          model: attempt.model,
+          qualityTier: 'draft',
+          inputTokens,
+          outputTokens,
+          totalTokens: usage?.totalTokenCount ?? inputTokens + outputTokens,
+          latencyMs,
+          actualCostUsd: 0,
+          estimatedPaidEquivalentUsd: estimatePaidEquivalentUsd(inputTokens, outputTokens),
+          status: 'ok',
+        });
+      } catch {
+        // Non-fatal usage logging
+      }
+
+      const pct = Math.max(
+        0,
+        Math.min(100, Math.round(Number(parsed.progressPercent ?? item.progressPercent ?? 40)))
+      );
+      const tokens = Math.max(
+        0,
+        Math.min(5000000, Math.round(Number(parsed.estimatedTokens ?? item.estimatedTokens ?? 35000)))
+      );
+
+      return {
+        progressPercent: pct,
+        statusSummary: (parsed.statusSummary ?? 'Active work in progress.').trim().slice(0, 480),
+        statusCompleted: (Array.isArray(parsed.statusCompleted) ? parsed.statusCompleted : [])
+          .map((s) => String(s).trim().slice(0, 180))
+          .filter(Boolean)
+          .slice(0, 5),
+        statusRemaining: (Array.isArray(parsed.statusRemaining) ? parsed.statusRemaining : [])
+          .map((s) => String(s).trim().slice(0, 180))
+          .filter(Boolean)
+          .slice(0, 5),
+        statusNextAction: (parsed.statusNextAction ?? '').trim().slice(0, 220),
+        estimatedDuration: (parsed.estimatedDuration ?? item.estimatedDuration ?? '2–4 hrs')
+          .trim()
+          .slice(0, 38),
+        estimatedTokens: tokens,
+        statusCheckedAt: new Date().toISOString(),
+        modelUsed: attempt.model,
+        latencyMs,
+      };
+    } catch (err) {
+      lastError = err;
+      if (!isTransientError(err)) throw formatGeminiError(err);
+    }
+  }
+  throw formatGeminiError(lastError);
+}
+
 

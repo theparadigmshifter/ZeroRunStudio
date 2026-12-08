@@ -478,6 +478,43 @@
         "isCustom": {
           "type": "boolean"
         },
+        "sortOrder": {
+          "type": "integer"
+        },
+        "progressPercent": {
+          "type": "integer"
+        },
+        "statusSummary": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "statusCompleted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "statusRemaining": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "statusNextAction": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "statusCheckedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "estimatedDuration": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "estimatedTokens": {
+          "type": "integer"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

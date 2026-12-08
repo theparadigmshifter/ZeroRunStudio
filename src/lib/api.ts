@@ -739,4 +739,37 @@ export async function interviewApplicantApi(params: {
   return json;
 }
 
+export interface RoadmapStatusCheckResponse {
+  item: import('../types.ts').RoadmapItem;
+  report: {
+    progressPercent: number;
+    statusSummary: string;
+    statusCompleted: string[];
+    statusRemaining: string[];
+    statusNextAction: string;
+    estimatedDuration: string;
+    estimatedTokens: number;
+    statusCheckedAt: string;
+    modelUsed: string;
+    latencyMs: number;
+  };
+  state: StudioState;
+}
+
+export async function requestRoadmapItemStatusApi(
+  itemId: string
+): Promise<RoadmapStatusCheckResponse> {
+  const resp = await fetch(`/api/roadmap/${encodeURIComponent(itemId)}/status`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const json = (await resp.json()) as RoadmapStatusCheckResponse & { error?: string };
+  if (!resp.ok || !json.state) {
+    throw new Error(json.error ?? `Status check failed (HTTP ${resp.status})`);
+  }
+  mirrorStateLocally(json.state);
+  return json;
+}
+
+
 

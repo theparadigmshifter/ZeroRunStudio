@@ -457,6 +457,15 @@ service cloud.firestore {
           'railOrStack',
           'status',
           'isCustom',
+          'sortOrder',
+          'progressPercent',
+          'statusSummary',
+          'statusCompleted',
+          'statusRemaining',
+          'statusNextAction',
+          'statusCheckedAt',
+          'estimatedDuration',
+          'estimatedTokens',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -469,6 +478,15 @@ service cloud.firestore {
         data.railOrStack is string && data.railOrStack.size() <= 160 &&
         data.status is string && data.status in ['do_now', 'done', 'in_progress', 'planned', 'parked'] &&
         data.isCustom is bool &&
+        (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 500)) &&
+        (!('progressPercent' in data) || (data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100)) &&
+        (!('statusSummary' in data) || (data.statusSummary is string && data.statusSummary.size() <= 500)) &&
+        (!('statusCompleted' in data) || (data.statusCompleted is list && data.statusCompleted.size() <= 8 && (data.statusCompleted.size() == 0 || (data.statusCompleted[0] is string && data.statusCompleted[0].size() <= 200)))) &&
+        (!('statusRemaining' in data) || (data.statusRemaining is list && data.statusRemaining.size() <= 8 && (data.statusRemaining.size() == 0 || (data.statusRemaining[0] is string && data.statusRemaining[0].size() <= 200)))) &&
+        (!('statusNextAction' in data) || (data.statusNextAction is string && data.statusNextAction.size() <= 240)) &&
+        (!('statusCheckedAt' in data) || (data.statusCheckedAt is string && data.statusCheckedAt.size() <= 40)) &&
+        (!('estimatedDuration' in data) || (data.estimatedDuration is string && data.estimatedDuration.size() <= 40)) &&
+        (!('estimatedTokens' in data) || (data.estimatedTokens is int && data.estimatedTokens >= 0 && data.estimatedTokens <= 5000000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -693,7 +711,23 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['phase', 'title', 'detail', 'railOrStack', 'status', 'updatedAt']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'phase',
+            'title',
+            'detail',
+            'railOrStack',
+            'status',
+            'sortOrder',
+            'progressPercent',
+            'statusSummary',
+            'statusCompleted',
+            'statusRemaining',
+            'statusNextAction',
+            'statusCheckedAt',
+            'estimatedDuration',
+            'estimatedTokens',
+            'updatedAt'
+          ]) &&
           hasValidParentWorkspace(userId);
 
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(itemId) && hasValidParentWorkspace(userId);

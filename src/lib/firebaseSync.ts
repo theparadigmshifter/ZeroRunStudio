@@ -360,14 +360,54 @@ function buildAiUsageCreatePayload(uid: string, entry: AiUsageEntry) {
   return payload;
 }
 
-function buildRoadmapCreatePayload(uid: string, item: RoadmapItem) {
-  return {
-    ownerId: uid,
+function buildRoadmapMutableFields(item: RoadmapItem) {
+  const fields: Record<string, unknown> = {
     phase: nonEmptyStr(item.phase, 80, 'Phase 1 · Core $0 Engines'),
     title: nonEmptyStr(item.title, 200, 'Milestone'),
     detail: safeStr(item.detail, 600),
     railOrStack: safeStr(item.railOrStack, 160),
     status: VALID_ROADMAP_STATUSES.has(item.status) ? item.status : 'planned',
+  };
+  if (typeof item.sortOrder === 'number' && Number.isFinite(item.sortOrder)) {
+    fields.sortOrder = clampInt(item.sortOrder, 0, 500, 0);
+  }
+  if (typeof item.progressPercent === 'number' && Number.isFinite(item.progressPercent)) {
+    fields.progressPercent = clampInt(item.progressPercent, 0, 100, 0);
+  }
+  if (typeof item.statusSummary === 'string' && item.statusSummary.trim().length > 0) {
+    fields.statusSummary = item.statusSummary.trim().slice(0, 500);
+  }
+  if (Array.isArray(item.statusCompleted) && item.statusCompleted.length > 0) {
+    fields.statusCompleted = item.statusCompleted
+      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      .slice(0, 8)
+      .map((s) => s.trim().slice(0, 200));
+  }
+  if (Array.isArray(item.statusRemaining) && item.statusRemaining.length > 0) {
+    fields.statusRemaining = item.statusRemaining
+      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      .slice(0, 8)
+      .map((s) => s.trim().slice(0, 200));
+  }
+  if (typeof item.statusNextAction === 'string' && item.statusNextAction.trim().length > 0) {
+    fields.statusNextAction = item.statusNextAction.trim().slice(0, 240);
+  }
+  if (typeof item.statusCheckedAt === 'string' && item.statusCheckedAt.trim().length > 0) {
+    fields.statusCheckedAt = item.statusCheckedAt.trim().slice(0, 40);
+  }
+  if (typeof item.estimatedDuration === 'string' && item.estimatedDuration.trim().length > 0) {
+    fields.estimatedDuration = item.estimatedDuration.trim().slice(0, 40);
+  }
+  if (typeof item.estimatedTokens === 'number' && Number.isFinite(item.estimatedTokens)) {
+    fields.estimatedTokens = clampInt(item.estimatedTokens, 0, 5000000, 0);
+  }
+  return fields;
+}
+
+function buildRoadmapCreatePayload(uid: string, item: RoadmapItem) {
+  return {
+    ownerId: uid,
+    ...buildRoadmapMutableFields(item),
     isCustom: Boolean(item.isCustom),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -502,18 +542,45 @@ export async function loadCloudStudioState(
 
   const s = settingsSnap.data();
 
-  const roadmapItems: RoadmapItem[] = roadmapSnap.docs.map((d) => {
-    const data = d.data();
-    return {
-      id: d.id,
-      phase: data.phase as RoadmapItem['phase'],
-      title: String(data.title ?? ''),
-      detail: String(data.detail ?? ''),
-      railOrStack: String(data.railOrStack ?? ''),
-      status: (data.status as RoadmapItem['status']) ?? 'planned',
-      isCustom: Boolean(data.isCustom),
-    };
-  });
+  const roadmapItems: RoadmapItem[] = roadmapSnap.docs
+    .map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        phase: data.phase as RoadmapItem['phase'],
+        title: String(data.title ?? ''),
+        detail: String(data.detail ?? ''),
+        railOrStack: String(data.railOrStack ?? ''),
+        status: (data.status as RoadmapItem['status']) ?? 'planned',
+        isCustom: Boolean(data.isCustom),
+        ...(typeof data.sortOrder === 'number' ? { sortOrder: data.sortOrder } : {}),
+        ...(typeof data.progressPercent === 'number'
+          ? { progressPercent: data.progressPercent }
+          : {}),
+        ...(typeof data.statusSummary === 'string'
+          ? { statusSummary: data.statusSummary }
+          : {}),
+        ...(Array.isArray(data.statusCompleted)
+          ? { statusCompleted: data.statusCompleted as string[] }
+          : {}),
+        ...(Array.isArray(data.statusRemaining)
+          ? { statusRemaining: data.statusRemaining as string[] }
+          : {}),
+        ...(typeof data.statusNextAction === 'string'
+          ? { statusNextAction: data.statusNextAction }
+          : {}),
+        ...(typeof data.statusCheckedAt === 'string'
+          ? { statusCheckedAt: data.statusCheckedAt }
+          : {}),
+        ...(typeof data.estimatedDuration === 'string'
+          ? { estimatedDuration: data.estimatedDuration }
+          : {}),
+        ...(typeof data.estimatedTokens === 'number'
+          ? { estimatedTokens: data.estimatedTokens }
+          : {}),
+      };
+    })
+    .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
 
   const winners: WinnerEntry[] = winnersSnap.docs
     .map((d) => {
@@ -690,7 +757,13 @@ export async function syncConfigToCloud(
       prior.title !== item.title ||
       prior.detail !== item.detail ||
       prior.railOrStack !== item.railOrStack ||
-      prior.status !== item.status
+      prior.status !== item.status ||
+      prior.sortOrder !== item.sortOrder ||
+      prior.progressPercent !== item.progressPercent ||
+      prior.statusSummary !== item.statusSummary ||
+      prior.statusCheckedAt !== item.statusCheckedAt ||
+      prior.estimatedDuration !== item.estimatedDuration ||
+      prior.estimatedTokens !== item.estimatedTokens
     ) {
       const ref = doc(db, 'users', uid, 'roadmapItems', id);
       promises.push(
@@ -698,11 +771,7 @@ export async function syncConfigToCloud(
           .then((s) =>
             s.exists()
               ? updateDoc(ref, {
-                  phase: nonEmptyStr(item.phase, 80, 'Phase 1 · Core $0 Engines'),
-                  title: nonEmptyStr(item.title, 200, 'Milestone'),
-                  detail: safeStr(item.detail, 600),
-                  railOrStack: safeStr(item.railOrStack, 160),
-                  status: VALID_ROADMAP_STATUSES.has(item.status) ? item.status : 'planned',
+                  ...buildRoadmapMutableFields(item),
                   updatedAt: serverTimestamp(),
                 })
               : setDoc(ref, buildRoadmapCreatePayload(uid, item))

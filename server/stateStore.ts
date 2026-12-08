@@ -53,6 +53,7 @@ const DEFAULT_ROADMAP_ITEMS = [
     detail: 'Build a programmatic Remotion + FFmpeg render pipeline turning scripts, beat cues, kinetic typography, animated comic panels, and synced ASS captions into crisp 1080x1920 / 1920x1080 MP4s at $0.00/render.',
     railOrStack: 'Remotion (React→MP4) · FFmpeg xfade/LUT · Edge/Kokoro VO',
     status: 'in_progress' as const,
+    progressPercent: 45,
   },
   {
     id: 'rm-v2',
@@ -77,6 +78,7 @@ const DEFAULT_ROADMAP_ITEMS = [
     detail: 'Watch the rendered MP4 with real audio/music inside Playback Suite, make instant script/beat re-renders if needed, and click Approve & Lock before any external upload executes.',
     railOrStack: 'MP4 Artifact Store · Pre-Delivery Gate · Revision Diff',
     status: 'in_progress' as const,
+    progressPercent: 75,
   },
   {
     id: 'rm-v5',
@@ -133,6 +135,7 @@ const DEFAULT_ROADMAP_ITEMS = [
     detail: 'Authorize YOUTUBE_TOKEN_JSON secret in GitHub repo for hands-free Shorts publishing + pinned affiliate comments.',
     railOrStack: 'YouTube Data API v3',
     status: 'in_progress' as const,
+    progressPercent: 35,
   },
   {
     id: 'rm-5',
@@ -197,6 +200,7 @@ const DEFAULT_ROADMAP_ITEMS = [
     detail: 'Draft, Standard, and Cinema quality toggles live for Free Tier workflows; extending per-run token budgets to Colab Writers Room and paid Veo tiers next.',
     railOrStack: 'Model & Render Tier Router · Token Cap',
     status: 'in_progress' as const,
+    progressPercent: 65,
   },
   {
     id: 'rm-11',
@@ -304,6 +308,58 @@ const DEFAULT_ROADMAP_ITEMS = [
   },
 ];
 
+const DEFAULT_ROADMAP_ESTIMATES: Record<
+  string,
+  { estimatedDuration: string; estimatedTokens: number; progressPercent?: number }
+> = {
+  'rm-v1': { estimatedDuration: '1–2 days', estimatedTokens: 85000, progressPercent: 45 },
+  'rm-v2': { estimatedDuration: '2–3 days', estimatedTokens: 120000 },
+  'rm-v3': { estimatedDuration: '1–2 days', estimatedTokens: 75000 },
+  'rm-v4': { estimatedDuration: '3–4 hrs', estimatedTokens: 32000, progressPercent: 75 },
+  'rm-v5': { estimatedDuration: '1–2 days', estimatedTokens: 90000 },
+  'rm-21': { estimatedDuration: '4–6 hrs', estimatedTokens: 55000 },
+  'rm-22': { estimatedDuration: '2–3 days', estimatedTokens: 110000 },
+  'rm-1': { estimatedDuration: 'Shipped', estimatedTokens: 0, progressPercent: 100 },
+  'rm-2': { estimatedDuration: 'Shipped', estimatedTokens: 0, progressPercent: 100 },
+  'rm-3': { estimatedDuration: 'Shipped', estimatedTokens: 0, progressPercent: 100 },
+  'rm-4': { estimatedDuration: '4–6 hrs', estimatedTokens: 45000, progressPercent: 35 },
+  'rm-5': { estimatedDuration: '1–2 days', estimatedTokens: 80000 },
+  'rm-6': { estimatedDuration: '4–6 hrs', estimatedTokens: 48000 },
+  'rm-7': { estimatedDuration: '2–3 days', estimatedTokens: 95000 },
+  'rm-8': { estimatedDuration: '1 day', estimatedTokens: 65000 },
+  'rm-9': { estimatedDuration: '1–2 days', estimatedTokens: 115000 },
+  'rm-10': { estimatedDuration: '6–8 hrs', estimatedTokens: 70000 },
+  'rm-14': { estimatedDuration: 'Shipped', estimatedTokens: 0, progressPercent: 100 },
+  'rm-13': { estimatedDuration: '3–5 hrs', estimatedTokens: 38000, progressPercent: 65 },
+  'rm-11': { estimatedDuration: '3–4 hrs', estimatedTokens: 40000 },
+  'rm-12': { estimatedDuration: '2–3 days', estimatedTokens: 105000 },
+  'rm-15': { estimatedDuration: '1 day', estimatedTokens: 72000 },
+  'rm-16': { estimatedDuration: '2–3 days', estimatedTokens: 125000 },
+  'rm-17': { estimatedDuration: 'Shipped', estimatedTokens: 0, progressPercent: 100 },
+  'rm-18': { estimatedDuration: '4–6 hrs', estimatedTokens: 52000 },
+  'rm-19': { estimatedDuration: 'Shipped', estimatedTokens: 0, progressPercent: 100 },
+  'rm-20': { estimatedDuration: 'Shipped', estimatedTokens: 0, progressPercent: 100 },
+  'rm-23': { estimatedDuration: '3–5 days', estimatedTokens: 180000 },
+  'rm-24': { estimatedDuration: '1–2 days', estimatedTokens: 95000 },
+  'rm-25': { estimatedDuration: '4–6 hrs', estimatedTokens: 60000 },
+  'rm-26': { estimatedDuration: '4–6 hrs', estimatedTokens: 58000 },
+  'rm-27': { estimatedDuration: '2–4 days', estimatedTokens: 140000 },
+};
+
+const ENRICHED_DEFAULT_ROADMAP_ITEMS = DEFAULT_ROADMAP_ITEMS.map((item) => {
+  const est = DEFAULT_ROADMAP_ESTIMATES[item.id];
+  return est
+    ? {
+        ...item,
+        estimatedDuration: est.estimatedDuration,
+        estimatedTokens: est.estimatedTokens,
+        ...(typeof est.progressPercent === 'number'
+          ? { progressPercent: est.progressPercent }
+          : {}),
+      }
+    : item;
+});
+
 const DEFAULT_CONFIG: StudioConfig = {
   killSwitchActive: false,
   dailyPostCap: 3,
@@ -323,7 +379,7 @@ const DEFAULT_CONFIG: StudioConfig = {
   socialAutoPost: DEFAULT_SOCIAL_AUTO_POST,
   aiBudget: DEFAULT_AI_BUDGET,
   defaultQualityTier: 'standard',
-  roadmapItems: DEFAULT_ROADMAP_ITEMS,
+  roadmapItems: ENRICHED_DEFAULT_ROADMAP_ITEMS,
   hiredAgents: [],
   customEngines: DEFAULT_CUSTOM_ENGINES,
   engineOverrides: {},
@@ -473,12 +529,32 @@ export function loadStudioState(): StudioState {
         const existing = Array.isArray(parsed.config?.roadmapItems)
           ? parsed.config.roadmapItems
           : [];
-        if (existing.length === 0) return DEFAULT_ROADMAP_ITEMS;
-        const existingIds = new Set(existing.map((item) => item.id));
-        const missingDefaults = DEFAULT_ROADMAP_ITEMS.filter(
+        if (existing.length === 0) return ENRICHED_DEFAULT_ROADMAP_ITEMS;
+        const hydrated = existing.map((item) => {
+          const est = DEFAULT_ROADMAP_ESTIMATES[item.id];
+          const next = { ...item };
+          if (typeof next.progressPercent !== 'number') {
+            if (typeof est?.progressPercent === 'number') {
+              next.progressPercent = est.progressPercent;
+            } else if (next.status === 'done') {
+              next.progressPercent = 100;
+            }
+          }
+          if (!next.estimatedDuration) {
+            next.estimatedDuration =
+              est?.estimatedDuration ?? (next.status === 'done' ? 'Shipped' : '2–4 hrs');
+          }
+          if (typeof next.estimatedTokens !== 'number') {
+            next.estimatedTokens =
+              est?.estimatedTokens ?? (next.status === 'done' ? 0 : 35000);
+          }
+          return next;
+        });
+        const existingIds = new Set(hydrated.map((item) => item.id));
+        const missingDefaults = ENRICHED_DEFAULT_ROADMAP_ITEMS.filter(
           (def) => !existingIds.has(def.id)
         );
-        return [...existing, ...missingDefaults];
+        return [...hydrated, ...missingDefaults];
       })(),
       hiredAgents: Array.isArray(parsed.config?.hiredAgents)
         ? parsed.config.hiredAgents

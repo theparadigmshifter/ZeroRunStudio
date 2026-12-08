@@ -797,7 +797,9 @@ export default function App() {
           ) : activeView === 'roadmap' ? (
             <RoadmapPanel
               config={state.config}
+              aiUsageLog={state.aiUsageLog ?? []}
               onSaveConfig={handleSaveConfig}
+              onStateUpdate={handleStateUpdate}
               onOpenCastingRoom={() => setActiveView('casting-room')}
             />
           ) : activeView === 'social-gates' ? (

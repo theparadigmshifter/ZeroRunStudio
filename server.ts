@@ -40,6 +40,7 @@ import {
   searchRedditTopics,
 } from './server/trendsProxy.ts';
 import {
+  checkRoadmapItemStatus,
   executeEnginePipeline,
   generateFieldIdeas,
   generateRecruitApplicants,
@@ -954,6 +955,50 @@ async function startServer() {
       const message = error instanceof Error ? error.message : 'Interview response failed.';
       const statusCode =
         message.includes('GEMINI_API_KEY')
+          ? 400
+          : message.includes('Budget Ceiling') || message.includes('Token Ceiling')
+            ? 429
+            : 500;
+      res.status(statusCode).json({ error: message });
+    }
+  });
+
+  // Live Status Check & Progress Audit for Roadmap Items
+  app.post('/api/roadmap/:id/status', async (req, res) => {
+    try {
+      const itemId = req.params.id;
+      const state = loadStudioState();
+      const target = (state.config.roadmapItems ?? []).find((i) => i.id === itemId);
+      if (!target) {
+        res.status(404).json({ error: `Roadmap item "${itemId}" not found.` });
+        return;
+      }
+
+      const report = await checkRoadmapItemStatus({ item: target });
+      const nextRoadmapItems = state.config.roadmapItems.map((i) =>
+        i.id === itemId
+          ? {
+              ...i,
+              progressPercent: report.progressPercent,
+              statusSummary: report.statusSummary,
+              statusCompleted: report.statusCompleted,
+              statusRemaining: report.statusRemaining,
+              statusNextAction: report.statusNextAction,
+              estimatedDuration: report.estimatedDuration,
+              estimatedTokens: report.estimatedTokens,
+              statusCheckedAt: report.statusCheckedAt,
+            }
+          : i
+      );
+
+      const updatedState = updateStudioConfig({ roadmapItems: nextRoadmapItems });
+      const updatedItem = updatedState.config.roadmapItems.find((i) => i.id === itemId);
+      res.json({ item: updatedItem, report, state: updatedState });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to check roadmap item status.';
+      const statusCode =
+        message.includes('GEMINI_API_KEY') || message.includes('API_KEY_INVALID')
           ? 400
           : message.includes('Budget Ceiling') || message.includes('Token Ceiling')
             ? 429
