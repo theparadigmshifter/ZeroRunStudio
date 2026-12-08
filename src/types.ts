@@ -541,6 +541,15 @@ export interface HistoryEntry {
   loggedAt: string;
 }
 
+export interface ModelQuotaLock {
+  model: string;
+  reason: 'daily_quota' | 'high_demand';
+  limitPerDay?: number;
+  resetsAt: string;
+  message: string;
+  recordedAt: string;
+}
+
 export interface StudioState {
   config: StudioConfig;
   winners: WinnerEntry[];
@@ -548,4 +557,5 @@ export interface StudioState {
   runs: PipelineRun[];
   socialGates?: SocialGateStatus[];
   aiUsageLog?: AiUsageEntry[];
+  modelQuotaLocks?: Record<string, ModelQuotaLock>;
 }

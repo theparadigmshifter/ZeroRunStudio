@@ -5,6 +5,7 @@ import type {
   AiUsageEntry,
   CaptionSegment,
   HistoryEntry,
+  ModelQuotaLock,
   PipelineRun,
   ReviewStatus,
   StudioConfig,
@@ -22,6 +23,70 @@ export const DEFAULT_AI_BUDGET: AiBudgetConfig = {
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const STATE_FILE = path.join(DATA_DIR, 'studio-state.json');
+const QUOTA_LOCKS_FILE = path.join(DATA_DIR, 'model-quota-locks.json');
+
+export function getActiveModelQuotaLocks(): Record<string, ModelQuotaLock> {
+  ensureDataDir();
+  if (!fs.existsSync(QUOTA_LOCKS_FILE)) return {};
+  try {
+    const raw = fs.readFileSync(QUOTA_LOCKS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Record<string, ModelQuotaLock>;
+    const now = Date.now();
+    const active: Record<string, ModelQuotaLock> = {};
+    let changed = false;
+    for (const [k, lock] of Object.entries(parsed ?? {})) {
+      if (!lock || !lock.resetsAt) {
+        changed = true;
+        continue;
+      }
+      const exp = Date.parse(lock.resetsAt);
+      if (Number.isFinite(exp) && exp > now) {
+        active[k] = lock;
+      } else {
+        changed = true;
+      }
+    }
+    if (changed) {
+      fs.writeFileSync(QUOTA_LOCKS_FILE, JSON.stringify(active, null, 2), 'utf-8');
+    }
+    return active;
+  } catch {
+    return {};
+  }
+}
+
+export function recordModelQuotaLock(lock: ModelQuotaLock): Record<string, ModelQuotaLock> {
+  ensureDataDir();
+  const current = getActiveModelQuotaLocks();
+  const key = lock.model.toLowerCase();
+  const existing = current[key];
+  // Never downgrade an active 24h daily_quota lock with a short high_demand notice
+  if (
+    existing &&
+    existing.reason === 'daily_quota' &&
+    lock.reason === 'high_demand' &&
+    Date.parse(existing.resetsAt) > Date.now()
+  ) {
+    return current;
+  }
+  const next: Record<string, ModelQuotaLock> = {
+    ...current,
+    [key]: { ...lock, model: key },
+  };
+  fs.writeFileSync(QUOTA_LOCKS_FILE, JSON.stringify(next, null, 2), 'utf-8');
+  return next;
+}
+
+export function clearModelQuotaLock(model: string): Record<string, ModelQuotaLock> {
+  ensureDataDir();
+  const current = getActiveModelQuotaLocks();
+  const key = model.toLowerCase();
+  if (!(key in current)) return current;
+  const next = { ...current };
+  delete next[key];
+  fs.writeFileSync(QUOTA_LOCKS_FILE, JSON.stringify(next, null, 2), 'utf-8');
+  return next;
+}
 
 const DEFAULT_REVENUE_GOALS = {
   monthlyGoalUsd: 1500,
@@ -600,6 +665,7 @@ export function loadStudioState(): StudioState {
     return {
       ...initial,
       socialGates: getPublicSocialGates(),
+      modelQuotaLocks: getActiveModelQuotaLocks(),
     };
   }
 
@@ -730,6 +796,7 @@ export function loadStudioState(): StudioState {
       runs: normalizedRuns,
       aiUsageLog: Array.isArray(parsed.aiUsageLog) ? parsed.aiUsageLog : [],
       socialGates: gates,
+      modelQuotaLocks: getActiveModelQuotaLocks(),
     };
 
     if (normalizedRuns.length !== rawRuns.length) {
@@ -745,17 +812,19 @@ export function loadStudioState(): StudioState {
       runs: [],
       aiUsageLog: [],
       socialGates: getPublicSocialGates(),
+      modelQuotaLocks: getActiveModelQuotaLocks(),
     };
   }
 }
 
 export function saveStudioState(state: StudioState): StudioState {
   ensureDataDir();
-  const { socialGates: _omit, ...persistable } = state;
+  const { socialGates: _omit, modelQuotaLocks: _omitLocks, ...persistable } = state;
   fs.writeFileSync(STATE_FILE, JSON.stringify(persistable, null, 2), 'utf-8');
   return {
     ...persistable,
     socialGates: getPublicSocialGates(),
+    modelQuotaLocks: getActiveModelQuotaLocks(),
   };
 }
 

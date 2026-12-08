@@ -39,10 +39,13 @@ import { getIdeaModelOption, type IdeaModelOptionId } from '../src/lib/ideaModel
 import { computeTopicHash } from './trendsProxy.ts';
 import {
   appendAiUsageEntry,
+  clearModelQuotaLock,
   DEFAULT_AI_BUDGET,
+  getActiveModelQuotaLocks,
   getTodayAiUsageSummary,
   getTodayModelCallCounts,
   loadStudioState,
+  recordModelQuotaLock,
 } from './stateStore.ts';
 
 const MODEL_NAME = 'gemini-4-hydrogen';
@@ -142,10 +145,45 @@ function parseRetryDelayMs(msg: string): number {
   return 60 * 60 * 1000; // 1 hour fallback cooldown
 }
 
+function isHighDemandError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes('503') || msg.includes('UNAVAILABLE') || /high demand/i.test(msg);
+}
+
 function markModelDailyQuotaExhausted(model: string, err: unknown): void {
   const msg = err instanceof Error ? err.message : String(err);
   const delayMs = parseRetryDelayMs(msg);
-  modelDailyQuotaUntil.set(model, Date.now() + delayMs);
+  const untilMs = Date.now() + delayMs;
+  modelDailyQuotaUntil.set(model, untilMs);
+  const limitMatch = msg.match(/limit:\s*(\d+)/i);
+  const limitPerDay = limitMatch?.[1] ? Number(limitMatch[1]) : undefined;
+  try {
+    recordModelQuotaLock({
+      model,
+      reason: 'daily_quota',
+      limitPerDay,
+      resetsAt: new Date(untilMs).toISOString(),
+      message: formatGeminiError(err).message,
+      recordedAt: new Date().toISOString(),
+    });
+  } catch {
+    // Non-fatal persistence
+  }
+}
+
+function markModelHighDemand(model: string, err: unknown): void {
+  const untilMs = Date.now() + 90_000; // 90s temporary busy indicator
+  try {
+    recordModelQuotaLock({
+      model,
+      reason: 'high_demand',
+      resetsAt: new Date(untilMs).toISOString(),
+      message: formatGeminiError(err).message,
+      recordedAt: new Date().toISOString(),
+    });
+  } catch {
+    // Non-fatal persistence
+  }
 }
 
 const FREE_TIER_HYDROGEN_SOFT_CAP = 16;
@@ -164,6 +202,15 @@ function isModelQuotaCoolingDown(model: string): boolean {
   if (until) {
     if (Date.now() < until) return true;
     modelDailyQuotaUntil.delete(model);
+  }
+  try {
+    const persisted = getActiveModelQuotaLocks()[model.toLowerCase()];
+    if (persisted && persisted.reason === 'daily_quota' && Date.parse(persisted.resetsAt) > Date.now()) {
+      modelDailyQuotaUntil.set(model, Date.parse(persisted.resetsAt));
+      return true;
+    }
+  } catch {
+    // Non-fatal
   }
   // In strict $0 Free Tier mode, proactively protect gemini-4-hydrogen before Google's 20 RPD hard wall
   if (model === MODEL_NAME && isFreeTierStrictMode()) {
@@ -513,23 +560,29 @@ async function callJsonAgent<T>(
       : prompt;
 
   const attempts: Array<{ model: string; delayMs: number; useThinking: boolean }> =
-    ctx.qualityTier === 'draft' || dialRuntime.dial < 40 || freeStrict
+    freeStrict
       ? [
           { model: FALLBACK_MODEL, delayMs: 0, useThinking: false },
-          { model: FALLBACK_MODEL, delayMs: 1200, useThinking: false },
-          { model: FALLBACK_MODEL, delayMs: 2600, useThinking: false },
-          { model: MODEL_NAME, delayMs: 400, useThinking: false },
+          { model: FALLBACK_MODEL, delayMs: 1400, useThinking: false },
+          { model: FALLBACK_MODEL, delayMs: 2800, useThinking: false },
         ]
-      : [
-          { model: MODEL_NAME, delayMs: 0, useThinking: true },
-          { model: FALLBACK_MODEL, delayMs: 600, useThinking: false },
-          { model: FALLBACK_MODEL, delayMs: 1800, useThinking: false },
-          { model: MODEL_NAME, delayMs: 1200, useThinking: false },
-        ];
+      : ctx.qualityTier === 'draft' || dialRuntime.dial < 40
+        ? [
+            { model: FALLBACK_MODEL, delayMs: 0, useThinking: false },
+            { model: FALLBACK_MODEL, delayMs: 1200, useThinking: false },
+            { model: MODEL_NAME, delayMs: 400, useThinking: false },
+          ]
+        : [
+            { model: MODEL_NAME, delayMs: 0, useThinking: true },
+            { model: FALLBACK_MODEL, delayMs: 600, useThinking: false },
+            { model: FALLBACK_MODEL, delayMs: 1800, useThinking: false },
+            { model: MODEL_NAME, delayMs: 1200, useThinking: false },
+          ];
 
   const plannedAttempts = prioritizeAvailableAttempts(attempts);
   const exhaustedInCall = new Set<string>();
   let lastError: unknown;
+  let lastHighDemandError: unknown;
   let lastAttemptedModel = plannedAttempts[0].model;
   for (const attempt of plannedAttempts) {
     if (exhaustedInCall.has(attempt.model)) continue;
@@ -554,6 +607,11 @@ async function callJsonAgent<T>(
         throw new Error('Gemini returned an empty response payload.');
       }
       const parsed = JSON.parse(raw) as T;
+      try {
+        clearModelQuotaLock(attempt.model);
+      } catch {
+        // Non-fatal
+      }
       const usage = response.usageMetadata;
       const inputTokens =
         usage?.promptTokenCount ?? Math.ceil((enrichedSystemInstruction.length + prompt.length) / 4);
@@ -590,6 +648,10 @@ async function callJsonAgent<T>(
         exhaustedInCall.add(attempt.model);
         continue;
       }
+      if (isHighDemandError(err)) {
+        lastHighDemandError = err;
+        markModelHighDemand(attempt.model, err);
+      }
       if (!isTransientError(err)) {
         const formatted = formatGeminiError(err);
         try {
@@ -614,8 +676,7 @@ async function callJsonAgent<T>(
       }
     }
   }
-
-  const formatted = formatGeminiError(lastError);
+  const formatted = formatGeminiError(lastHighDemandError ?? lastError);
   try {
     appendAiUsageEntry({
       operation: ctx.operation,
@@ -3270,15 +3331,23 @@ Rules:
     ],
   };
 
-  const attempts = prioritizeAvailableAttempts([
-    { model: FALLBACK_MODEL, delayMs: 0 },
-    { model: FALLBACK_MODEL, delayMs: 1200 },
-    { model: FALLBACK_MODEL, delayMs: 2600 },
-    { model: MODEL_NAME, delayMs: 400 },
-  ]);
+  const attempts = prioritizeAvailableAttempts(
+    isFreeTierStrictMode()
+      ? [
+          { model: FALLBACK_MODEL, delayMs: 0 },
+          { model: FALLBACK_MODEL, delayMs: 1400 },
+          { model: FALLBACK_MODEL, delayMs: 2800 },
+        ]
+      : [
+          { model: FALLBACK_MODEL, delayMs: 0 },
+          { model: FALLBACK_MODEL, delayMs: 1200 },
+          { model: MODEL_NAME, delayMs: 400 },
+        ]
+  );
   const exhaustedInCall = new Set<string>();
 
   let lastError: unknown;
+  let lastHighDemandError: unknown;
   for (const attempt of attempts) {
     if (exhaustedInCall.has(attempt.model)) continue;
     if (attempt.delayMs > 0) await sleep(attempt.delayMs);
@@ -3304,6 +3373,11 @@ Rules:
         estimatedDuration?: string;
         estimatedTokens?: number;
       };
+      try {
+        clearModelQuotaLock(attempt.model);
+      } catch {
+        // Non-fatal
+      }
 
       const usage = response.usageMetadata;
       const inputTokens =
@@ -3362,10 +3436,14 @@ Rules:
         exhaustedInCall.add(attempt.model);
         continue;
       }
+      if (isHighDemandError(err)) {
+        lastHighDemandError = err;
+        markModelHighDemand(attempt.model, err);
+      }
       if (!isTransientError(err)) throw formatGeminiError(err);
     }
   }
-  throw formatGeminiError(lastError);
+  throw formatGeminiError(lastHighDemandError ?? lastError);
 }
 
 export async function checkRoadmapItemsStatusBatch(params: {
@@ -3451,15 +3529,23 @@ Rules:
     required: ['reports'],
   };
 
-  const attempts = prioritizeAvailableAttempts([
-    { model: FALLBACK_MODEL, delayMs: 0 },
-    { model: FALLBACK_MODEL, delayMs: 1200 },
-    { model: FALLBACK_MODEL, delayMs: 2600 },
-    { model: MODEL_NAME, delayMs: 400 },
-  ]);
+  const attempts = prioritizeAvailableAttempts(
+    isFreeTierStrictMode()
+      ? [
+          { model: FALLBACK_MODEL, delayMs: 0 },
+          { model: FALLBACK_MODEL, delayMs: 1400 },
+          { model: FALLBACK_MODEL, delayMs: 2800 },
+        ]
+      : [
+          { model: FALLBACK_MODEL, delayMs: 0 },
+          { model: FALLBACK_MODEL, delayMs: 1200 },
+          { model: MODEL_NAME, delayMs: 400 },
+        ]
+  );
   const exhaustedInCall = new Set<string>();
 
   let lastError: unknown;
+  let lastHighDemandError: unknown;
   for (const attempt of attempts) {
     if (exhaustedInCall.has(attempt.model)) continue;
     if (attempt.delayMs > 0) await sleep(attempt.delayMs);
@@ -3488,6 +3574,11 @@ Rules:
           estimatedTokens?: number;
         }>;
       };
+      try {
+        clearModelQuotaLock(attempt.model);
+      } catch {
+        // Non-fatal
+      }
 
       const usage = response.usageMetadata;
       const inputTokens =
@@ -3551,10 +3642,14 @@ Rules:
         exhaustedInCall.add(attempt.model);
         continue;
       }
+      if (isHighDemandError(err)) {
+        lastHighDemandError = err;
+        markModelHighDemand(attempt.model, err);
+      }
       if (!isTransientError(err)) throw formatGeminiError(err);
     }
   }
-  throw formatGeminiError(lastError);
+  throw formatGeminiError(lastHighDemandError ?? lastError);
 }
 
 

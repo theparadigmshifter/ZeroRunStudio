@@ -26,8 +26,15 @@ import {
   Wallet,
   Zap,
 } from 'lucide-react';
-import type { AiUsageEntry, RoadmapItem, StudioConfig, StudioState } from '../types.ts';
+import type {
+  AiUsageEntry,
+  ModelQuotaLock,
+  RoadmapItem,
+  StudioConfig,
+  StudioState,
+} from '../types.ts';
 import {
+  fetchStudioState,
   refreshAllRoadmapStatusesApi,
   requestRoadmapItemStatusApi,
 } from '../lib/api.ts';
@@ -38,6 +45,7 @@ import { VideoChainBlueprint } from './VideoChainBlueprint.tsx';
 interface RoadmapPanelProps {
   config: StudioConfig;
   aiUsageLog?: AiUsageEntry[];
+  modelQuotaLocks?: Record<string, ModelQuotaLock>;
   onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
   onStateUpdate?: (nextState: StudioState) => void;
   onOpenCastingRoom?: () => void;
@@ -428,6 +436,7 @@ function computeBestNowScore(
 export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   config,
   aiUsageLog = [],
+  modelQuotaLocks = {},
   onSaveConfig,
   onStateUpdate,
   onOpenCastingRoom,
@@ -496,7 +505,6 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const completionPct =
     items.length > 0 ? Math.round((doneCount / items.length) * 100) : 0;
 
-  // Live daily token & Free Tier request quota calculation
   // Live daily token & Free Tier request quota calculation (aligned to midnight Pacific Time)
   const monthlyHardUsdCeiling = config.aiBudget?.monthlyHardUsdCeiling ?? 0;
   const isPaidWalletMode = monthlyHardUsdCeiling > 0;
@@ -519,14 +527,50 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     return { tokens, calls, hydrogenCalls, flashLiteCalls };
   }, [aiUsageLog]);
 
+  const nowMs = Date.now();
+  const findActiveLock = (needle: string, reason: ModelQuotaLock['reason']): ModelQuotaLock | null => {
+    for (const [k, lock] of Object.entries(modelQuotaLocks)) {
+      if (!k.toLowerCase().includes(needle)) continue;
+      if (lock.reason !== reason) continue;
+      const exp = Date.parse(lock.resetsAt);
+      if (Number.isFinite(exp) && exp > nowMs) return lock;
+    }
+    return null;
+  };
+  const formatResetRemaining = (resetsAtIso?: string): string => {
+    if (!resetsAtIso) return '12am PT';
+    const diffMs = Math.max(0, Date.parse(resetsAtIso) - Date.now());
+    const totalMins = Math.ceil(diffMs / 60_000);
+    if (totalMins < 60) return `~${Math.max(1, totalMins)}m`;
+    const hrs = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    return mins > 0 ? `~${hrs}h ${mins}m` : `~${hrs}h`;
+  };
+
+  const hydroQuotaLock = findActiveLock('hydrogen', 'daily_quota');
+  const liteQuotaLock = findActiveLock('flash-lite', 'daily_quota');
+  const liteHighDemandLock = findActiveLock('flash-lite', 'high_demand');
+
   const tokensUsedToday = todayUsage.tokens;
   const callsUsedToday = todayUsage.calls;
   const tokensRemainingToday = Math.max(0, dailyTokenLimit - tokensUsedToday);
   const callsRemainingToday = Math.max(0, dailyCallLimit - callsUsedToday);
-  const tokenBalancePct =
-    dailyTokenLimit > 0 ? Math.round((tokensRemainingToday / dailyTokenLimit) * 100) : 100;
-  const hydrogenRemainingToday = Math.max(0, FREE_TIER_HYDROGEN_RPD - todayUsage.hydrogenCalls);
-  const flashLiteRemainingToday = Math.max(0, FREE_TIER_FLASH_LITE_RPD - todayUsage.flashLiteCalls);
+  const hydrogenRemainingToday = hydroQuotaLock
+    ? 0
+    : Math.max(0, FREE_TIER_HYDROGEN_RPD - todayUsage.hydrogenCalls);
+  const flashLiteRemainingToday = liteQuotaLock
+    ? 0
+    : Math.max(0, FREE_TIER_FLASH_LITE_RPD - todayUsage.flashLiteCalls);
+
+  const isLocalCapMaxed = tokensRemainingToday <= 0 || callsRemainingToday <= 0;
+  const isUpstreamFreeMaxed =
+    !isPaidWalletMode && (Boolean(liteQuotaLock) || flashLiteRemainingToday <= 0);
+  const isWorkBlocked = isLocalCapMaxed || isUpstreamFreeMaxed;
+  const tokenBalancePct = isWorkBlocked
+    ? 0
+    : dailyTokenLimit > 0
+      ? Math.round((tokensRemainingToday / dailyTokenLimit) * 100)
+      : 100;
 
   // Live multi-task workload model: recalculates EVERY card when crew, mode, or active statuses change
   const studioWorkload = useMemo(() => {
@@ -1139,6 +1183,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   };
 
   const handleRequestStatus = async (item: RoadmapItem) => {
+    if (isWorkBlocked) return;
     setCheckingId(item.id);
     setStatusErrors((prev) => {
       const next = { ...prev };
@@ -1156,6 +1201,9 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Status check failed.';
       setStatusErrors((prev) => ({ ...prev, [item.id]: msg }));
+      if (onStateUpdate) {
+        void fetchStudioState().then(onStateUpdate).catch(() => {});
+      }
     } finally {
       setCheckingId(null);
     }
@@ -1189,7 +1237,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   };
 
   const handleRefreshAllActive = async () => {
-    if (refreshingAll || activeStatusItems.length === 0) return;
+    if (refreshingAll || activeStatusItems.length === 0 || isWorkBlocked) return;
     setRefreshAllNotice(null);
     setRefreshAllError(null);
     setStatusErrors({});
@@ -1207,6 +1255,9 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Batch status refresh failed.';
       setRefreshAllError(msg);
+      if (onStateUpdate) {
+        void fetchStudioState().then(onStateUpdate).catch(() => {});
+      }
     } finally {
       setRefreshingAll(false);
     }
@@ -1989,17 +2040,27 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             {(isInProgress || isDoNow) && (
               <button
                 type="button"
-                disabled={isChecking || isBusy}
+                disabled={isChecking || isBusy || isWorkBlocked}
                 onClick={() => void handleRequestStatus(item)}
-                title="Audit live workspace & update progress report"
-                className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-60 whitespace-nowrap shrink-0"
+                title={
+                  isWorkBlocked
+                    ? 'Daily quota maxed out — cannot run AI status checks until midnight PT reset or Max Wallet (Paid)'
+                    : 'Audit live workspace & update progress report'
+                }
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 ${
+                  isWorkBlocked
+                    ? 'border-red-500/40 bg-red-950/30 text-red-300 cursor-not-allowed'
+                    : 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                }`}
               >
                 {isChecking ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
                 ) : (
                   <Activity className="h-3 w-3" />
                 )}
-                <span>{isChecking ? 'Checking...' : 'Request Status'}</span>
+                <span>
+                  {isChecking ? 'Checking...' : isWorkBlocked ? 'Maxed Out' : 'Request Status'}
+                </span>
               </button>
             )}
 
@@ -2188,16 +2249,31 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
           )}
           <button
             type="button"
-            disabled={Boolean(refreshingAll) || Boolean(checkingId) || activeStatusItems.length === 0}
+            disabled={
+              Boolean(refreshingAll) ||
+              Boolean(checkingId) ||
+              activeStatusItems.length === 0 ||
+              isWorkBlocked
+            }
             onClick={() => void handleRefreshAllActive()}
-            title="Audit live workspace and refresh progress for every Do Now and In Progress item"
-            className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50 whitespace-nowrap shrink-0"
+            title={
+              isWorkBlocked
+                ? 'Daily quota maxed out — cannot run AI checks until midnight PT reset or Max Wallet (Paid)'
+                : 'Audit live workspace and refresh progress for every Do Now and In Progress item'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 ${
+              isWorkBlocked
+                ? 'border-red-500/45 bg-red-950/35 text-red-200 cursor-not-allowed'
+                : 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+            }`}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshingAll ? 'animate-spin' : ''}`} />
             <span>
               {refreshingAll
                 ? `Refreshing ${activeStatusItems.length} active...`
-                : `Refresh All Active (${activeStatusItems.length})`}
+                : isWorkBlocked
+                  ? 'Maxed Out · Paused'
+                  : `Refresh All Active (${activeStatusItems.length})`}
             </span>
           </button>
           <span className="font-mono text-xs text-emerald-400 tabular-nums">
@@ -2271,18 +2347,37 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
           </p>
         </div>
 
-        <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
-          <p className="text-xs text-slate-400">
-            {isPaidWalletMode
-              ? `Daily Credit Cap ($${monthlyHardUsdCeiling}/mo)`
-              : 'Daily Free Balance ($0.00)'}
-          </p>
+        <div
+          className={`rounded-lg border p-4 ${
+            isWorkBlocked
+              ? 'border-red-500/60 bg-red-950/20'
+              : liteHighDemandLock || hydroQuotaLock
+                ? 'border-amber-500/45 bg-[#111827]'
+                : 'border-slate-800 bg-[#111827]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className={`text-xs ${isWorkBlocked ? 'text-red-300 font-semibold' : 'text-slate-400'}`}>
+              {isPaidWalletMode
+                ? `Daily Credit Cap ($${monthlyHardUsdCeiling}/mo)`
+                : 'Daily Free Balance ($0.00)'}
+            </p>
+            {isWorkBlocked && (
+              <span className="font-mono text-[10px] font-bold uppercase text-red-400">
+                MAXED OUT
+              </span>
+            )}
+          </div>
           <p
             className={`mt-1.5 font-mono text-2xl font-semibold tabular-nums ${
-              isPaidWalletMode ? 'text-amber-300' : 'text-emerald-400'
+              isWorkBlocked
+                ? 'text-red-400'
+                : isPaidWalletMode
+                  ? 'text-amber-300'
+                  : 'text-emerald-400'
             }`}
           >
-            {formatCompactTokens(tokensRemainingToday)}{' '}
+            {isWorkBlocked ? '0' : formatCompactTokens(tokensRemainingToday)}{' '}
             <span className="text-xs font-normal text-slate-500">
               / {formatCompactTokens(dailyTokenLimit)}
             </span>
@@ -2290,29 +2385,59 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
             <div
               className={`h-full transition-all duration-300 ${
-                isPaidWalletMode
-                  ? 'bg-amber-400'
-                  : tokenBalancePct > 30
-                    ? 'bg-emerald-500'
-                    : 'bg-amber-500'
+                isWorkBlocked
+                  ? 'bg-red-500'
+                  : isPaidWalletMode
+                    ? 'bg-amber-400'
+                    : tokenBalancePct > 30
+                      ? 'bg-emerald-500'
+                      : 'bg-amber-500'
               }`}
               style={{ width: `${tokenBalancePct}%` }}
             />
           </div>
           <p className="mt-1.5 font-mono text-[10px] text-slate-400 tabular-nums">
             {callsRemainingToday}/{dailyCallLimit} calls left
-            {isPaidWalletMode
-              ? ' · Paid tier unlocked · resets 12am PT'
-              : (
-                  <>
-                    {' · Lite '}
-                    {flashLiteRemainingToday}/500 · Hydro{' '}
-                    <span className={hydrogenRemainingToday <= 4 ? 'text-amber-400' : 'text-slate-300'}>
-                      {hydrogenRemainingToday}/20
-                    </span>
-                  </>
-                )}
+            {isPaidWalletMode ? (
+              ' · Paid tier unlocked · resets 12am PT'
+            ) : (
+              <>
+                {' · Lite '}
+                <span className={flashLiteRemainingToday <= 0 ? 'text-red-400 font-semibold' : 'text-slate-300'}>
+                  {flashLiteRemainingToday}/500{liteQuotaLock ? ' MAXED' : ''}
+                </span>
+                {' · Hydro '}
+                <span
+                  className={
+                    hydrogenRemainingToday <= 0
+                      ? 'text-red-400 font-semibold'
+                      : hydrogenRemainingToday <= 4
+                        ? 'text-amber-400'
+                        : 'text-slate-300'
+                  }
+                >
+                  {hydrogenRemainingToday}/20{hydroQuotaLock ? ' MAXED' : ''}
+                </span>
+              </>
+            )}
           </p>
+          {isWorkBlocked ? (
+            <p className="mt-1.5 text-[11px] font-medium leading-snug text-red-300">
+              Maxed out — AI tasks paused until reset (
+              {formatResetRemaining(liteQuotaLock?.resetsAt ?? hydroQuotaLock?.resetsAt)} · 12am PT).
+              {!isPaidWalletMode ? ' Use Max Wallet (Paid) to resume.' : ''}
+            </p>
+          ) : liteHighDemandLock ? (
+            <p className="mt-1.5 text-[11px] leading-snug text-amber-300">
+              Flash Lite busy (Google 503 high demand) · Quota intact — retry in a moment.
+              {hydroQuotaLock ? ` Hydro maxed (${formatResetRemaining(hydroQuotaLock.resetsAt)}).` : ''}
+            </p>
+          ) : hydroQuotaLock && !isPaidWalletMode ? (
+            <p className="mt-1.5 text-[11px] leading-snug text-amber-300/90">
+              Hydrogen maxed ({formatResetRemaining(hydroQuotaLock.resetsAt)} · 12am PT) · Running on
+              Flash Lite ($0).
+            </p>
+          ) : null}
         </div>
 
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">

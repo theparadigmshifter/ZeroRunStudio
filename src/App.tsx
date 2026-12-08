@@ -799,6 +799,7 @@ export default function App() {
             <RoadmapPanel
               config={state.config}
               aiUsageLog={state.aiUsageLog ?? []}
+              modelQuotaLocks={state.modelQuotaLocks ?? {}}
               onSaveConfig={handleSaveConfig}
               onStateUpdate={handleStateUpdate}
               onOpenCastingRoom={() => setActiveView('casting-room')}
