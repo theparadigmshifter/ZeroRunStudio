@@ -101,6 +101,8 @@ export const VoiceoverStudioSelector: React.FC<VoiceoverStudioSelectorProps> = (
   );
   const [generating, setGenerating] = useState(false);
   const [mastering, setMastering] = useState(false);
+  const synthEta = useProcessEta(generating, 7000);
+  const masterEta = useProcessEta(mastering, 4500);
   const [addMusicBed, setAddMusicBed] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -566,7 +568,7 @@ export const VoiceoverStudioSelector: React.FC<VoiceoverStudioSelectorProps> = (
               {generating ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Synthesizing WAV...</span>
+                  <span className="tabular-nums">Synthesizing · {synthEta.compactEta}</span>
                 </>
               ) : (
                 <>
@@ -653,7 +655,7 @@ export const VoiceoverStudioSelector: React.FC<VoiceoverStudioSelectorProps> = (
               {mastering ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Mastering EQ + -14 LUFS...</span>
+                  <span className="tabular-nums">Mastering -14 LUFS · {masterEta.compactEta}</span>
                 </>
               ) : (
                 <>

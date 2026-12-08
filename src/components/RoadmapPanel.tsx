@@ -42,6 +42,12 @@ import {
   requestRoadmapItemStatusApi,
 } from '../lib/api.ts';
 import { AGENT_CREW } from '../lib/agentCrew.ts';
+import {
+  computeRemainingWorkEta,
+  formatProjectedClockEta,
+  formatRemainingHours,
+  useProcessEta,
+} from '../lib/processEta.ts';
 import { FieldIdeaButton } from './FieldIdeaButton.tsx';
 import { VideoChainBlueprint } from './VideoChainBlueprint.tsx';
 
@@ -467,6 +473,8 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const [expandedDelegateIds, setExpandedDelegateIds] = useState<Record<string, boolean>>({});
   const [statusErrors, setStatusErrors] = useState<Record<string, string>>({});
 
+  const singleCheckEta = useProcessEta(Boolean(checkingId), 4500);
+
   // Smart Change-Triggered Auto-Refresh ("Auto-Sync on Change")
   const [autoSyncOnChange, setAutoSyncOnChange] = useState<boolean>(() => {
     try {
@@ -537,6 +545,10 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const activeStatusItems = useMemo(
     () => items.filter((i) => i.status === 'do_now' || i.status === 'in_progress'),
     [items]
+  );
+  const batchRefreshEta = useProcessEta(
+    refreshingAll,
+    3500 + Math.max(1, activeStatusItems.length) * 1400
   );
   const doneCount = items.filter((i) => i.status === 'done').length;
   const inProgressCount = items.filter((i) => i.status === 'in_progress').length;
@@ -650,6 +662,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     let activeTokens = 0;
     let activeCalls = 0;
     let activeMaxWallHours = 0;
+    let activeMaxRemainingHours = 0;
     let totalSharedAssignments = 0;
 
     for (const item of items) {
@@ -691,6 +704,12 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         activeTokens += metrics.effectiveTokens;
         activeCalls += metrics.estimatedCalls;
         activeMaxWallHours = Math.max(activeMaxWallHours, metrics.effectiveHours);
+        const itemPct = Math.max(
+          0,
+          Math.min(100, item.progressPercent ?? (item.status === 'in_progress' ? 35 : 0))
+        );
+        const itemRemHours = Math.max(0, metrics.effectiveHours * (1 - itemPct / 100));
+        activeMaxRemainingHours = Math.max(activeMaxRemainingHours, itemRemHours);
         if (sharedCrewCount > 0) totalSharedAssignments += 1;
       }
     }
@@ -702,6 +721,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
       activeTokens,
       activeCalls,
       activeMaxWallHours,
+      activeMaxRemainingHours,
       hasCrewContention: totalSharedAssignments > 0,
     };
   }, [items]);
@@ -1767,7 +1787,14 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     const effectiveCrewUnits = itemWorkload?.effectiveCrewUnits ?? assignedAgents.length;
     const sharedCrewCount = itemWorkload?.sharedCrewCount ?? 0;
     const concurrentTasks = itemWorkload?.concurrentTasks ?? 1;
-    const { effectiveDuration, effectiveTokens, estimatedCalls, speedFactor, isAccelerated } =
+    const {
+      effectiveDuration,
+      effectiveHours,
+      effectiveTokens,
+      estimatedCalls,
+      speedFactor,
+      isAccelerated,
+    } =
       itemWorkload?.metrics ??
       computeBoostedMetrics(
         baseDuration,
@@ -2159,84 +2186,106 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
               )}
 
               {/* Progress Bar for In-Progress, Paused (progress saved), and checked Do Now items */}
-              {showProgressBar && (
-                <div
-                  className={`mt-2 max-w-xl rounded-md border px-3 py-2 ${
-                    isPaused
-                      ? 'border-indigo-500/35 bg-indigo-950/30'
-                      : 'border-slate-800/90 bg-[#0A0E17]/80'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`font-medium ${
-                          isPaused ? 'text-indigo-200' : 'text-slate-300'
-                        }`}
-                      >
-                        {isPaused
-                          ? 'Paused · progress saved'
-                          : isDoNow
-                            ? 'Active Progress'
-                            : 'Build Progress'}
-                      </span>
-                      {isPaused && item.pausedAt ? (
-                        <span className="font-mono text-[10px] text-indigo-300/80">
-                          Paused {formatRelativeChecked(item.pausedAt)}
-                        </span>
-                      ) : item.statusCheckedAt ? (
-                        <span className="font-mono text-[10px] text-slate-500">
-                          Checked {formatRelativeChecked(item.statusCheckedAt)}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`font-mono font-semibold tabular-nums ${
-                          isPaused
-                            ? 'text-indigo-300'
-                            : isDoNow
-                              ? 'text-cyan-300'
-                              : 'text-amber-300'
-                        }`}
-                      >
-                        {progressPct}%
-                      </span>
-                      {hasReport && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedReportIds((prev) => ({
-                              ...prev,
-                              [item.id]: !prev[item.id],
-                            }))
-                          }
-                          className="inline-flex items-center gap-0.5 text-[11px] font-medium text-slate-400 hover:text-slate-100"
+              {showProgressBar && (() => {
+                const workEta = computeRemainingWorkEta(effectiveHours, progressPct);
+                return (
+                  <div
+                    className={`mt-2 max-w-xl rounded-md border px-3 py-2 ${
+                      isPaused
+                        ? 'border-indigo-500/35 bg-indigo-950/30'
+                        : 'border-slate-800/90 bg-[#0A0E17]/80'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`font-medium ${
+                            isPaused ? 'text-indigo-200' : 'text-slate-300'
+                          }`}
                         >
-                          <span>{isReportExpanded ? 'Hide report' : 'View report'}</span>
-                          {isReportExpanded ? (
-                            <ChevronUp className="h-3 w-3" />
-                          ) : (
-                            <ChevronDown className="h-3 w-3" />
-                          )}
-                        </button>
-                      )}
+                          {isPaused
+                            ? 'Paused · progress saved'
+                            : isDoNow
+                              ? 'Active Progress'
+                              : 'Build Progress'}
+                        </span>
+                        {progressPct < 100 && workEta.remainingHours > 0 && (
+                          <span
+                            className={`inline-flex items-center gap-1 font-mono text-[10px] tabular-nums ${
+                              isPaused ? 'text-indigo-300/90' : 'text-cyan-300'
+                            }`}
+                            title={
+                              isPaused
+                                ? `Estimated work remaining once resumed: ${workEta.remainingLabel}`
+                                : `Projected completion at current crew & speed boost: ${workEta.finishClockLabel}`
+                            }
+                          >
+                            <Timer className="h-2.5 w-2.5 shrink-0" />
+                            <span>
+                              {isPaused
+                                ? `${workEta.remainingLabel} (paused)`
+                                : workEta.combinedLabel}
+                            </span>
+                          </span>
+                        )}
+                        {isPaused && item.pausedAt ? (
+                          <span className="font-mono text-[10px] text-indigo-300/75">
+                            Paused {formatRelativeChecked(item.pausedAt)}
+                          </span>
+                        ) : item.statusCheckedAt ? (
+                          <span className="font-mono text-[10px] text-slate-500">
+                            Checked {formatRelativeChecked(item.statusCheckedAt)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`font-mono font-semibold tabular-nums ${
+                            isPaused
+                              ? 'text-indigo-300'
+                              : isDoNow
+                                ? 'text-cyan-300'
+                                : 'text-amber-300'
+                          }`}
+                        >
+                          {progressPct}%
+                        </span>
+                        {hasReport && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedReportIds((prev) => ({
+                                ...prev,
+                                [item.id]: !prev[item.id],
+                              }))
+                            }
+                            className="inline-flex items-center gap-0.5 text-[11px] font-medium text-slate-400 hover:text-slate-100 whitespace-nowrap"
+                          >
+                            <span>{isReportExpanded ? 'Hide report' : 'View report'}</span>
+                            {isReportExpanded ? (
+                              <ChevronUp className="h-3 w-3" />
+                            ) : (
+                              <ChevronDown className="h-3 w-3" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          isPaused
+                            ? 'bg-indigo-400/80'
+                            : isDoNow
+                              ? 'bg-gradient-to-r from-cyan-500 to-emerald-400'
+                              : 'bg-gradient-to-r from-amber-500 to-emerald-400'
+                        }`}
+                        style={{ width: `${progressPct}%` }}
+                      />
                     </div>
                   </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className={`h-full rounded-full transition-all duration-500 ${
-                        isPaused
-                          ? 'bg-indigo-400/80'
-                          : isDoNow
-                            ? 'bg-gradient-to-r from-cyan-500 to-emerald-400'
-                            : 'bg-gradient-to-r from-amber-500 to-emerald-400'
-                      }`}
-                      style={{ width: `${progressPct}%` }}
-                    />
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Inline Error Notice for Status Request */}
               {rowError && (
@@ -2387,8 +2436,12 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                 ) : (
                   <Activity className="h-3 w-3" />
                 )}
-                <span>
-                  {isChecking ? 'Checking...' : isWorkBlocked ? 'Maxed Out' : 'Request Status'}
+                <span className="tabular-nums">
+                  {isChecking
+                    ? `Checking · ${singleCheckEta.compactEta}`
+                    : isWorkBlocked
+                      ? 'Maxed Out'
+                      : 'Request Status'}
                 </span>
               </button>
             )}
@@ -2689,9 +2742,9 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             }`}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshingAll ? 'animate-spin' : ''}`} />
-            <span>
+            <span className="tabular-nums">
               {refreshingAll
-                ? `Refreshing ${activeStatusItems.length} active...`
+                ? `Refreshing ${activeStatusItems.length} · ${batchRefreshEta.compactEta}`
                 : isWorkBlocked
                   ? 'Maxed Out · Paused'
                   : `Refresh All Active (${activeStatusItems.length})`}
@@ -2887,10 +2940,18 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             ~{formatCompactTokens(activeQueueTokens)}{' '}
             {studioWorkload.activeMaxWallHours > 0 && (
               <span className="text-xs font-normal text-cyan-300">
-                · {formatHoursDuration(studioWorkload.activeMaxWallHours)}
+                ·{' '}
+                {studioWorkload.activeMaxRemainingHours > 0
+                  ? `${formatRemainingHours(studioWorkload.activeMaxRemainingHours)} left`
+                  : formatHoursDuration(studioWorkload.activeMaxWallHours)}
               </span>
             )}
           </p>
+          {studioWorkload.activeMaxRemainingHours > 0 && (
+            <p className="mt-0.5 font-mono text-[10px] text-cyan-300/90 tabular-nums">
+              ETA {formatProjectedClockEta(studioWorkload.activeMaxRemainingHours)}
+            </p>
+          )}
           <p
             className={`mt-1 text-xs ${
               activeQueueFitsBalance ? 'text-emerald-400' : 'text-amber-400'

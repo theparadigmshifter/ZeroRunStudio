@@ -126,6 +126,8 @@ export const AgentInterviewRoom: React.FC<AgentInterviewRoomProps> = ({
   const [questionInput, setQuestionInput] = useState('');
   const [sendingQuestion, setSendingQuestion] = useState(false);
   const [interviewError, setInterviewError] = useState<string | null>(null);
+  const castingEta = useProcessEta(callingApplicants, 6500);
+  const interviewEta = useProcessEta(sendingQuestion, 3500);
 
   // Step 4: Hired Roster Inline Editing
   const [savingHireId, setSavingHireId] = useState<string | null>(null);
@@ -500,7 +502,7 @@ export const AgentInterviewRoom: React.FC<AgentInterviewRoomProps> = ({
               {callingApplicants ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Calling 3 Applicants...</span>
+                  <span className="tabular-nums">Calling 3 Applicants · {castingEta.compactEta}</span>
                 </>
               ) : (
                 <>
@@ -760,6 +762,9 @@ export const AgentInterviewRoom: React.FC<AgentInterviewRoomProps> = ({
               <div className="flex items-center gap-2 text-xs text-slate-400">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
                 <span>{selectedApplicant.firstName} is thinking of an answer...</span>
+                <span className="font-mono text-[10px] text-cyan-300 tabular-nums">
+                  ETA {interviewEta.etaLabel}
+                </span>
               </div>
             )}
           </div>

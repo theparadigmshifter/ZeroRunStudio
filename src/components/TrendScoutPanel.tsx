@@ -17,6 +17,7 @@ import type {
   TrendCandidate,
 } from '../types.ts';
 import { generateSearchIdeasApi, scoutTrendsApi } from '../lib/api.ts';
+import { useProcessEta } from '../lib/processEta.ts';
 import { AgentAvatar } from './AgentAvatar.tsx';
 import {
   ENGINE_DISPATCH_BUTTONS,
@@ -73,6 +74,8 @@ export const TrendScoutPanel: React.FC<TrendScoutPanelProps> = ({
   const [ideas, setIdeas] = useState<GeneratedSearchIdea[]>([]);
   const [trackedNotice, setTrackedNotice] = useState<string | null>(null);
   const [expandedImageIdeaId, setExpandedImageIdeaId] = useState<string | null>(null);
+  const scoutEta = useProcessEta(loading, 2500);
+  const ideasEta = useProcessEta(generatingIdeas, 4500);
 
   const runScout = async (
     nextSource: 'reddit' | 'hackernews' | 'search' = source,
@@ -203,7 +206,9 @@ export const TrendScoutPanel: React.FC<TrendScoutPanelProps> = ({
           className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50 whitespace-nowrap shrink-0"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>{loading ? 'Scouting...' : 'Refresh Live Feed'}</span>
+          <span className="tabular-nums">
+            {loading ? `Scouting · ${scoutEta.compactEta}` : 'Refresh Live Feed'}
+          </span>
         </button>
       </div>
 
@@ -263,7 +268,7 @@ export const TrendScoutPanel: React.FC<TrendScoutPanelProps> = ({
             {generatingIdeas ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>Generating...</span>
+                <span className="tabular-nums">Generating · {ideasEta.compactEta}</span>
               </>
             ) : (
               <>

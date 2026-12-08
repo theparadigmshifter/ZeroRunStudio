@@ -110,6 +110,7 @@ export interface StudioQuotaSummary {
   activeQueueTokens: number;
   activeQueueCalls: number;
   activeMaxWallHours: number;
+  activeMaxRemainingHours: number;
   hasCrewContention: boolean;
   activeQueueFitsBalance: boolean;
 }
@@ -204,6 +205,7 @@ export function computeStudioQuotaSummary(
   let activeQueueTokens = 0;
   let activeQueueCalls = 0;
   let activeMaxWallHours = 0;
+  let activeMaxRemainingHours = 0;
   let hasCrewContention = false;
 
   for (const item of activeItems) {
@@ -240,11 +242,16 @@ export function computeStudioQuotaSummary(
     const parsedRange = parseDurationHoursRange(baseDuration);
     const baseMidHours = parsedRange ? (parsedRange[0] + parsedRange[1]) / 2 : 4;
     const effectiveHours = baseMidHours / totalSpeed;
+    const itemPct = Math.max(0, Math.min(100, item.progressPercent ?? (item.status === 'in_progress' ? 35 : 0)));
+    const remainingHours = Math.max(0, effectiveHours * (1 - itemPct / 100));
 
     activeQueueTokens += effectiveTokens;
     activeQueueCalls += estimatedCalls;
     if (effectiveHours > activeMaxWallHours) {
       activeMaxWallHours = effectiveHours;
+    }
+    if (remainingHours > activeMaxRemainingHours) {
+      activeMaxRemainingHours = remainingHours;
     }
   }
 
@@ -283,6 +290,7 @@ export function computeStudioQuotaSummary(
     activeQueueTokens,
     activeQueueCalls,
     activeMaxWallHours,
+    activeMaxRemainingHours,
     hasCrewContention,
     activeQueueFitsBalance,
   };

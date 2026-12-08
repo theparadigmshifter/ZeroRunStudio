@@ -31,6 +31,7 @@ import {
 } from '../lib/productionDial.ts';
 import { AgentAvatar } from './AgentAvatar.tsx';
 import { ProductionPowerBar } from './ProductionPowerBar.tsx';
+import { useProcessEta } from '../lib/processEta.ts';
 
 interface WorkflowRunnerCardProps {
   config: StudioConfig;
@@ -70,6 +71,11 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
   const isPaidWallet = isConfigPaidWalletMode(config);
   const qualityTier: QualityTier = qualityTierFromDial(productionDial);
   const dialMetrics = estimateProductionRunMetrics(productionDial, isPaidWallet);
+  const workflowEta = useProcessEta(
+    running,
+    Math.max(14000, dialMetrics.calls * 3600 + 3000),
+    progress
+  );
 
   const connectedGates = socialGates.filter((g) => g.connected);
   const connectedIds = new Set(connectedGates.map((g) => g.id));
@@ -162,7 +168,9 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
             {running ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>Running ({progress}%)...</span>
+                <span className="tabular-nums">
+                  Running ({progress}%) · {workflowEta.compactEta}
+                </span>
               </>
             ) : (
               <>
@@ -235,11 +243,16 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
       {/* Live Progress Bar */}
       {(running || progress > 0) && (
         <div className="space-y-2 rounded-md border border-slate-800 bg-[#0A0E17] p-3.5">
-          <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-slate-100">{stepLabel || 'Working...'}</span>
-            <span className="font-mono font-semibold text-emerald-400 tabular-nums">
-              {progress}%
-            </span>
+            <div className="flex items-center gap-2 font-mono tabular-nums">
+              {running && (
+                <span className="text-[11px] text-cyan-300">
+                  ETA {workflowEta.etaLabel} · {workflowEta.elapsedLabel}
+                </span>
+              )}
+              <span className="font-semibold text-emerald-400">{progress}%</span>
+            </div>
           </div>
 
           <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">

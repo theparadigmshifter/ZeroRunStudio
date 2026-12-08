@@ -18,6 +18,7 @@ import {
   type AssetDownloadMode,
   type AssetDownloadProgress,
 } from '../lib/assetDownloader.ts';
+import { useProcessEta } from '../lib/processEta.ts';
 
 interface DownloadAssetsMenuProps {
   run: PipelineRun;
@@ -43,6 +44,11 @@ export const DownloadAssetsMenu: React.FC<DownloadAssetsMenuProps> = ({
   const [progress, setProgress] = useState<AssetDownloadProgress | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const downloadEta = useProcessEta(
+    busyMode !== null,
+    busyMode === 'mp4' || busyMode === 'zip' ? 14000 : 4500,
+    progress?.percent
+  );
 
   const videoCapable = isVideoCapableRun(run);
 
@@ -103,8 +109,8 @@ export const DownloadAssetsMenu: React.FC<DownloadAssetsMenuProps> = ({
             <Loader2 className="h-3 w-3 animate-spin text-emerald-400" />
             <span className="tabular-nums">
               {progress?.percent !== undefined
-                ? `${progress.percent}%`
-                : 'Rendering...'}
+                ? `${progress.percent}% · ${downloadEta.compactEta}`
+                : `Rendering · ${downloadEta.compactEta}`}
             </span>
           </>
         ) : (
@@ -125,9 +131,9 @@ export const DownloadAssetsMenu: React.FC<DownloadAssetsMenuProps> = ({
         >
           <div className="px-2 py-1.5 border-b border-slate-800 mb-1">
             <p className="text-[11px] font-semibold text-slate-200">Download Broadcast Assets</p>
-            <p className="text-[10px] text-slate-400">
+            <p className="text-[10px] text-slate-400 tabular-nums">
               {busyMode && progress
-                ? `${progress.label}${progress.percent !== undefined ? ` (${progress.percent}%)` : '...'}`
+                ? `${progress.label}${progress.percent !== undefined ? ` (${progress.percent}%)` : ''} · ETA ${downloadEta.etaLabel}`
                 : 'FFmpeg MP4, -14 LUFS audio, Netflix SRT/ASS & ZIP'}
             </p>
           </div>

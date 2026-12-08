@@ -26,6 +26,7 @@ import {
   formatResetRemaining,
   getPacificDateKey,
 } from '../lib/studioQuotaMath.ts';
+import { formatProjectedClockEta, formatRemainingHours } from '../lib/processEta.ts';
 import { EngineIcon } from './EngineIcon.tsx';
 import { RevenueProjections } from './RevenueProjections.tsx';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
@@ -421,10 +422,18 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
             ~{formatCompactTokensPrecise(quotaSummary.activeQueueTokens)}{' '}
             {quotaSummary.activeMaxWallHours > 0 && (
               <span className="text-xs font-normal text-cyan-300">
-                · {formatHoursDuration(quotaSummary.activeMaxWallHours)}
+                ·{' '}
+                {quotaSummary.activeMaxRemainingHours > 0
+                  ? `${formatRemainingHours(quotaSummary.activeMaxRemainingHours)} left`
+                  : formatHoursDuration(quotaSummary.activeMaxWallHours)}
               </span>
             )}
           </p>
+          {quotaSummary.activeMaxRemainingHours > 0 && (
+            <p className="mt-0.5 font-mono text-[10px] text-cyan-300/90 tabular-nums">
+              ETA {formatProjectedClockEta(quotaSummary.activeMaxRemainingHours)}
+            </p>
+          )}
           <p
             className={`mt-1.5 text-xs ${
               quotaSummary.activeQueueFitsBalance ? 'text-emerald-400' : 'text-amber-400'

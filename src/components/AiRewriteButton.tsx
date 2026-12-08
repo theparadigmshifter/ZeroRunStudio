@@ -7,6 +7,7 @@ import {
   type IdeaModelOptionId,
 } from '../lib/ideaModels.ts';
 import { aiRewriteTextApi, type AiRewriteResponse } from '../lib/api.ts';
+import { useProcessEta } from '../lib/processEta.ts';
 
 interface AiRewriteButtonProps {
   currentText: string;
@@ -48,6 +49,7 @@ export const AiRewriteButton: React.FC<AiRewriteButtonProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AiRewriteResponse | null>(null);
   const [appliedIdx, setAppliedIdx] = useState<number | null>(null);
+  const rewriteEta = useProcessEta(loading, modelId === 'flash-lite' ? 2500 : 4500);
 
   const runRewrite = async (overrideDirection?: string) => {
     const trimmed = currentText.trim();
@@ -114,7 +116,9 @@ export const AiRewriteButton: React.FC<AiRewriteButtonProps> = ({
         ) : (
           <Wand2 className="h-3 w-3" />
         )}
-        <span>AI Rewrite</span>
+        <span className="tabular-nums">
+          {loading ? `Rewriting · ${rewriteEta.compactEta}` : 'AI Rewrite'}
+        </span>
       </button>
 
       {open && (
@@ -196,7 +200,9 @@ export const AiRewriteButton: React.FC<AiRewriteButtonProps> = ({
               ) : (
                 <RefreshCw className="h-3 w-3" />
               )}
-              <span>Rewrite</span>
+              <span className="tabular-nums">
+                {loading ? `Rewriting · ${rewriteEta.compactEta}` : 'Rewrite'}
+              </span>
             </button>
           </div>
 
@@ -207,9 +213,14 @@ export const AiRewriteButton: React.FC<AiRewriteButtonProps> = ({
           )}
 
           {loading && !result && (
-            <div className="flex items-center gap-2 py-2 text-xs text-slate-400">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
-              <span>Rewriting with Gemini ({IDEA_MODEL_OPTIONS.find((m) => m.id === modelId)?.shortLabel})...</span>
+            <div className="flex items-center justify-between gap-2 py-2 text-xs text-slate-400">
+              <div className="flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                <span>Rewriting with Gemini ({IDEA_MODEL_OPTIONS.find((m) => m.id === modelId)?.shortLabel})...</span>
+              </div>
+              <span className="font-mono text-[10px] text-cyan-300 tabular-nums shrink-0">
+                ETA {rewriteEta.etaLabel}
+              </span>
             </div>
           )}
 

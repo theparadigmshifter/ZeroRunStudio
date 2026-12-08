@@ -62,6 +62,7 @@ import {
   subscribeProductionDial,
 } from '../lib/productionDial.ts';
 import { ProductionPowerBar } from './ProductionPowerBar.tsx';
+import { useProcessEta } from '../lib/processEta.ts';
 
 interface EngineWorkspaceProps {
   engineId: EngineId;
@@ -147,6 +148,11 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   const [liveDetail, setLiveDetail] = useState('');
   const [liveLog, setLiveLog] = useState<Array<{ time: string; step: string; detail: string; progress: number }>>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const pipelineEta = useProcessEta(
+    running,
+    Math.max(12000, dialMetrics.calls * 3500 + (countReferenceSignals(referenceInput) > 0 ? 3500 : 0)),
+    liveProgress
+  );
   const [confirmDeleteRunId, setConfirmDeleteRunId] = useState<string | null>(null);
   const [deletingRunId, setDeletingRunId] = useState<string | null>(null);
   const [justCompletedRunId, setJustCompletedRunId] = useState<string | null>(null);
@@ -476,7 +482,9 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
               {running ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Running Agents...</span>
+                  <span className="tabular-nums">
+                    Running {liveProgress}% · {pipelineEta.compactEta}
+                  </span>
                 </>
               ) : (
                 <>
@@ -611,7 +619,9 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
                     <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
                     <span>LIVE AGENT PIPELINE · {liveProgress}%</span>
                     <span className="text-slate-600">·</span>
-                    <span className="tabular-nums text-slate-300">Elapsed {elapsedSec}s</span>
+                    <span className="tabular-nums text-cyan-300">ETA {pipelineEta.etaLabel}</span>
+                    <span className="text-slate-600">·</span>
+                    <span className="tabular-nums text-slate-400">Elapsed {elapsedSec}s</span>
                   </div>
                   <h3 className="mt-0.5 text-sm font-bold text-slate-100">
                     {liveStep || 'Executing Studio Agents...'}

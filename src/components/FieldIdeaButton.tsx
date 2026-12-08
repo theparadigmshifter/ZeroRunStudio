@@ -11,6 +11,7 @@ import {
   loadSavedReferenceChain,
   summarizeReferenceBriefForPrompt,
 } from '../lib/referenceChainStore.ts';
+import { useProcessEta } from '../lib/processEta.ts';
 
 interface FieldIdeaButtonProps {
   fieldType: IdeaFieldType;
@@ -50,6 +51,7 @@ export const FieldIdeaButton: React.FC<FieldIdeaButtonProps> = ({
     null
   );
   const [appliedId, setAppliedId] = useState<string | null>(null);
+  const ideaEta = useProcessEta(loading, activeModel === 'flash-lite' ? 2500 : 4500);
 
   const handleModelSelect = (next: IdeaModelOptionId) => {
     setInternalModel(next);
@@ -99,7 +101,9 @@ export const FieldIdeaButton: React.FC<FieldIdeaButtonProps> = ({
         ) : (
           <Sparkles className="h-3 w-3" />
         )}
-        <span>{loading ? 'Generating...' : label}</span>
+        <span className="tabular-nums">
+          {loading ? `Generating · ${ideaEta.compactEta}` : label}
+        </span>
       </button>
 
       {open && (
@@ -160,9 +164,14 @@ export const FieldIdeaButton: React.FC<FieldIdeaButtonProps> = ({
           )}
 
           {loading ? (
-            <div className="flex items-center gap-2 py-2 text-[11px] text-slate-400">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
-              <span>Crafting 3 sharper takes...</span>
+            <div className="flex items-center justify-between gap-2 py-2 text-[11px] text-slate-400">
+              <div className="flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                <span>Crafting 3 sharper takes...</span>
+              </div>
+              <span className="font-mono text-[10px] text-cyan-300 tabular-nums">
+                ETA {ideaEta.etaLabel}
+              </span>
             </div>
           ) : (
             <div className="space-y-2">

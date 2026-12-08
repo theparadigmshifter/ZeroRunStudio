@@ -118,6 +118,7 @@ export const ReferenceInputChainCard: React.FC<ReferenceInputChainCardProps> = (
   const [showAiPromptBar, setShowAiPromptBar] = useState(false);
   const [aiMoodPrompt, setAiMoodPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+  const aiPacksEta = useProcessEta(aiLoading, 5000);
   const [aiError, setAiError] = useState<string | null>(null);
   const [deckNotice, setDeckNotice] = useState<string | null>(null);
   const [rollingDice, setRollingDice] = useState(false);
@@ -418,7 +419,9 @@ export const ReferenceInputChainCard: React.FC<ReferenceInputChainCardProps> = (
                   ) : (
                     <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
                   )}
-                  <span>{aiLoading ? 'Dreaming...' : 'AI Suggest Packs'}</span>
+                  <span className="tabular-nums">
+                    {aiLoading ? `Dreaming · ${aiPacksEta.compactEta}` : 'AI Suggest Packs'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -452,7 +455,9 @@ export const ReferenceInputChainCard: React.FC<ReferenceInputChainCardProps> = (
                       ) : (
                         <Sparkles className="h-3.5 w-3.5" />
                       )}
-                      <span>{aiLoading ? 'Generating 3...' : 'Generate 3 Packs'}</span>
+                      <span className="tabular-nums">
+                        {aiLoading ? `Generating 3 · ${aiPacksEta.compactEta}` : 'Generate 3 Packs'}
+                      </span>
                     </button>
                     <button
                       type="button"

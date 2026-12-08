@@ -47,6 +47,7 @@ import { RunReviewGateCard } from './RunReviewGateCard.tsx';
 import { CreativeDirectionBanner } from './CreativeDirectionBanner.tsx';
 import { VoiceoverStudioSelector } from './VoiceoverStudioSelector.tsx';
 import { DownloadAssetsMenu } from './DownloadAssetsMenu.tsx';
+import { useProcessEta } from '../lib/processEta.ts';
 
 interface VideoPlaybackSuiteProps {
   runs: PipelineRun[];
@@ -439,6 +440,8 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
   const [studioAudioLabel, setStudioAudioLabel] = useState<string>('Browser Free Preview');
   const [renderingMp4, setRenderingMp4] = useState(false);
   const [mp4SuccessNote, setMp4SuccessNote] = useState<string | null>(null);
+  const mp4RenderEta = useProcessEta(renderingMp4, 14000);
+  const webmExportEta = useProcessEta(exportProgress !== null, 18000, exportProgress ?? 0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const studioAudioElRef = useRef<HTMLAudioElement | null>(null);
@@ -1404,7 +1407,7 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
                 {renderingMp4 ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Rendering MP4...</span>
+                    <span className="tabular-nums">Rendering MP4 · {mp4RenderEta.compactEta}</span>
                   </>
                 ) : (
                   <>
@@ -1420,9 +1423,9 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 hover:text-emerald-300 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>
+                <span className="tabular-nums">
                   {exportProgress !== null
-                    ? `Recording (${exportProgress}%)...`
+                    ? `Recording ${exportProgress}% · ${webmExportEta.compactEta}`
                     : 'Canvas .webm'}
                 </span>
               </button>
