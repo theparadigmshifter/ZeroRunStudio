@@ -3022,8 +3022,9 @@ Rules:
   };
 
   const attempts = [
-    { model: FALLBACK_MODEL, delayMs: 0 },
-    { model: MODEL_NAME, delayMs: 350 },
+    { model: MODEL_NAME, delayMs: 0 },
+    { model: FALLBACK_MODEL, delayMs: 500 },
+    { model: MODEL_NAME, delayMs: 1100 },
   ];
 
   let lastError: unknown;
@@ -3102,6 +3103,187 @@ Rules:
         modelUsed: attempt.model,
         latencyMs,
       };
+    } catch (err) {
+      lastError = err;
+      if (!isTransientError(err)) throw formatGeminiError(err);
+    }
+  }
+  throw formatGeminiError(lastError);
+}
+
+export async function checkRoadmapItemsStatusBatch(params: {
+  items: RoadmapItem[];
+}): Promise<{
+  reports: Array<{
+    id: string;
+    progressPercent: number;
+    statusSummary: string;
+    statusCompleted: string[];
+    statusRemaining: string[];
+    statusNextAction: string;
+    estimatedDuration: string;
+    estimatedTokens: number;
+    statusCheckedAt: string;
+  }>;
+  modelUsed: string;
+  latencyMs: number;
+}> {
+  if (params.items.length === 0) {
+    return { reports: [], modelUsed: FALLBACK_MODEL, latencyMs: 0 };
+  }
+  assertDailyAiBudget();
+  const ai = getGeminiClient();
+  const start = Date.now();
+  const workspaceSnapshot = collectStudioWorkspaceSnapshot();
+
+  const systemInstruction = `You are the Technical Producer & Engineering Lead for ZeroRun Studio.
+Audit a batch of ACTIVE roadmap milestones against the REAL live workspace inventory and studio metrics provided.
+Rules:
+- Return one entry in "reports" for EVERY milestone ID listed in the prompt (exact same "id").
+- Be 100% honest and grounded in what files, libraries, and live features actually exist right now. Never claim something is built if it is not present in the snapshot.
+- Calculate a realistic integer progressPercent between 5 and 95 (or 100 only if every part is completely live).
+- Keep statusSummary crisp and plain-language (1-2 sentences).
+- Provide 2-3 concise statusCompleted items and 1-3 concise statusRemaining items per milestone.
+- Provide a concrete 1-sentence statusNextAction, plus realistic remaining estimatedDuration (e.g. "2–3 hrs", "1–2 days") and estimatedTokens integer (5000 to 250000).`;
+
+  const milestonesList = params.items
+    .map(
+      (item, idx) =>
+        `${idx + 1}. [ID: ${item.id}] (${item.status}) ${item.title}\n   Phase: ${item.phase}\n   Detail: ${item.detail}\n   Stack: ${item.railOrStack}\n   Prior: ${typeof item.progressPercent === 'number' ? `${item.progressPercent}%` : 'unset'} | ${item.estimatedDuration || 'unset'} | ${typeof item.estimatedTokens === 'number' ? item.estimatedTokens : 'unset'} tokens`
+    )
+    .join('\n');
+
+  const prompt = [
+    `Active Roadmap Milestones to Audit (${params.items.length}):`,
+    milestonesList,
+    ``,
+    `Live ZeroRun Studio Workspace Snapshot:`,
+    workspaceSnapshot,
+  ].join('\n');
+
+  const responseSchema = {
+    type: Type.OBJECT,
+    properties: {
+      reports: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            id: { type: Type.STRING },
+            progressPercent: { type: Type.INTEGER },
+            statusSummary: { type: Type.STRING },
+            statusCompleted: { type: Type.ARRAY, items: { type: Type.STRING } },
+            statusRemaining: { type: Type.ARRAY, items: { type: Type.STRING } },
+            statusNextAction: { type: Type.STRING },
+            estimatedDuration: { type: Type.STRING },
+            estimatedTokens: { type: Type.INTEGER },
+          },
+          required: [
+            'id',
+            'progressPercent',
+            'statusSummary',
+            'statusCompleted',
+            'statusRemaining',
+            'statusNextAction',
+            'estimatedDuration',
+            'estimatedTokens',
+          ],
+        },
+      },
+    },
+    required: ['reports'],
+  };
+
+  const attempts = [
+    { model: MODEL_NAME, delayMs: 0 },
+    { model: FALLBACK_MODEL, delayMs: 500 },
+    { model: MODEL_NAME, delayMs: 1100 },
+  ];
+
+  let lastError: unknown;
+  for (const attempt of attempts) {
+    if (attempt.delayMs > 0) await sleep(attempt.delayMs);
+    try {
+      const response = await ai.models.generateContent({
+        model: attempt.model,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: responseSchema as never,
+        },
+      });
+      const latencyMs = Date.now() - start;
+      const raw = stripJsonFence(response.text ?? '');
+      if (!raw) throw new Error('Batch status audit returned empty payload.');
+      const parsed = JSON.parse(raw) as {
+        reports?: Array<{
+          id?: string;
+          progressPercent?: number;
+          statusSummary?: string;
+          statusCompleted?: string[];
+          statusRemaining?: string[];
+          statusNextAction?: string;
+          estimatedDuration?: string;
+          estimatedTokens?: number;
+        }>;
+      };
+
+      const usage = response.usageMetadata;
+      const inputTokens =
+        usage?.promptTokenCount ?? Math.ceil((systemInstruction.length + prompt.length) / 4);
+      const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(raw.length / 4);
+      try {
+        appendAiUsageEntry({
+          operation: 'search-ideas',
+          model: attempt.model,
+          qualityTier: 'draft',
+          inputTokens,
+          outputTokens,
+          totalTokens: usage?.totalTokenCount ?? inputTokens + outputTokens,
+          latencyMs,
+          actualCostUsd: 0,
+          estimatedPaidEquivalentUsd: estimatePaidEquivalentUsd(inputTokens, outputTokens),
+          status: 'ok',
+        });
+      } catch {
+        // Non-fatal usage logging
+      }
+
+      const checkedAt = new Date().toISOString();
+      const byId = new Map(params.items.map((it) => [it.id, it]));
+      const reports = (Array.isArray(parsed.reports) ? parsed.reports : [])
+        .filter((r) => typeof r?.id === 'string' && byId.has(r.id))
+        .map((r) => {
+          const orig = byId.get(r.id!)!;
+          return {
+            id: orig.id,
+            progressPercent: Math.max(
+              0,
+              Math.min(100, Math.round(Number(r.progressPercent ?? orig.progressPercent ?? 40)))
+            ),
+            statusSummary: (r.statusSummary ?? 'Active work in progress.').trim().slice(0, 480),
+            statusCompleted: (Array.isArray(r.statusCompleted) ? r.statusCompleted : [])
+              .map((s) => String(s).trim().slice(0, 180))
+              .filter(Boolean)
+              .slice(0, 5),
+            statusRemaining: (Array.isArray(r.statusRemaining) ? r.statusRemaining : [])
+              .map((s) => String(s).trim().slice(0, 180))
+              .filter(Boolean)
+              .slice(0, 5),
+            statusNextAction: (r.statusNextAction ?? '').trim().slice(0, 220),
+            estimatedDuration: (r.estimatedDuration ?? orig.estimatedDuration ?? '2–4 hrs')
+              .trim()
+              .slice(0, 38),
+            estimatedTokens: Math.max(
+              0,
+              Math.min(5000000, Math.round(Number(r.estimatedTokens ?? orig.estimatedTokens ?? 35000)))
+            ),
+            statusCheckedAt: checkedAt,
+          };
+        });
+
+      return { reports, modelUsed: attempt.model, latencyMs };
     } catch (err) {
       lastError = err;
       if (!isTransientError(err)) throw formatGeminiError(err);

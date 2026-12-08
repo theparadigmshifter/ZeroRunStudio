@@ -15,8 +15,8 @@ import { computeSocialConnectionSummary, getPublicSocialGates } from './socialGa
 import { DEFAULT_CUSTOM_ENGINES } from '../src/lib/engineRegistry.ts';
 
 export const DEFAULT_AI_BUDGET: AiBudgetConfig = {
-  dailyCallLimit: 40,
-  dailyTokenLimit: 250000,
+  dailyCallLimit: 200,
+  dailyTokenLimit: 500000,
   monthlyHardUsdCeiling: 0,
 };
 
@@ -533,7 +533,17 @@ export function loadStudioState(): StudioState {
         },
       },
       socialAutoPost: mergedSocialAutoPost,
-      aiBudget: clampAiBudget(parsed.config?.aiBudget, DEFAULT_AI_BUDGET),
+      aiBudget: (() => {
+        const clamped = clampAiBudget(parsed.config?.aiBudget, DEFAULT_AI_BUDGET);
+        // Auto-upgrade legacy 40-call default so batch roadmap audits don't stall on old defaults
+        if (clamped.dailyCallLimit === 40) {
+          clamped.dailyCallLimit = DEFAULT_AI_BUDGET.dailyCallLimit;
+        }
+        if (clamped.dailyTokenLimit === 250000) {
+          clamped.dailyTokenLimit = DEFAULT_AI_BUDGET.dailyTokenLimit;
+        }
+        return clamped;
+      })(),
       roadmapItems: (() => {
         const existing = Array.isArray(parsed.config?.roadmapItems)
           ? parsed.config.roadmapItems

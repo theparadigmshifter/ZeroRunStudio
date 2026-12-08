@@ -142,8 +142,8 @@ const DEFAULT_FALLBACK_STATE: StudioState = {
       beehiivNewsletter: false,
     },
     aiBudget: {
-      dailyCallLimit: 40,
-      dailyTokenLimit: 250000,
+      dailyCallLimit: 200,
+      dailyTokenLimit: 500000,
       monthlyHardUsdCeiling: 0,
     },
     roadmapItems: [],

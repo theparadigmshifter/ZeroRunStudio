@@ -25,7 +25,10 @@ import {
   Zap,
 } from 'lucide-react';
 import type { AiUsageEntry, RoadmapItem, StudioConfig, StudioState } from '../types.ts';
-import { requestRoadmapItemStatusApi } from '../lib/api.ts';
+import {
+  refreshAllRoadmapStatusesApi,
+  requestRoadmapItemStatusApi,
+} from '../lib/api.ts';
 import { AGENT_CREW } from '../lib/agentCrew.ts';
 import { FieldIdeaButton } from './FieldIdeaButton.tsx';
 import { VideoChainBlueprint } from './VideoChainBlueprint.tsx';
@@ -297,10 +300,10 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const [saving, setSaving] = useState(false);
   const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
-  const [refreshingAll, setRefreshingAll] = useState<{ current: number; total: number } | null>(
-    null
-  );
+  const [refreshingAll, setRefreshingAll] = useState(false);
   const [refreshAllNotice, setRefreshAllNotice] = useState<string | null>(null);
+  const [refreshAllError, setRefreshAllError] = useState<string | null>(null);
+  const [raisingCap, setRaisingCap] = useState(false);
   const [expandedReportIds, setExpandedReportIds] = useState<Record<string, boolean>>({});
   const [expandedDelegateIds, setExpandedDelegateIds] = useState<Record<string, boolean>>({});
   const [statusErrors, setStatusErrors] = useState<Record<string, string>>({});
@@ -501,46 +504,54 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     }
   };
 
-  const handleRefreshAllActive = async () => {
-    if (refreshingAll || activeStatusItems.length === 0) return;
-    const targets = [...activeStatusItems];
-    setRefreshAllNotice(null);
-    setRefreshingAll({ current: 0, total: targets.length });
-    let succeeded = 0;
-    let failed = 0;
-
+  const handleQuickRaiseBudgetCap = async () => {
+    setRaisingCap(true);
     try {
-      for (let i = 0; i < targets.length; i++) {
-        const target = targets[i];
-        setRefreshingAll({ current: i + 1, total: targets.length });
-        setCheckingId(target.id);
-        setStatusErrors((prev) => {
-          const next = { ...prev };
-          delete next[target.id];
-          return next;
-        });
-        try {
-          const res = await requestRoadmapItemStatusApi(target.id);
-          if (onStateUpdate) {
-            onStateUpdate(res.state);
-          } else {
-            await onSaveConfig({ roadmapItems: res.state.config.roadmapItems });
-          }
-          succeeded += 1;
-        } catch (error) {
-          failed += 1;
-          const msg = error instanceof Error ? error.message : 'Status check failed.';
-          setStatusErrors((prev) => ({ ...prev, [target.id]: msg }));
-        }
-      }
+      const current = config.aiBudget ?? {
+        dailyCallLimit: 200,
+        dailyTokenLimit: 500000,
+        monthlyHardUsdCeiling: 0,
+      };
+      const nextCalls = Math.min(500, Math.max(200, current.dailyCallLimit + 100));
+      const nextTokens = Math.min(5000000, Math.max(500000, current.dailyTokenLimit + 250000));
+      await onSaveConfig({
+        aiBudget: {
+          ...current,
+          dailyCallLimit: nextCalls,
+          dailyTokenLimit: nextTokens,
+        },
+      });
+      setRefreshAllError(null);
+      setStatusErrors({});
       setRefreshAllNotice(
-        failed > 0
-          ? `Refreshed ${succeeded}/${targets.length} active items (${failed} failed).`
-          : `Refreshed all ${succeeded} active progress statuses.`
+        `Daily AI budget cap raised to ${nextCalls} calls / ${formatCompactTokens(nextTokens)} tokens ($0.00 Free Tier).`
       );
     } finally {
-      setCheckingId(null);
-      setRefreshingAll(null);
+      setRaisingCap(false);
+    }
+  };
+
+  const handleRefreshAllActive = async () => {
+    if (refreshingAll || activeStatusItems.length === 0) return;
+    setRefreshAllNotice(null);
+    setRefreshAllError(null);
+    setStatusErrors({});
+    setRefreshingAll(true);
+    try {
+      const res = await refreshAllRoadmapStatusesApi();
+      if (onStateUpdate) {
+        onStateUpdate(res.state);
+      } else {
+        await onSaveConfig({ roadmapItems: res.state.config.roadmapItems });
+      }
+      setRefreshAllNotice(
+        `Refreshed ${res.updatedCount} active progress statuses in 1 Gemini call.`
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Batch status refresh failed.';
+      setRefreshAllError(msg);
+    } finally {
+      setRefreshingAll(false);
     }
   };
 
@@ -1089,7 +1100,19 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
 
               {/* Inline Error Notice for Status Request */}
               {rowError && (
-                <p className="mt-1 text-xs text-red-400">Status check error: {rowError}</p>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-red-400">
+                  <span>Status check error: {rowError}</span>
+                  {(rowError.includes('Budget Ceiling') || rowError.includes('Token Ceiling')) && (
+                    <button
+                      type="button"
+                      disabled={raisingCap}
+                      onClick={() => void handleQuickRaiseBudgetCap()}
+                      className="rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                    >
+                      {raisingCap ? 'Raising...' : 'Raise Daily Cap (+100 calls)'}
+                    </button>
+                  )}
+                </div>
               )}
 
               {/* Live Status Report Drawer */}
@@ -1330,7 +1353,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             <RefreshCw className={`h-3.5 w-3.5 ${refreshingAll ? 'animate-spin' : ''}`} />
             <span>
               {refreshingAll
-                ? `Refreshing ${refreshingAll.current}/${refreshingAll.total}...`
+                ? `Refreshing ${activeStatusItems.length} active...`
                 : `Refresh All Active (${activeStatusItems.length})`}
             </span>
           </button>
@@ -1339,6 +1362,32 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
           </span>
         </div>
       </div>
+
+      {refreshAllError && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-500/40 bg-red-950/30 px-3.5 py-2 text-xs text-red-200">
+          <span>{refreshAllError}</span>
+          <div className="flex items-center gap-2">
+            {(refreshAllError.includes('Budget Ceiling') ||
+              refreshAllError.includes('Token Ceiling')) && (
+              <button
+                type="button"
+                disabled={raisingCap}
+                onClick={() => void handleQuickRaiseBudgetCap()}
+                className="rounded border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+              >
+                {raisingCap ? 'Raising...' : 'Raise Daily Cap (+100 calls)'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setRefreshAllError(null)}
+              className="text-[11px] text-red-300/80 hover:text-white"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {refreshAllNotice && (
         <div className="flex items-center justify-between gap-2 rounded-md border border-emerald-500/35 bg-emerald-950/25 px-3.5 py-2 text-xs text-emerald-200">

@@ -771,5 +771,26 @@ export async function requestRoadmapItemStatusApi(
   return json;
 }
 
-
-
+export async function refreshAllRoadmapStatusesApi(): Promise<{
+  updatedCount: number;
+  modelUsed?: string;
+  latencyMs?: number;
+  state: StudioState;
+}> {
+  const resp = await fetch('/api/roadmap/status/refresh-all', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const json = (await resp.json()) as {
+    updatedCount: number;
+    modelUsed?: string;
+    latencyMs?: number;
+    state: StudioState;
+    error?: string;
+  };
+  if (!resp.ok || !json.state) {
+    throw new Error(json.error ?? `Batch status check failed (HTTP ${resp.status})`);
+  }
+  mirrorStateLocally(json.state);
+  return json;
+}

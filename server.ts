@@ -41,6 +41,7 @@ import {
 } from './server/trendsProxy.ts';
 import {
   checkRoadmapItemStatus,
+  checkRoadmapItemsStatusBatch,
   executeEnginePipeline,
   generateFieldIdeas,
   generateRecruitApplicants,
@@ -955,6 +956,56 @@ async function startServer() {
       const message = error instanceof Error ? error.message : 'Interview response failed.';
       const statusCode =
         message.includes('GEMINI_API_KEY')
+          ? 400
+          : message.includes('Budget Ceiling') || message.includes('Token Ceiling')
+            ? 429
+            : 500;
+      res.status(statusCode).json({ error: message });
+    }
+  });
+
+  // Batch Live Status Check for ALL Active (Do Now + In Progress) Roadmap Items in ONE Gemini Call
+  app.post('/api/roadmap/status/refresh-all', async (_req, res) => {
+    try {
+      const state = loadStudioState();
+      const activeItems = (state.config.roadmapItems ?? []).filter(
+        (i) => i.status === 'do_now' || i.status === 'in_progress'
+      );
+      if (activeItems.length === 0) {
+        res.json({ updatedCount: 0, state });
+        return;
+      }
+
+      const batch = await checkRoadmapItemsStatusBatch({ items: activeItems });
+      const reportById = new Map(batch.reports.map((r) => [r.id, r]));
+      const nextRoadmapItems = state.config.roadmapItems.map((i) => {
+        const rep = reportById.get(i.id);
+        if (!rep) return i;
+        return {
+          ...i,
+          progressPercent: rep.progressPercent,
+          statusSummary: rep.statusSummary,
+          statusCompleted: rep.statusCompleted,
+          statusRemaining: rep.statusRemaining,
+          statusNextAction: rep.statusNextAction,
+          estimatedDuration: rep.estimatedDuration,
+          estimatedTokens: rep.estimatedTokens,
+          statusCheckedAt: rep.statusCheckedAt,
+        };
+      });
+
+      const updatedState = updateStudioConfig({ roadmapItems: nextRoadmapItems });
+      res.json({
+        updatedCount: reportById.size,
+        modelUsed: batch.modelUsed,
+        latencyMs: batch.latencyMs,
+        state: updatedState,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to refresh active roadmap statuses.';
+      const statusCode =
+        message.includes('GEMINI_API_KEY') || message.includes('API_KEY_INVALID')
           ? 400
           : message.includes('Budget Ceiling') || message.includes('Token Ceiling')
             ? 429
