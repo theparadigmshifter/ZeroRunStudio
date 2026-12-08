@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDown,
@@ -17,6 +17,7 @@ import {
   PauseCircle,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   Rocket,
   Sparkles,
@@ -36,6 +37,7 @@ import type {
 } from '../types.ts';
 import {
   fetchStudioState,
+  fetchWorkspaceFingerprintApi,
   refreshAllRoadmapStatusesApi,
   requestRoadmapItemStatusApi,
 } from '../lib/api.ts';
@@ -465,6 +467,44 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const [expandedDelegateIds, setExpandedDelegateIds] = useState<Record<string, boolean>>({});
   const [statusErrors, setStatusErrors] = useState<Record<string, string>>({});
 
+  // Smart Change-Triggered Auto-Refresh ("Auto-Sync on Change")
+  const [autoSyncOnChange, setAutoSyncOnChange] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('zerorun_roadmap_autosync_on_change_v1');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [lastAutoSyncAt, setLastAutoSyncAt] = useState<string | null>(null);
+  const lastSyncedFpRef = useRef<string | null>(
+    (() => {
+      try {
+        return localStorage.getItem('zerorun_roadmap_last_synced_fp_v1');
+      } catch {
+        return null;
+      }
+    })()
+  );
+  const lastAutoTriggerMsRef = useRef<number>(0);
+
+  const toggleAutoSyncOnChange = () => {
+    setAutoSyncOnChange((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('zerorun_roadmap_autosync_on_change_v1', next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      setRefreshAllNotice(
+        next
+          ? 'Auto-Sync on Change ON: watches local workspace files (0 tokens) every 25s and refreshes active progress bars only when code changes.'
+          : 'Auto-Sync on Change paused — use Refresh All Active anytime to update progress bars manually.'
+      );
+      return next;
+    });
+  };
+
   // Build unified studio roster for delegation (Hired Specialists first + Core Studio Crew)
   const delegatableAgents = useMemo(() => {
     const hired = (config.hiredAgents ?? []).map((a) => ({
@@ -509,6 +549,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   // Live daily token & Free Tier request quota calculation (aligned to midnight Pacific Time)
   const monthlyHardUsdCeiling = config.aiBudget?.monthlyHardUsdCeiling ?? 0;
   const isPaidWalletMode = monthlyHardUsdCeiling > 0;
+  const paidFallbackOnFreeFail = Boolean(config.aiBudget?.paidFallbackOnFreeFail);
   const dailyCallLimit = config.aiBudget?.dailyCallLimit ?? 200;
   const dailyTokenLimit = config.aiBudget?.dailyTokenLimit ?? 500000;
   const todayUsage = useMemo(() => {
@@ -563,10 +604,21 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     ? 0
     : Math.max(0, FREE_TIER_FLASH_LITE_RPD - todayUsage.flashLiteCalls);
 
-  const isLocalCapMaxed = tokensRemainingToday <= 0 || callsRemainingToday <= 0;
+  const effectiveCallCeiling = paidFallbackOnFreeFail
+    ? Math.max(dailyCallLimit, PAID_WALLET_MAX_DAILY_CALLS)
+    : dailyCallLimit;
+  const effectiveTokenCeiling = paidFallbackOnFreeFail
+    ? Math.max(dailyTokenLimit, PAID_WALLET_MAX_DAILY_TOKENS)
+    : dailyTokenLimit;
+  const isLocalCapMaxed =
+    tokensUsedToday >= effectiveTokenCeiling || callsUsedToday >= effectiveCallCeiling;
   const isUpstreamFreeMaxed =
-    !isPaidWalletMode && (Boolean(liteQuotaLock) || flashLiteRemainingToday <= 0);
+    !isPaidWalletMode &&
+    !paidFallbackOnFreeFail &&
+    (Boolean(liteQuotaLock) || flashLiteRemainingToday <= 0);
   const isWorkBlocked = isLocalCapMaxed || isUpstreamFreeMaxed;
+  const isAutoSync503Paused =
+    Boolean(liteHighDemandLock) && !isPaidWalletMode && !paidFallbackOnFreeFail;
   const tokenBalancePct = isWorkBlocked
     ? 0
     : dailyTokenLimit > 0
@@ -1200,6 +1252,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         dailyCallLimit: FREE_TIER_MAX_DAILY_CALLS,
         dailyTokenLimit: FREE_TIER_MAX_DAILY_TOKENS,
         monthlyHardUsdCeiling: 0,
+        paidFallbackOnFreeFail,
       };
       const { planById, totalTokens: spentSoFar, totalCalls: callsSoFar } = optimalSuperchargePlan;
 
@@ -1257,6 +1310,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         dailyCallLimit: PAID_WALLET_MAX_DAILY_CALLS,
         dailyTokenLimit: PAID_WALLET_MAX_DAILY_TOKENS,
         monthlyHardUsdCeiling: targetUsdCeiling,
+        paidFallbackOnFreeFail,
       };
       const { planById, totalTokens: spentSoFar, totalCalls: callsSoFar } = optimalWalletPlan;
 
@@ -1316,6 +1370,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             dailyCallLimit: FREE_TIER_MAX_DAILY_CALLS,
             dailyTokenLimit: FREE_TIER_MAX_DAILY_TOKENS,
             monthlyHardUsdCeiling: 0,
+            paidFallbackOnFreeFail,
           },
           roadmapItems: nextItems,
         });
@@ -1326,6 +1381,37 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         await onSaveConfig({ roadmapItems: nextItems });
         setRefreshAllNotice('Reset active roadmap boosts back to Standard speed (0 delegated crew).');
       }
+    } finally {
+      setSupercharging(false);
+    }
+  };
+
+  const handleTogglePaidFallback = async () => {
+    if (supercharging) return;
+    setSupercharging(true);
+    setRefreshAllError(null);
+    try {
+      const nextVal = !paidFallbackOnFreeFail;
+      const current = config.aiBudget ?? {
+        dailyCallLimit: FREE_TIER_MAX_DAILY_CALLS,
+        dailyTokenLimit: FREE_TIER_MAX_DAILY_TOKENS,
+        monthlyHardUsdCeiling: 0,
+      };
+      await onSaveConfig({
+        aiBudget: {
+          ...current,
+          paidFallbackOnFreeFail: nextVal,
+        },
+      });
+      setStatusErrors({});
+      setRefreshAllNotice(
+        nextVal
+          ? 'Paid Fallback ON: every call still tries $0 Free Tier (Flash Lite) first, and automatically fails over to paid Hydrogen / Neon tokens only when Free Tier hits 503 busy or 429 daily quota.'
+          : 'Paid Fallback OFF: strict $0.00 Free Tier only — requests will pause if Flash Lite is busy or daily free quota is maxed.'
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to toggle Paid Fallback.';
+      setRefreshAllError(msg);
     } finally {
       setSupercharging(false);
     }
@@ -1385,25 +1471,45 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     }
   };
 
-  const handleRefreshAllActive = async () => {
+  const handleRefreshAllActive = async (options?: { isAuto?: boolean; detectedFp?: string }) => {
     if (refreshingAll || activeStatusItems.length === 0 || isWorkBlocked) return;
-    setRefreshAllNotice(null);
-    setRefreshAllError(null);
-    setStatusErrors({});
+    if (!options?.isAuto) {
+      setRefreshAllNotice(null);
+      setRefreshAllError(null);
+      setStatusErrors({});
+    }
     setRefreshingAll(true);
     try {
       const res = await refreshAllRoadmapStatusesApi();
+      const syncedFp = res.workspaceFingerprint ?? options?.detectedFp ?? null;
+      if (syncedFp) {
+        lastSyncedFpRef.current = syncedFp;
+        try {
+          localStorage.setItem('zerorun_roadmap_last_synced_fp_v1', syncedFp);
+        } catch {
+          // Ignore storage errors
+        }
+      }
       if (onStateUpdate) {
         onStateUpdate(res.state);
       } else {
         await onSaveConfig({ roadmapItems: res.state.config.roadmapItems });
       }
-      setRefreshAllNotice(
-        `Refreshed ${res.updatedCount} active progress statuses in 1 Gemini call.`
-      );
+      if (options?.isAuto) {
+        setLastAutoSyncAt(new Date().toISOString());
+        setRefreshAllError(null);
+        setRefreshAllNotice(
+          `Auto-synced ${res.updatedCount} active progress bar${res.updatedCount === 1 ? '' : 's'} after workspace changes (1 call · 0-token file watch).`
+        );
+      } else {
+        setRefreshAllNotice(
+          `Refreshed ${res.updatedCount} active progress statuses in 1 Gemini call.`
+        );
+      }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Batch status refresh failed.';
-      setRefreshAllError(msg);
+      // Keep manual errors prominent; on background auto-sync, surface gently without losing baseline
+      setRefreshAllError(options?.isAuto ? `Auto-Sync paused: ${msg}` : msg);
       if (onStateUpdate) {
         void fetchStudioState().then(onStateUpdate).catch(() => {});
       }
@@ -1411,6 +1517,80 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
       setRefreshingAll(false);
     }
   };
+
+  // Keep latest auto-sync handler & guards fresh without restarting the 25s interval
+  const autoSyncStateRef = useRef({
+    activeCount: 0,
+    isBlocked: false,
+    isBusy503: false,
+    isRunning: false,
+    triggerRefresh: (_fp: string) => {},
+  });
+  autoSyncStateRef.current = {
+    activeCount: activeStatusItems.length,
+    isBlocked: isWorkBlocked,
+    isBusy503: isAutoSync503Paused,
+    isRunning: refreshingAll || Boolean(checkingId),
+    triggerRefresh: (fp: string) => {
+      void handleRefreshAllActive({ isAuto: true, detectedFp: fp });
+    },
+  };
+
+  // Zero-token local workspace file watcher (25s while tab visible + on tab refocus)
+  useEffect(() => {
+    if (!autoSyncOnChange) return;
+    let cancelled = false;
+
+    const checkForWorkspaceChanges = async () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const snap = autoSyncStateRef.current;
+      if (snap.activeCount === 0 || snap.isBlocked || snap.isBusy503 || snap.isRunning) return;
+
+      try {
+        const res = await fetchWorkspaceFingerprintApi();
+        if (cancelled || !res.fingerprint) return;
+
+        // First observation establishes baseline without spending a Gemini call
+        if (!lastSyncedFpRef.current) {
+          lastSyncedFpRef.current = res.fingerprint;
+          try {
+            localStorage.setItem('zerorun_roadmap_last_synced_fp_v1', res.fingerprint);
+          } catch {
+            // Ignore storage errors
+          }
+          return;
+        }
+
+        if (res.fingerprint !== lastSyncedFpRef.current) {
+          const now = Date.now();
+          // 45s cooldown prevents repeated calls mid-edit
+          if (now - lastAutoTriggerMsRef.current < 45_000) return;
+          lastAutoTriggerMsRef.current = now;
+          autoSyncStateRef.current.triggerRefresh(res.fingerprint);
+        }
+      } catch {
+        // Silent ignore on transient local server reload
+      }
+    };
+
+    void checkForWorkspaceChanges();
+    const timer = window.setInterval(() => {
+      void checkForWorkspaceChanges();
+    }, 25_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkForWorkspaceChanges();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [autoSyncOnChange]);
 
   /**
    * Moves an item up or down relative to its siblings inside the same phase (or inside Do Now queue).
@@ -2399,6 +2579,26 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                   : 'Max Wallet (Paid)'}
             </span>
           </button>
+          <button
+            type="button"
+            disabled={supercharging || Boolean(mutatingId)}
+            onClick={() => void handleTogglePaidFallback()}
+            title={
+              paidFallbackOnFreeFail
+                ? 'Paid Fallback is ON: always tries $0 Free Tier (Flash Lite) first, then automatically fails over to paid Hydrogen / Neon tokens only when Free Tier fails (503 busy or 429 quota)'
+                : 'Paid Fallback is OFF: strict $0.00 Free Tier only — click to enable automatic failover to paid tokens when Free Tier fails'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 ${
+              paidFallbackOnFreeFail
+                ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                : 'border-slate-700 bg-[#111827] text-slate-300 hover:border-slate-500 hover:text-white'
+            }`}
+          >
+            <Zap
+              className={`h-3.5 w-3.5 ${paidFallbackOnFreeFail ? 'text-emerald-300' : 'text-slate-500'}`}
+            />
+            <span>{paidFallbackOnFreeFail ? 'Paid Fallback: ON' : 'Paid Fallback: OFF'}</span>
+          </button>
           {activeStatusItems.length > 0 ? (
             <button
               type="button"
@@ -2433,6 +2633,41 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
               <span>Reset Boosts</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={toggleAutoSyncOnChange}
+            title={
+              autoSyncOnChange
+                ? `Smart Auto-Sync is ON: watches local code changes every 25s (0 tokens) and refreshes active progress bars only when files change.${paidFallbackOnFreeFail ? ' Paid Fallback is armed for uninterrupted sync.' : ' Automatically pauses during quota caps or 503 busy spikes.'}${lastAutoSyncAt ? ` Last auto-sync: ${formatRelativeChecked(lastAutoSyncAt)}.` : ''}`
+                : 'Enable Smart Change-Triggered Auto-Sync (0-token file watch; refreshes active progress bars automatically when workspace files change)'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              !autoSyncOnChange
+                ? 'border-slate-700 bg-[#0A0E17] text-slate-400 hover:border-slate-500 hover:text-slate-200'
+                : isWorkBlocked || isAutoSync503Paused
+                  ? 'border-amber-500/45 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                  : 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+            }`}
+          >
+            <Radio
+              className={`h-3.5 w-3.5 ${
+                !autoSyncOnChange
+                  ? 'text-slate-500'
+                  : isWorkBlocked || isAutoSync503Paused
+                    ? 'text-amber-300'
+                    : 'text-emerald-400'
+              }`}
+            />
+            <span>
+              {!autoSyncOnChange
+                ? 'Auto-Sync: OFF'
+                : isWorkBlocked
+                  ? 'Auto-Sync: Paused (Cap)'
+                  : isAutoSync503Paused
+                    ? 'Auto-Sync: Paused (503)'
+                    : 'Auto-Sync: On Change'}
+            </span>
+          </button>
           <button
             type="button"
             disabled={
@@ -2611,17 +2846,35 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             <p className="mt-1.5 text-[11px] font-medium leading-snug text-red-300">
               Maxed out — AI tasks paused until reset (
               {formatResetRemaining(liteQuotaLock?.resetsAt ?? hydroQuotaLock?.resetsAt)} · 12am PT).
-              {!isPaidWalletMode ? ' Use Max Wallet (Paid) to resume.' : ''}
+              {!isPaidWalletMode ? ' Enable Paid Fallback or Max Wallet to resume.' : ''}
+            </p>
+          ) : liteQuotaLock && paidFallbackOnFreeFail && !isPaidWalletMode ? (
+            <p className="mt-1.5 text-[11px] leading-snug text-emerald-300">
+              Free Flash Lite maxed ({formatResetRemaining(liteQuotaLock.resetsAt)}) · Paid failover
+              active (Hydrogen / Neon).
             </p>
           ) : liteHighDemandLock ? (
-            <p className="mt-1.5 text-[11px] leading-snug text-amber-300">
-              Flash Lite busy (Google 503 high demand) · Quota intact — retry in a moment.
-              {hydroQuotaLock ? ` Hydro maxed (${formatResetRemaining(hydroQuotaLock.resetsAt)}).` : ''}
+            <p
+              className={`mt-1.5 text-[11px] leading-snug ${
+                paidFallbackOnFreeFail || isPaidWalletMode ? 'text-emerald-300' : 'text-amber-300'
+              }`}
+            >
+              {paidFallbackOnFreeFail || isPaidWalletMode
+                ? 'Flash Lite busy (503) · Auto-failing over to Paid (Hydrogen / Neon).'
+                : `Flash Lite busy (Google 503 high demand) · Quota intact — retry in a moment.${
+                    hydroQuotaLock ? ` Hydro maxed (${formatResetRemaining(hydroQuotaLock.resetsAt)}).` : ''
+                  }`}
             </p>
           ) : hydroQuotaLock && !isPaidWalletMode ? (
             <p className="mt-1.5 text-[11px] leading-snug text-amber-300/90">
-              Hydrogen maxed ({formatResetRemaining(hydroQuotaLock.resetsAt)} · 12am PT) · Running on
-              Flash Lite ($0).
+              Hydrogen maxed ({formatResetRemaining(hydroQuotaLock.resetsAt)} · 12am PT) ·{' '}
+              {paidFallbackOnFreeFail
+                ? 'Running Flash Lite ($0) + Paid failover armed.'
+                : 'Running on Flash Lite ($0).'}
+            </p>
+          ) : !isPaidWalletMode && paidFallbackOnFreeFail ? (
+            <p className="mt-1.5 text-[11px] leading-snug text-emerald-400/90">
+              Paid failover armed (Hydrogen / Neon) if $0 Free Tier fails.
             </p>
           ) : null}
         </div>

@@ -201,6 +201,7 @@ function buildSettingsFields(config: StudioConfig) {
       dailyCallLimit: clampInt(config.aiBudget?.dailyCallLimit, 1, 500, 40),
       dailyTokenLimit: clampInt(config.aiBudget?.dailyTokenLimit, 5000, 5000000, 250000),
       monthlyHardUsdCeiling: clampNum(config.aiBudget?.monthlyHardUsdCeiling, 0, 1000, 0),
+      paidFallbackOnFreeFail: config.aiBudget?.paidFallbackOnFreeFail ?? true,
     },
     ...(Array.isArray(config.customEngines)
       ? { customEngines: stripUndefinedDeep(config.customEngines.slice(0, 20)) }

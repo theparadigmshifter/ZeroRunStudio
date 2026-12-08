@@ -22,6 +22,7 @@ const DEFAULT_BUDGET: AiBudgetConfig = {
   dailyCallLimit: 40,
   dailyTokenLimit: 250000,
   monthlyHardUsdCeiling: 0,
+  paidFallbackOnFreeFail: true,
 };
 
 export const LedgersPanel: React.FC<LedgersPanelProps> = ({
@@ -44,6 +45,10 @@ export const LedgersPanel: React.FC<LedgersPanelProps> = ({
   const [budgetDraft, setBudgetDraft] = useState<AiBudgetConfig>(currentBudget);
   const [savingBudget, setSavingBudget] = useState(false);
   const [budgetSaved, setBudgetSaved] = useState(false);
+
+  React.useEffect(() => {
+    setBudgetDraft(state.config.aiBudget ?? DEFAULT_BUDGET);
+  }, [state.config.aiBudget]);
 
   const usageLog = state.aiUsageLog ?? [];
 
@@ -543,6 +548,28 @@ export const LedgersPanel: React.FC<LedgersPanelProps> = ({
                 )}
               </button>
             </div>
+
+            <label className="sm:col-span-2 lg:col-span-4 flex items-center gap-2.5 border-t border-slate-800/80 pt-3 text-xs text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={Boolean(budgetDraft.paidFallbackOnFreeFail)}
+                onChange={(e) =>
+                  setBudgetDraft((prev) => ({
+                    ...prev,
+                    paidFallbackOnFreeFail: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 rounded border-slate-600 bg-[#0A0E17] accent-emerald-500"
+              />
+              <span>
+                <span className="font-semibold text-slate-100">
+                  Fallback to Paid Tokens if $0 Free Tier fails
+                </span>{' '}
+                <span className="text-slate-400">
+                  — Always tries $0 Flash Lite first; automatically fails over to paid Hydrogen / Neon only on 503 busy or 429 daily quota errors.
+                </span>
+              </span>
+            </label>
           </form>
 
           {/* Usage Table */}

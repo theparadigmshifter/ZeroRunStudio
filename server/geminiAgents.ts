@@ -50,10 +50,19 @@ import {
 
 const MODEL_NAME = 'gemini-4-hydrogen';
 const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+const PAID_FALLBACK_MODEL = 'gemini-4-neon';
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+function getGeminiClient(preferPaid = false): GoogleGenAI {
+  const paidKey =
+    process.env.API_KEY && process.env.API_KEY !== 'MY_GEMINI_API_KEY'
+      ? process.env.API_KEY
+      : '';
+  const freeKey =
+    process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+      ? process.env.GEMINI_API_KEY
+      : '';
+  const apiKey = preferPaid ? paidKey || freeKey : freeKey || paidKey;
+  if (!apiKey) {
     throw new Error(
       'GEMINI_API_KEY is not configured. Add your key in the Settings > Secrets panel.'
     );
@@ -188,6 +197,15 @@ function markModelHighDemand(model: string, err: unknown): void {
 
 const FREE_TIER_HYDROGEN_SOFT_CAP = 16;
 
+function isPaidFallbackEnabled(config?: StudioConfig): boolean {
+  try {
+    const budget = config?.aiBudget ?? loadStudioState().config.aiBudget ?? DEFAULT_AI_BUDGET;
+    return Boolean(budget.paidFallbackOnFreeFail) || (budget.monthlyHardUsdCeiling ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
 function isFreeTierStrictMode(): boolean {
   try {
     const budget = loadStudioState().config.aiBudget ?? DEFAULT_AI_BUDGET;
@@ -212,8 +230,8 @@ function isModelQuotaCoolingDown(model: string): boolean {
   } catch {
     // Non-fatal
   }
-  // In strict $0 Free Tier mode, proactively protect gemini-4-hydrogen before Google's 20 RPD hard wall
-  if (model === MODEL_NAME && isFreeTierStrictMode()) {
+  // In strict $0 Free Tier mode (without Paid Fallback enabled), proactively protect gemini-4-hydrogen before 20 RPD wall
+  if (model === MODEL_NAME && isFreeTierStrictMode() && !isPaidFallbackEnabled()) {
     try {
       const counts = getTodayModelCallCounts();
       const hydroUsed = counts[MODEL_NAME.toLowerCase()] ?? 0;
@@ -227,10 +245,12 @@ function isModelQuotaCoolingDown(model: string): boolean {
   return false;
 }
 
-function prioritizeAvailableAttempts<T extends { model: string; delayMs: number }>(
-  attempts: T[]
-): T[] {
-  const available = attempts.filter((a) => !isModelQuotaCoolingDown(a.model));
+function prioritizeAvailableAttempts<
+  T extends { model: string; delayMs: number; isPaidFailover?: boolean },
+>(attempts: T[]): T[] {
+  const available = attempts.filter(
+    (a) => Boolean(a.isPaidFailover) || !isModelQuotaCoolingDown(a.model)
+  );
   if (available.length > 0) {
     // Ensure the first remaining attempt starts immediately with zero unnecessary delay
     return available.map((a, idx) => (idx === 0 ? { ...a, delayMs: 0 } : a));
@@ -432,22 +452,38 @@ function escapeMarkdownCell(val: string | undefined): string {
 const inFlightRequestKeys = new Set<string>();
 const recentCompletedRequests = new Map<string, number>();
 
-function estimatePaidEquivalentUsd(inputTokens: number, outputTokens: number): number {
-  // Reference paid-tier Flash pricing estimate ($0.10 / 1M input, $0.40 / 1M output); actual Free Tier spend is $0.00
+function estimatePaidEquivalentUsd(
+  inputTokens: number,
+  outputTokens: number,
+  model?: string
+): number {
+  const lower = (model ?? '').toLowerCase();
+  if (lower.includes('neon') || lower.includes('carbon') || lower.includes('pro')) {
+    return (inputTokens * 1.25 + outputTokens * 5.0) / 1_000_000;
+  }
+  // Reference paid-tier Flash/Hydrogen pricing estimate ($0.10 / 1M input, $0.40 / 1M output)
   return (inputTokens * 0.1 + outputTokens * 0.4) / 1_000_000;
 }
 
 function assertDailyAiBudget(config?: StudioConfig): void {
   const budget = config?.aiBudget ?? loadStudioState().config.aiBudget ?? DEFAULT_AI_BUDGET;
   const today = getTodayAiUsageSummary();
-  if (today.callsToday >= budget.dailyCallLimit) {
+  // When Paid Fallback is enabled, allow spilling above the Free Tier cap up to a 500-call / 5M-token safety rail
+  const effectiveCallLimit = budget.paidFallbackOnFreeFail
+    ? Math.max(budget.dailyCallLimit, 500)
+    : budget.dailyCallLimit;
+  const effectiveTokenLimit = budget.paidFallbackOnFreeFail
+    ? Math.max(budget.dailyTokenLimit, 5_000_000)
+    : budget.dailyTokenLimit;
+
+  if (today.callsToday >= effectiveCallLimit) {
     throw new Error(
-      `AI Budget Ceiling reached (${today.callsToday}/${budget.dailyCallLimit} daily Gemini calls). Raise the cap in Ledgers > AI Usage & Budget to continue.`
+      `AI Budget Ceiling reached (${today.callsToday}/${effectiveCallLimit} daily Gemini calls). Raise the cap in Ledgers > AI Usage & Budget to continue.`
     );
   }
-  if (today.tokensToday >= budget.dailyTokenLimit) {
+  if (today.tokensToday >= effectiveTokenLimit) {
     throw new Error(
-      `AI Token Ceiling reached (${today.tokensToday.toLocaleString()}/${budget.dailyTokenLimit.toLocaleString()} daily tokens). Raise the daily token cap in Ledgers > AI Usage & Budget.`
+      `AI Token Ceiling reached (${today.tokensToday.toLocaleString()}/${effectiveTokenLimit.toLocaleString()} daily tokens). Raise the daily token cap in Ledgers > AI Usage & Budget.`
     );
   }
 }
@@ -559,24 +595,31 @@ async function callJsonAgent<T>(
       ? { parts: [...options.inlineParts, { text: prompt }] }
       : prompt;
 
-  const attempts: Array<{ model: string; delayMs: number; useThinking: boolean }> =
+  const paidFallback = isPaidFallbackEnabled();
+  const attempts: Array<{ model: string; delayMs: number; useThinking: boolean; isPaidFailover?: boolean }> =
     freeStrict
-      ? [
-          { model: FALLBACK_MODEL, delayMs: 0, useThinking: false },
-          { model: FALLBACK_MODEL, delayMs: 1400, useThinking: false },
-          { model: FALLBACK_MODEL, delayMs: 2800, useThinking: false },
-        ]
+      ? paidFallback
+        ? [
+            { model: FALLBACK_MODEL, delayMs: 0, useThinking: false },
+            { model: FALLBACK_MODEL, delayMs: 900, useThinking: false },
+            { model: MODEL_NAME, delayMs: 300, useThinking: false, isPaidFailover: true },
+            { model: PAID_FALLBACK_MODEL, delayMs: 300, useThinking: false, isPaidFailover: true },
+          ]
+        : [
+            { model: FALLBACK_MODEL, delayMs: 0, useThinking: false },
+            { model: FALLBACK_MODEL, delayMs: 1400, useThinking: false },
+            { model: FALLBACK_MODEL, delayMs: 2800, useThinking: false },
+          ]
       : ctx.qualityTier === 'draft' || dialRuntime.dial < 40
         ? [
             { model: FALLBACK_MODEL, delayMs: 0, useThinking: false },
-            { model: FALLBACK_MODEL, delayMs: 1200, useThinking: false },
             { model: MODEL_NAME, delayMs: 400, useThinking: false },
+            { model: PAID_FALLBACK_MODEL, delayMs: 400, useThinking: false, isPaidFailover: true },
           ]
         : [
             { model: MODEL_NAME, delayMs: 0, useThinking: true },
             { model: FALLBACK_MODEL, delayMs: 600, useThinking: false },
-            { model: FALLBACK_MODEL, delayMs: 1800, useThinking: false },
-            { model: MODEL_NAME, delayMs: 1200, useThinking: false },
+            { model: PAID_FALLBACK_MODEL, delayMs: 400, useThinking: false, isPaidFailover: true },
           ];
 
   const plannedAttempts = prioritizeAvailableAttempts(attempts);
@@ -591,7 +634,10 @@ async function callJsonAgent<T>(
       await sleep(attempt.delayMs);
     }
     try {
-      const response = await ai.models.generateContent({
+      const attemptUsesPaid =
+        !freeStrict || Boolean(attempt.isPaidFailover) || attempt.model === PAID_FALLBACK_MODEL;
+      const attemptClient = attemptUsesPaid ? getGeminiClient(true) : ai;
+      const response = await attemptClient.models.generateContent({
         model: attempt.model,
         contents: contentsPayload,
         config: {
@@ -618,8 +664,8 @@ async function callJsonAgent<T>(
       const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(raw.length / 4);
       const totalTokens = usage?.totalTokenCount ?? inputTokens + outputTokens;
 
-      const paidEquiv = estimatePaidEquivalentUsd(inputTokens, outputTokens);
-      const actualCostUsd = freeStrict ? 0 : paidEquiv;
+      const paidEquiv = estimatePaidEquivalentUsd(inputTokens, outputTokens, attempt.model);
+      const actualCostUsd = attemptUsesPaid ? paidEquiv : 0;
       ctx.onCostRecorded?.(actualCostUsd);
 
       try {
@@ -2642,16 +2688,33 @@ Avoid generic AI clichés ("delve", "game-changer", "in today's fast-paced world
   };
 
   const thinkingEnum = THINKING_LEVEL_MAP[option.thinkingLevel];
-  const useThinking = option.model === 'gemini-4-hydrogen' && Boolean(thinkingEnum);
+  const strictFree = isFreeTierStrictMode();
+  const paidFallback = isPaidFallbackEnabled();
+  const useThinking = !strictFree && option.model === 'gemini-4-hydrogen' && Boolean(thinkingEnum);
 
-  const attempts: Array<{ model: string; useThinking: boolean; delayMs: number }> = [
-    { model: option.model, useThinking, delayMs: 0 },
-    {
-      model: option.model === FALLBACK_MODEL ? MODEL_NAME : FALLBACK_MODEL,
-      useThinking: false,
-      delayMs: 350,
-    },
-  ];
+  // Try Flash Lite ($0) first in Free Tier; if Paid Fallback is enabled and Flash Lite hits 503/429, fail over to Hydrogen -> Neon
+  const attempts: Array<{ model: string; useThinking: boolean; delayMs: number; isPaidFailover?: boolean }> = strictFree
+    ? paidFallback
+      ? [
+          { model: FALLBACK_MODEL, useThinking: false, delayMs: 0 },
+          { model: FALLBACK_MODEL, useThinking: false, delayMs: 700 },
+          { model: MODEL_NAME, useThinking: false, delayMs: 250, isPaidFailover: true },
+          { model: PAID_FALLBACK_MODEL, useThinking: false, delayMs: 250, isPaidFailover: true },
+        ]
+      : [
+          { model: FALLBACK_MODEL, useThinking: false, delayMs: 0 },
+          { model: FALLBACK_MODEL, useThinking: false, delayMs: 900 },
+          { model: FALLBACK_MODEL, useThinking: false, delayMs: 2100 },
+        ]
+    : prioritizeAvailableAttempts([
+        { model: option.model, useThinking, delayMs: 0 },
+        {
+          model: option.model === FALLBACK_MODEL ? MODEL_NAME : FALLBACK_MODEL,
+          useThinking: false,
+          delayMs: 450,
+        },
+        { model: PAID_FALLBACK_MODEL, useThinking: false, delayMs: 350, isPaidFailover: true },
+      ]);
 
   let lastError: unknown;
   for (const attempt of attempts) {
@@ -2659,7 +2722,10 @@ Avoid generic AI clichés ("delve", "game-changer", "in today's fast-paced world
       await sleep(attempt.delayMs);
     }
     try {
-      const response = await ai.models.generateContent({
+      const attemptUsesPaid =
+        !strictFree || Boolean(attempt.isPaidFailover) || attempt.model === PAID_FALLBACK_MODEL;
+      const attemptClient = attemptUsesPaid ? getGeminiClient(true) : ai;
+      const response = await attemptClient.models.generateContent({
         model: attempt.model,
         contents: promptParts.join('\n\n'),
         config: {
@@ -2670,6 +2736,7 @@ Avoid generic AI clichés ("delve", "game-changer", "in today's fast-paced world
         },
       });
 
+      clearModelQuotaLock(attempt.model);
       const latencyMs = Date.now() - start;
       const raw = stripJsonFence(response.text ?? '');
       if (!raw) {
@@ -2689,6 +2756,7 @@ Avoid generic AI clichés ("delve", "game-changer", "in today's fast-paced world
         usage?.promptTokenCount ?? Math.ceil((systemInstruction.length + promptParts.join('').length) / 4);
       const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(raw.length / 4);
       const totalTokens = usage?.totalTokenCount ?? inputTokens + outputTokens;
+      const paidEquiv = estimatePaidEquivalentUsd(inputTokens, outputTokens, attempt.model);
 
       try {
         appendAiUsageEntry({
@@ -2696,7 +2764,7 @@ Avoid generic AI clichés ("delve", "game-changer", "in today's fast-paced world
           engineId: params.engineId,
           model: attempt.model,
           qualityTier:
-            option.id === 'flash-lite'
+            strictFree && !attemptUsesPaid
               ? 'draft'
               : option.id === 'hydrogen-deep' || option.id === 'hydrogen-max'
                 ? 'cinema'
@@ -2705,8 +2773,8 @@ Avoid generic AI clichés ("delve", "game-changer", "in today's fast-paced world
           outputTokens,
           totalTokens,
           latencyMs,
-          actualCostUsd: 0,
-          estimatedPaidEquivalentUsd: estimatePaidEquivalentUsd(inputTokens, outputTokens),
+          actualCostUsd: attemptUsesPaid ? paidEquiv : 0,
+          estimatedPaidEquivalentUsd: paidEquiv,
           status: 'ok',
         });
       } catch {
@@ -2729,9 +2797,15 @@ Avoid generic AI clichés ("delve", "game-changer", "in today's fast-paced world
       };
     } catch (err) {
       lastError = err;
-      if (!isTransientError(err)) {
-        throw formatGeminiError(err);
+      if (isDailyQuotaError(err)) {
+        markModelDailyQuotaExhausted(attempt.model, err);
+        continue;
       }
+      if (isHighDemandError(err) || isTransientError(err)) {
+        if (isHighDemandError(err)) markModelHighDemand(attempt.model, err);
+        continue;
+      }
+      throw formatGeminiError(err);
     }
   }
 
@@ -2862,23 +2936,35 @@ For visual.motif, pick the closest match from: neo-tokyo-rain, noir-manga-halfto
     required: ['packs'],
   };
 
-  // In strict $0 Free Tier, stick strictly to Flash Lite (500 RPD) so we never burn or collide with Hydrogen's 20 RPD wall
+  const paidFallback = isPaidFallbackEnabled();
   const primaryModel = strictFree ? FALLBACK_MODEL : option.model;
-  const attempts: Array<{ model: string; delayMs: number }> = strictFree
-    ? [
-        { model: FALLBACK_MODEL, delayMs: 0 },
-        { model: FALLBACK_MODEL, delayMs: 1200 },
-      ]
+  const attempts: Array<{ model: string; delayMs: number; isPaidFailover?: boolean }> = strictFree
+    ? paidFallback
+      ? [
+          { model: FALLBACK_MODEL, delayMs: 0 },
+          { model: FALLBACK_MODEL, delayMs: 700 },
+          { model: MODEL_NAME, delayMs: 250, isPaidFailover: true },
+          { model: PAID_FALLBACK_MODEL, delayMs: 250, isPaidFailover: true },
+        ]
+      : [
+          { model: FALLBACK_MODEL, delayMs: 0 },
+          { model: FALLBACK_MODEL, delayMs: 900 },
+          { model: FALLBACK_MODEL, delayMs: 2200 },
+        ]
     : prioritizeAvailableAttempts([
         { model: primaryModel, delayMs: 0 },
-        { model: primaryModel === FALLBACK_MODEL ? MODEL_NAME : FALLBACK_MODEL, delayMs: 400 },
+        { model: primaryModel === FALLBACK_MODEL ? MODEL_NAME : FALLBACK_MODEL, delayMs: 450 },
+        { model: PAID_FALLBACK_MODEL, delayMs: 350, isPaidFailover: true },
       ]);
 
   let lastError: unknown;
   for (const attempt of attempts) {
     if (attempt.delayMs > 0) await sleep(attempt.delayMs);
     try {
-      const response = await ai.models.generateContent({
+      const attemptUsesPaid =
+        !strictFree || Boolean(attempt.isPaidFailover) || attempt.model === PAID_FALLBACK_MODEL;
+      const attemptClient = attemptUsesPaid ? getGeminiClient(true) : ai;
+      const response = await attemptClient.models.generateContent({
         model: attempt.model,
         contents: promptParts.join('\n\n'),
         config: {
@@ -2902,19 +2988,20 @@ For visual.motif, pick the closest match from: neo-tokyo-rain, noir-manga-halfto
         usage?.promptTokenCount ?? Math.ceil((systemInstruction.length + promptParts.join('').length) / 4);
       const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(raw.length / 4);
       const totalTokens = usage?.totalTokenCount ?? inputTokens + outputTokens;
+      const paidEquiv = estimatePaidEquivalentUsd(inputTokens, outputTokens, attempt.model);
 
       try {
         appendAiUsageEntry({
           operation: 'search-ideas',
           engineId: params.engineId,
           model: attempt.model,
-          qualityTier: strictFree ? 'draft' : 'standard',
+          qualityTier: strictFree && !attemptUsesPaid ? 'draft' : 'standard',
           inputTokens,
           outputTokens,
           totalTokens,
           latencyMs,
-          actualCostUsd: strictFree ? 0 : estimatePaidEquivalentUsd(inputTokens, outputTokens),
-          estimatedPaidEquivalentUsd: estimatePaidEquivalentUsd(inputTokens, outputTokens),
+          actualCostUsd: attemptUsesPaid ? paidEquiv : 0,
+          estimatedPaidEquivalentUsd: paidEquiv,
           status: 'ok',
         });
       } catch {
@@ -3587,19 +3674,29 @@ Rules:
     ],
   };
 
-  const attempts = prioritizeAvailableAttempts(
-    isFreeTierStrictMode()
-      ? [
-          { model: FALLBACK_MODEL, delayMs: 0 },
-          { model: FALLBACK_MODEL, delayMs: 1400 },
-          { model: FALLBACK_MODEL, delayMs: 2800 },
-        ]
-      : [
-          { model: FALLBACK_MODEL, delayMs: 0 },
-          { model: FALLBACK_MODEL, delayMs: 1200 },
-          { model: MODEL_NAME, delayMs: 400 },
-        ]
-  );
+  const strictFree = isFreeTierStrictMode();
+  const paidFallback = isPaidFallbackEnabled();
+  const attempts: Array<{ model: string; delayMs: number; isPaidFailover?: boolean }> =
+    prioritizeAvailableAttempts(
+      strictFree
+        ? paidFallback
+          ? [
+              { model: FALLBACK_MODEL, delayMs: 0 },
+              { model: FALLBACK_MODEL, delayMs: 700 },
+              { model: MODEL_NAME, delayMs: 250, isPaidFailover: true },
+              { model: PAID_FALLBACK_MODEL, delayMs: 250, isPaidFailover: true },
+            ]
+          : [
+              { model: FALLBACK_MODEL, delayMs: 0 },
+              { model: FALLBACK_MODEL, delayMs: 1400 },
+              { model: FALLBACK_MODEL, delayMs: 2800 },
+            ]
+        : [
+            { model: FALLBACK_MODEL, delayMs: 0 },
+            { model: MODEL_NAME, delayMs: 400 },
+            { model: PAID_FALLBACK_MODEL, delayMs: 350, isPaidFailover: true },
+          ]
+    );
   const exhaustedInCall = new Set<string>();
 
   let lastError: unknown;
@@ -3608,7 +3705,10 @@ Rules:
     if (exhaustedInCall.has(attempt.model)) continue;
     if (attempt.delayMs > 0) await sleep(attempt.delayMs);
     try {
-      const response = await ai.models.generateContent({
+      const attemptUsesPaid =
+        !strictFree || Boolean(attempt.isPaidFailover) || attempt.model === PAID_FALLBACK_MODEL;
+      const attemptClient = attemptUsesPaid ? getGeminiClient(true) : ai;
+      const response = await attemptClient.models.generateContent({
         model: attempt.model,
         contents: prompt,
         config: {
@@ -3639,17 +3739,18 @@ Rules:
       const inputTokens =
         usage?.promptTokenCount ?? Math.ceil((systemInstruction.length + prompt.length) / 4);
       const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(raw.length / 4);
+      const paidEquiv = estimatePaidEquivalentUsd(inputTokens, outputTokens, attempt.model);
       try {
         appendAiUsageEntry({
           operation: 'search-ideas',
           model: attempt.model,
-          qualityTier: 'draft',
+          qualityTier: attemptUsesPaid ? 'standard' : 'draft',
           inputTokens,
           outputTokens,
           totalTokens: usage?.totalTokenCount ?? inputTokens + outputTokens,
           latencyMs,
-          actualCostUsd: 0,
-          estimatedPaidEquivalentUsd: estimatePaidEquivalentUsd(inputTokens, outputTokens),
+          actualCostUsd: attemptUsesPaid ? paidEquiv : 0,
+          estimatedPaidEquivalentUsd: paidEquiv,
           status: 'ok',
         });
       } catch {
@@ -3785,19 +3886,29 @@ Rules:
     required: ['reports'],
   };
 
-  const attempts = prioritizeAvailableAttempts(
-    isFreeTierStrictMode()
-      ? [
-          { model: FALLBACK_MODEL, delayMs: 0 },
-          { model: FALLBACK_MODEL, delayMs: 1400 },
-          { model: FALLBACK_MODEL, delayMs: 2800 },
-        ]
-      : [
-          { model: FALLBACK_MODEL, delayMs: 0 },
-          { model: FALLBACK_MODEL, delayMs: 1200 },
-          { model: MODEL_NAME, delayMs: 400 },
-        ]
-  );
+  const strictFree = isFreeTierStrictMode();
+  const paidFallback = isPaidFallbackEnabled();
+  const attempts: Array<{ model: string; delayMs: number; isPaidFailover?: boolean }> =
+    prioritizeAvailableAttempts(
+      strictFree
+        ? paidFallback
+          ? [
+              { model: FALLBACK_MODEL, delayMs: 0 },
+              { model: FALLBACK_MODEL, delayMs: 700 },
+              { model: MODEL_NAME, delayMs: 250, isPaidFailover: true },
+              { model: PAID_FALLBACK_MODEL, delayMs: 250, isPaidFailover: true },
+            ]
+          : [
+              { model: FALLBACK_MODEL, delayMs: 0 },
+              { model: FALLBACK_MODEL, delayMs: 1400 },
+              { model: FALLBACK_MODEL, delayMs: 2800 },
+            ]
+        : [
+            { model: FALLBACK_MODEL, delayMs: 0 },
+            { model: MODEL_NAME, delayMs: 400 },
+            { model: PAID_FALLBACK_MODEL, delayMs: 350, isPaidFailover: true },
+          ]
+    );
   const exhaustedInCall = new Set<string>();
 
   let lastError: unknown;
@@ -3806,7 +3917,10 @@ Rules:
     if (exhaustedInCall.has(attempt.model)) continue;
     if (attempt.delayMs > 0) await sleep(attempt.delayMs);
     try {
-      const response = await ai.models.generateContent({
+      const attemptUsesPaid =
+        !strictFree || Boolean(attempt.isPaidFailover) || attempt.model === PAID_FALLBACK_MODEL;
+      const attemptClient = attemptUsesPaid ? getGeminiClient(true) : ai;
+      const response = await attemptClient.models.generateContent({
         model: attempt.model,
         contents: prompt,
         config: {
@@ -3840,17 +3954,18 @@ Rules:
       const inputTokens =
         usage?.promptTokenCount ?? Math.ceil((systemInstruction.length + prompt.length) / 4);
       const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(raw.length / 4);
+      const paidEquiv = estimatePaidEquivalentUsd(inputTokens, outputTokens, attempt.model);
       try {
         appendAiUsageEntry({
           operation: 'search-ideas',
           model: attempt.model,
-          qualityTier: 'draft',
+          qualityTier: attemptUsesPaid ? 'standard' : 'draft',
           inputTokens,
           outputTokens,
           totalTokens: usage?.totalTokenCount ?? inputTokens + outputTokens,
           latencyMs,
-          actualCostUsd: 0,
-          estimatedPaidEquivalentUsd: estimatePaidEquivalentUsd(inputTokens, outputTokens),
+          actualCostUsd: attemptUsesPaid ? paidEquiv : 0,
+          estimatedPaidEquivalentUsd: paidEquiv,
           status: 'ok',
         });
       } catch {

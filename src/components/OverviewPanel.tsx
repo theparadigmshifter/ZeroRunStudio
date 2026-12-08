@@ -378,14 +378,32 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
               )}{' '}
               · 12am PT)
             </p>
+          ) : quotaSummary.liteQuotaLock && quotaSummary.paidFallbackOnFreeFail && !quotaSummary.isPaidWalletMode ? (
+            <p className="mt-1 text-[10px] leading-snug text-emerald-300">
+              Free Lite maxed · Paid failover active (Hydrogen / Neon)
+            </p>
           ) : quotaSummary.liteHighDemandLock ? (
-            <p className="mt-1 text-[10px] leading-snug text-amber-300">
-              Flash Lite busy (503) · Quota intact
+            <p
+              className={`mt-1 text-[10px] leading-snug ${
+                quotaSummary.paidFallbackOnFreeFail || quotaSummary.isPaidWalletMode
+                  ? 'text-emerald-300'
+                  : 'text-amber-300'
+              }`}
+            >
+              {quotaSummary.paidFallbackOnFreeFail || quotaSummary.isPaidWalletMode
+                ? 'Flash Lite busy (503) · Auto-failing over to Paid'
+                : 'Flash Lite busy (503) · Quota intact'}
             </p>
           ) : quotaSummary.hydroQuotaLock && !quotaSummary.isPaidWalletMode ? (
             <p className="mt-1 text-[10px] leading-snug text-amber-300/90">
-              Hydro maxed ({formatResetRemaining(quotaSummary.hydroQuotaLock.resetsAt)}) · Running
-              on Flash Lite ($0)
+              Hydro maxed ({formatResetRemaining(quotaSummary.hydroQuotaLock.resetsAt)}) ·{' '}
+              {quotaSummary.paidFallbackOnFreeFail
+                ? 'Flash Lite ($0) + Paid failover'
+                : 'Running on Flash Lite ($0)'}
+            </p>
+          ) : !quotaSummary.isPaidWalletMode && quotaSummary.paidFallbackOnFreeFail ? (
+            <p className="mt-1 text-[10px] leading-snug text-emerald-400/90">
+              Paid failover armed if $0 Free Tier fails
             </p>
           ) : null}
         </button>
@@ -507,7 +525,12 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
             {aiCallsToday} / {dailyCallCap}
           </p>
           <p className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums">
-            {aiTokensToday.toLocaleString()} tokens · $0.00 Free Tier
+            {aiTokensToday.toLocaleString()} tokens ·{' '}
+            {quotaSummary.isPaidWalletMode
+              ? 'Paid Credits'
+              : quotaSummary.paidFallbackOnFreeFail
+                ? '$0 Free + Paid Failover'
+                : '$0.00 Free Tier'}
           </p>
         </button>
 

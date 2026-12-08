@@ -105,6 +105,44 @@ const STATIC_NAV_ITEMS: Array<{
   { id: 'github-kit', label: 'GitHub Actions Kit', group: 'deploy', icon: FolderGit2 },
 ];
 
+const OPEN_TABS_STORAGE_KEY = 'zerorun_open_workspace_tabs_v1';
+
+function buildViewHref(view: StudioView): string {
+  return `?view=${encodeURIComponent(view)}`;
+}
+
+function readViewFromUrl(): StudioView {
+  try {
+    const raw = new URLSearchParams(window.location.search).get('view')?.trim();
+    if (raw) return raw as StudioView;
+  } catch {
+    // Ignore URL parsing errors
+  }
+  return 'overview';
+}
+
+function loadInitialOpenTabs(initialView: StudioView): StudioView[] {
+  try {
+    const raw = localStorage.getItem(OPEN_TABS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed
+          .filter((v): v is StudioView => typeof v === 'string' && v.trim().length > 0)
+          .slice(0, 12);
+        if (cleaned.length > 0) {
+          return cleaned.includes(initialView)
+            ? cleaned
+            : [...cleaned, initialView].slice(-12);
+        }
+      }
+    }
+  } catch {
+    // Ignore storage issues
+  }
+  return initialView === 'overview' ? ['overview'] : ['overview', initialView];
+}
+
 const DEFAULT_FALLBACK_STATE: StudioState = {
   config: {
     killSwitchActive: false,
@@ -145,6 +183,7 @@ const DEFAULT_FALLBACK_STATE: StudioState = {
       dailyCallLimit: 200,
       dailyTokenLimit: 500000,
       monthlyHardUsdCeiling: 0,
+      paidFallbackOnFreeFail: true,
     },
     roadmapItems: [],
     customEngines: DEFAULT_CUSTOM_ENGINES,
@@ -203,13 +242,116 @@ class StudioErrorBoundary extends React.Component<
 }
 
 export default function App() {
-  const [activeView, setActiveView] = useState<StudioView>('overview');
+  const [activeView, setActiveViewState] = useState<StudioView>(() => readViewFromUrl());
+  const [openTabs, setOpenTabs] = useState<StudioView[]>(() =>
+    loadInitialOpenTabs(readViewFromUrl())
+  );
+  const [tabPickerOpen, setTabPickerOpen] = useState(false);
+  const tabPickerRef = useRef<HTMLDivElement | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [state, setState] = useState<StudioState>(
     () => readLocalStateMirror() ?? DEFAULT_FALLBACK_STATE
   );
   const stateRef = useRef<StudioState>(state);
   stateRef.current = state;
+
+  const setActiveView = useCallback(
+    (nextView: StudioView, options?: { skipHistory?: boolean }) => {
+      setActiveViewState(nextView);
+      setOpenTabs((prev) => {
+        const next = prev.includes(nextView) ? prev : [...prev, nextView].slice(-12);
+        try {
+          localStorage.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage issues
+        }
+        return next;
+      });
+      if (!options?.skipHistory) {
+        try {
+          const targetHref = buildViewHref(nextView);
+          if (window.location.search !== targetHref) {
+            window.history.pushState({ view: nextView }, '', targetHref);
+          }
+        } catch {
+          // Ignore history errors in restricted frames
+        }
+      }
+    },
+    []
+  );
+
+  const closeWorkspaceTab = useCallback(
+    (tabToClose: StudioView) => {
+      setOpenTabs((prev) => {
+        if (prev.length <= 1) return prev;
+        const idx = prev.indexOf(tabToClose);
+        const next = prev.filter((t) => t !== tabToClose);
+        try {
+          localStorage.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage issues
+        }
+        if (activeView === tabToClose) {
+          const fallback = next[Math.max(0, idx - 1)] ?? next[0] ?? 'overview';
+          setActiveViewState(fallback);
+          try {
+            window.history.pushState({ view: fallback }, '', buildViewHref(fallback));
+          } catch {
+            // Ignore history errors
+          }
+        }
+        return next;
+      });
+    },
+    [activeView]
+  );
+
+  const closeOtherTabs = useCallback(() => {
+    const next: StudioView[] = [activeView];
+    setOpenTabs(next);
+    try {
+      localStorage.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage issues
+    }
+  }, [activeView]);
+
+  const handleNavAnchorClick = useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>, targetView: StudioView) => {
+      // Allow native browser new-tab / new-window shortcuts (Ctrl/Cmd/Shift/middle-click)
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+        return;
+      }
+      e.preventDefault();
+      setActiveView(targetView);
+      setMobileMenuOpen(false);
+      setTabPickerOpen(false);
+    },
+    [setActiveView]
+  );
+
+  // Sync browser Back / Forward buttons with activeView & open tabs
+  useEffect(() => {
+    const onPopState = () => {
+      const fromUrl = readViewFromUrl();
+      setActiveView(fromUrl, { skipHistory: true });
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [setActiveView]);
+
+  // Close the "+" tab picker dropdown on outside click
+  useEffect(() => {
+    if (!tabPickerOpen) return;
+    const onDown = (ev: MouseEvent) => {
+      if (tabPickerRef.current && !tabPickerRef.current.contains(ev.target as Node)) {
+        setTabPickerOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [tabPickerOpen]);
 
   const [loadingState, setLoadingState] = useState(true);
   const [serverStateLoaded, setServerStateLoaded] = useState(false);
@@ -508,13 +650,10 @@ export default function App() {
         const Icon = item.icon;
         const active = activeView === item.id;
         return (
-          <button
+          <a
             key={item.id}
-            type="button"
-            onClick={() => {
-              setActiveView(item.id);
-              setMobileMenuOpen(false);
-            }}
+            href={buildViewHref(item.id)}
+            onClick={(e) => handleNavAnchorClick(e, item.id)}
             className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-xs font-medium transition-colors whitespace-nowrap ${
               active
                 ? 'bg-slate-800/80 text-emerald-400'
@@ -523,7 +662,7 @@ export default function App() {
           >
             <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-emerald-400' : 'text-slate-400'}`} />
             <span className="truncate">{item.label}</span>
-          </button>
+          </a>
         );
       })}
     </div>
@@ -549,13 +688,10 @@ export default function App() {
       {studioEngines.map((eng) => {
         const active = activeView === eng.id;
         return (
-          <button
+          <a
             key={eng.id}
-            type="button"
-            onClick={() => {
-              setActiveView(eng.id);
-              setMobileMenuOpen(false);
-            }}
+            href={buildViewHref(eng.id)}
+            onClick={(e) => handleNavAnchorClick(e, eng.id)}
             className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-xs font-medium transition-colors whitespace-nowrap ${
               active
                 ? 'bg-slate-800/80 text-emerald-400'
@@ -569,11 +705,60 @@ export default function App() {
               <EngineIcon iconKey={eng.iconKey} className="h-4 w-4" />
             </span>
             <span className="truncate">{eng.shortLabel}</span>
-          </button>
+          </a>
         );
       })}
     </div>
   );
+
+  const resolveTabMeta = (tabId: StudioView) => {
+    const staticItem = STATIC_NAV_ITEMS.find((item) => item.id === tabId);
+    if (staticItem) {
+      return {
+        label: staticItem.label,
+        renderIcon: (isActive: boolean) => {
+          const Icon = staticItem.icon;
+          return (
+            <Icon
+              className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-emerald-400' : 'text-slate-400'}`}
+            />
+          );
+        },
+      };
+    }
+    const eng = studioEngines.find((e) => e.id === tabId);
+    if (eng) {
+      return {
+        label: eng.shortLabel,
+        renderIcon: (isActive: boolean) => (
+          <span
+            className="shrink-0"
+            style={{ color: isActive ? '#34d399' : eng.accentColor || '#94a3b8' }}
+          >
+            <EngineIcon iconKey={eng.iconKey} className="h-3.5 w-3.5" />
+          </span>
+        ),
+      };
+    }
+    return null;
+  };
+
+  const validOpenTabs = openTabs.filter((id) => Boolean(resolveTabMeta(id)));
+  const tabsToRender: StudioView[] =
+    validOpenTabs.length > 0 ? validOpenTabs : [activeView];
+
+  const availableTabsToAdd: Array<{ id: StudioView; label: string; section: string }> = [
+    ...STATIC_NAV_ITEMS.map((item) => ({
+      id: item.id as StudioView,
+      label: item.label,
+      section: item.group === 'command' ? 'Command' : 'Memory & Deploy',
+    })),
+    ...studioEngines.map((eng) => ({
+      id: eng.id as StudioView,
+      label: eng.shortLabel,
+      section: 'Revenue Engines',
+    })),
+  ].filter((entry) => !tabsToRender.includes(entry.id));
 
   return (
     <div className="flex min-h-screen bg-[#0A0E17] text-[#F1F5F9]">
@@ -581,17 +766,14 @@ export default function App() {
       <aside className="hidden w-[248px] shrink-0 flex-col justify-between border-r border-slate-800 bg-[#0D121D] lg:flex">
         <div className="p-4 space-y-6">
           <div className="px-3 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveView('overview');
-                setMobileMenuOpen(false);
-              }}
-              className="font-display text-lg font-bold tracking-tight text-slate-100 hover:text-emerald-400 transition-colors whitespace-nowrap text-left"
-              title="Back to Home (Overview & Revenue)"
+            <a
+              href={buildViewHref('overview')}
+              onClick={(e) => handleNavAnchorClick(e, 'overview')}
+              className="inline-block font-display text-lg font-bold tracking-tight text-slate-100 hover:text-emerald-400 transition-colors whitespace-nowrap text-left"
+              title="Back to Home (Overview & Revenue) · Right-click to open in new tab"
             >
               ZeroRun Studio
-            </button>
+            </a>
           </div>
 
           <nav className="space-y-5">
@@ -641,16 +823,13 @@ export default function App() {
           <aside className="relative z-10 flex h-full w-64 flex-col justify-between overflow-y-auto border-r border-slate-800 bg-[#0D121D] p-4">
             <div className="space-y-6">
               <div className="flex items-center justify-between px-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveView('overview');
-                    setMobileMenuOpen(false);
-                  }}
+                <a
+                  href={buildViewHref('overview')}
+                  onClick={(e) => handleNavAnchorClick(e, 'overview')}
                   className="font-display text-lg font-bold text-slate-100 hover:text-emerald-400 transition-colors text-left"
                 >
                   ZeroRun Studio
-                </button>
+                </a>
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
@@ -684,30 +863,24 @@ export default function App() {
               <Menu className="h-4 w-4" />
             </button>
             {activeView !== 'overview' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveView('overview');
-                  setMobileMenuOpen(false);
-                }}
+              <a
+                href={buildViewHref('overview')}
+                onClick={(e) => handleNavAnchorClick(e, 'overview')}
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-[#111827] px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-emerald-500/50 hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
-                title="Back to Home"
+                title="Back to Home · Right-click to open in new tab"
               >
                 <Home className="h-3.5 w-3.5" />
                 <span>Home</span>
-              </button>
+              </a>
             )}
             <div className="flex items-center gap-2 text-xs text-slate-400 truncate">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveView('overview');
-                  setMobileMenuOpen(false);
-                }}
+              <a
+                href={buildViewHref('overview')}
+                onClick={(e) => handleNavAnchorClick(e, 'overview')}
                 className="font-medium text-slate-300 hover:text-emerald-400 transition-colors whitespace-nowrap"
               >
                 ZeroRun Studio
-              </button>
+              </a>
               <span aria-hidden="true">/</span>
               <span className="text-slate-100 font-medium truncate">{currentNavLabel}</span>
             </div>
@@ -726,17 +899,112 @@ export default function App() {
               }}
               onDismissError={() => setAuthError(null)}
             />
-            <button
-              type="button"
-              onClick={() => setActiveView('github-kit')}
+            <a
+              href={buildViewHref('github-kit')}
+              onClick={(e) => handleNavAnchorClick(e, 'github-kit')}
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Export GitHub Kit</span>
               <span className="sm:hidden">Kit</span>
-            </button>
+            </a>
           </div>
         </header>
+
+        {/* Browser-Style Workspace Navigational Tab Bar (Left-Click Switch · Middle/Ctrl/Right-Click Open in New Browser Tab) */}
+        <div className="flex items-center justify-between gap-2 border-b border-slate-800/90 bg-[#0D121D] px-3 sm:px-5">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
+            {tabsToRender.map((tabId) => {
+              const meta = resolveTabMeta(tabId);
+              if (!meta) return null;
+              const isActive = activeView === tabId;
+              return (
+                <div
+                  key={tabId}
+                  className={`group flex items-center rounded-md border transition-colors shrink-0 ${
+                    isActive
+                      ? 'border-emerald-500/45 bg-[#111827] text-slate-100'
+                      : 'border-transparent bg-transparent text-slate-400 hover:border-slate-800 hover:bg-[#111827]/60 hover:text-slate-200'
+                  }`}
+                >
+                  <a
+                    href={buildViewHref(tabId)}
+                    onClick={(e) => handleNavAnchorClick(e, tabId)}
+                    title={`${meta.label} · Right-click or Ctrl+Click to open in a new browser tab`}
+                    className="flex items-center gap-1.5 py-1 pl-2.5 pr-1.5 text-[11px] font-medium whitespace-nowrap"
+                  >
+                    {meta.renderIcon(isActive)}
+                    <span className="max-w-[148px] truncate">{meta.label}</span>
+                  </a>
+                  {tabsToRender.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closeWorkspaceTab(tabId);
+                      }}
+                      title={`Close ${meta.label} tab`}
+                      aria-label={`Close ${meta.label} tab`}
+                      className={`mr-1 rounded p-0.5 transition-colors ${
+                        isActive
+                          ? 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                          : 'text-slate-500 opacity-70 hover:bg-slate-800 hover:text-white group-hover:opacity-100'
+                      }`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* "+" Open New In-App Tab Picker */}
+            {availableTabsToAdd.length > 0 && (
+              <div ref={tabPickerRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setTabPickerOpen((v) => !v)}
+                  title="Open another studio view in a tab"
+                  aria-label="Open new tab"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-800 bg-[#111827]/70 text-slate-400 transition-colors hover:border-emerald-500/50 hover:text-emerald-300"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+                {tabPickerOpen && (
+                  <div className="fixed left-4 right-4 top-24 z-40 max-h-72 overflow-y-auto rounded-lg border border-slate-700 bg-[#111827] p-1.5 shadow-xl sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-1.5 sm:w-56">
+                    <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Open Tab (Right-click for Browser Tab)
+                    </p>
+                    {availableTabsToAdd.map((entry) => (
+                      <a
+                        key={entry.id}
+                        href={buildViewHref(entry.id)}
+                        onClick={(e) => handleNavAnchorClick(e, entry.id)}
+                        className="flex items-center justify-between gap-2 rounded px-2 py-1.5 text-xs text-slate-200 transition-colors hover:bg-slate-800 hover:text-emerald-300"
+                      >
+                        <span className="truncate">{entry.label}</span>
+                        <span className="font-mono text-[9px] text-slate-500 shrink-0">
+                          {entry.section === 'Revenue Engines' ? 'Engine' : 'View'}
+                        </span>
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {tabsToRender.length >= 3 && (
+            <button
+              type="button"
+              onClick={closeOtherTabs}
+              className="hidden shrink-0 font-mono text-[10px] text-slate-500 transition-colors hover:text-slate-300 sm:inline"
+              title="Close all tabs except the current one"
+            >
+              Close others
+            </button>
+          )}
+        </div>
 
         {/* Active Viewport */}
         <main className="mx-auto w-full max-w-[1240px] flex-1 p-4 sm:p-6 lg:p-8">

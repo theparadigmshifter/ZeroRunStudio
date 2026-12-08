@@ -150,6 +150,7 @@ export interface AiBudgetConfig {
   dailyCallLimit: number;
   dailyTokenLimit: number;
   monthlyHardUsdCeiling: number;
+  paidFallbackOnFreeFail?: boolean;
 }
 
 export interface AiUsageEntry {

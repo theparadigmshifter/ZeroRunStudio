@@ -79,6 +79,7 @@ export function readLocalStateMirror(): StudioState | null {
           dailyCallLimit: cfg.aiBudget?.dailyCallLimit ?? 40,
           dailyTokenLimit: cfg.aiBudget?.dailyTokenLimit ?? 250000,
           monthlyHardUsdCeiling: cfg.aiBudget?.monthlyHardUsdCeiling ?? 0,
+          paidFallbackOnFreeFail: cfg.aiBudget?.paidFallbackOnFreeFail ?? true,
         },
         defaultQualityTier: cfg.defaultQualityTier ?? 'standard',
         roadmapItems: Array.isArray(cfg.roadmapItems) ? cfg.roadmapItems : [],
@@ -579,6 +580,47 @@ export interface FieldIdeasResponse {
   state?: StudioState;
 }
 
+async function safeFetchJson<T>(
+  url: string,
+  init: RequestInit,
+  fallbackError: string
+): Promise<T> {
+  const attemptFetch = async (): Promise<{ ok: boolean; status: number; json: (T & { error?: string }) | null; isHtml: boolean }> => {
+    const resp = await fetch(url, init);
+    const text = await resp.text();
+    const trimmed = text.trim();
+    const isHtml = /^<!doctype|^<html/i.test(trimmed);
+    if (!trimmed || isHtml) {
+      return { ok: false, status: resp.status, json: null, isHtml };
+    }
+    try {
+      const parsed = JSON.parse(trimmed) as T & { error?: string };
+      return { ok: resp.ok, status: resp.status, json: parsed, isHtml: false };
+    } catch {
+      return { ok: false, status: resp.status, json: null, isHtml: false };
+    }
+  };
+
+  let result = await attemptFetch();
+  // Auto-retry once if the dev server was mid-restart and returned an HTML fallback/502 page
+  if (!result.json && (result.isHtml || result.status >= 502)) {
+    await new Promise((r) => setTimeout(r, 900));
+    result = await attemptFetch();
+  }
+
+  if (!result.json) {
+    throw new Error(
+      result.isHtml
+        ? `Studio server was momentarily reloading (HTTP ${result.status}) — please click retry.`
+        : `${fallbackError} (HTTP ${result.status})`
+    );
+  }
+  if (!result.ok) {
+    throw new Error(result.json.error ?? `${fallbackError} (HTTP ${result.status})`);
+  }
+  return result.json;
+}
+
 export async function generateFieldIdeasApi(params: {
   fieldType: IdeaFieldType;
   currentValue?: string;
@@ -587,15 +629,15 @@ export async function generateFieldIdeasApi(params: {
   modelOptionId?: IdeaModelOptionId;
   referenceBrief?: string;
 }): Promise<FieldIdeasResponse> {
-  const resp = await fetch('/api/ideas/field', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const json = (await resp.json()) as FieldIdeasResponse & { error?: string };
-  if (!resp.ok) {
-    throw new Error(json.error ?? `Idea generation failed (HTTP ${resp.status})`);
-  }
+  const json = await safeFetchJson<FieldIdeasResponse>(
+    '/api/ideas/field',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    },
+    'Idea generation failed'
+  );
   if (json.state) {
     mirrorStateLocally(json.state);
   }
@@ -615,15 +657,15 @@ export async function suggestInspirationPacksApi(params: {
   existingLabels?: string[];
   modelOptionId?: IdeaModelOptionId;
 }): Promise<SuggestInspirationPacksResponse> {
-  const resp = await fetch('/api/reference/suggest-packs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const json = (await resp.json()) as SuggestInspirationPacksResponse & { error?: string };
-  if (!resp.ok) {
-    throw new Error(json.error ?? `AI pack suggestion failed (HTTP ${resp.status})`);
-  }
+  const json = await safeFetchJson<SuggestInspirationPacksResponse>(
+    '/api/reference/suggest-packs',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    },
+    'AI pack suggestion failed'
+  );
   if (json.state) {
     mirrorStateLocally(json.state);
   }
@@ -802,10 +844,26 @@ export async function requestRoadmapItemStatusApi(
   return json;
 }
 
+export interface WorkspaceFingerprintResponse {
+  fingerprint: string;
+  fileCount: number;
+  latestModifiedAt: string;
+}
+
+export async function fetchWorkspaceFingerprintApi(): Promise<WorkspaceFingerprintResponse> {
+  const resp = await fetch('/api/roadmap/workspace-fingerprint', { cache: 'no-store' });
+  const text = await resp.text();
+  if (!resp.ok || !text.trim() || /^<!doctype|^<html/i.test(text.trim())) {
+    throw new Error(`Workspace fingerprint check failed (HTTP ${resp.status})`);
+  }
+  return JSON.parse(text) as WorkspaceFingerprintResponse;
+}
+
 export async function refreshAllRoadmapStatusesApi(): Promise<{
   updatedCount: number;
   modelUsed?: string;
   latencyMs?: number;
+  workspaceFingerprint?: string;
   state: StudioState;
 }> {
   const resp = await fetch('/api/roadmap/status/refresh-all', {
@@ -816,6 +874,7 @@ export async function refreshAllRoadmapStatusesApi(): Promise<{
     updatedCount: number;
     modelUsed?: string;
     latencyMs?: number;
+    workspaceFingerprint?: string;
     state: StudioState;
     error?: string;
   };

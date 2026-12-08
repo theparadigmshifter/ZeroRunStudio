@@ -82,6 +82,7 @@ export function estimatePaidQueueUsd(tokens: number): number {
 export interface StudioQuotaSummary {
   monthlyHardUsdCeiling: number;
   isPaidWalletMode: boolean;
+  paidFallbackOnFreeFail: boolean;
   dailyCallLimit: number;
   dailyTokenLimit: number;
   tokensUsedToday: number;
@@ -120,6 +121,7 @@ export function computeStudioQuotaSummary(
 ): StudioQuotaSummary {
   const monthlyHardUsdCeiling = config.aiBudget?.monthlyHardUsdCeiling ?? 0;
   const isPaidWalletMode = monthlyHardUsdCeiling > 0;
+  const paidFallbackOnFreeFail = Boolean(config.aiBudget?.paidFallbackOnFreeFail);
   const dailyCallLimit = config.aiBudget?.dailyCallLimit ?? 200;
   const dailyTokenLimit = config.aiBudget?.dailyTokenLimit ?? 500000;
 
@@ -162,9 +164,18 @@ export function computeStudioQuotaSummary(
     ? 0
     : Math.max(0, FREE_TIER_FLASH_LITE_RPD - flashLiteCalls);
 
-  const isLocalCapMaxed = tokensRemainingToday <= 0 || callsRemainingToday <= 0;
+  const effectiveCallCeiling = paidFallbackOnFreeFail
+    ? Math.max(dailyCallLimit, 500)
+    : dailyCallLimit;
+  const effectiveTokenCeiling = paidFallbackOnFreeFail
+    ? Math.max(dailyTokenLimit, 5_000_000)
+    : dailyTokenLimit;
+  const isLocalCapMaxed =
+    tokensUsedToday >= effectiveTokenCeiling || callsUsedToday >= effectiveCallCeiling;
   const isUpstreamFreeMaxed =
-    !isPaidWalletMode && (Boolean(liteQuotaLock) || flashLiteRemainingToday <= 0);
+    !isPaidWalletMode &&
+    !paidFallbackOnFreeFail &&
+    (Boolean(liteQuotaLock) || flashLiteRemainingToday <= 0);
   const isWorkBlocked = isLocalCapMaxed || isUpstreamFreeMaxed;
   const tokenBalancePct = isWorkBlocked
     ? 0
@@ -245,6 +256,7 @@ export function computeStudioQuotaSummary(
   return {
     monthlyHardUsdCeiling,
     isPaidWalletMode,
+    paidFallbackOnFreeFail,
     dailyCallLimit,
     dailyTokenLimit,
     tokensUsedToday,

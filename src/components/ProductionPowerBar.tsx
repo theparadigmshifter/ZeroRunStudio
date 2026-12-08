@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Crown, Flame, Loader2, Rocket, ShieldCheck, Wallet } from 'lucide-react';
+import { Crown, Flame, Loader2, Rocket, ShieldCheck, Wallet, Zap } from 'lucide-react';
 import type { QualityTier, StudioConfig } from '../types.ts';
 import {
   clampProductionDial,
@@ -36,10 +36,11 @@ export const ProductionPowerBar: React.FC<ProductionPowerBarProps> = ({
   onDialChange,
   onSaveConfig,
 }) => {
-  const [togglingMode, setTogglingMode] = useState<'free' | 'wallet' | null>(null);
+  const [togglingMode, setTogglingMode] = useState<'free' | 'wallet' | 'fallback' | null>(null);
 
   const clampedDial = clampProductionDial(dial);
   const isPaidWallet = isConfigPaidWalletMode(config);
+  const isPaidFallbackOn = Boolean(config.aiBudget?.paidFallbackOnFreeFail);
   const isFreeMaxOn = isConfigFreeSupercharged(config, clampedDial);
   const isWalletMaxOn = isConfigWalletMaxed(config, clampedDial);
   const metrics = estimateProductionRunMetrics(clampedDial, isPaidWallet);
@@ -74,6 +75,7 @@ export const ProductionPowerBar: React.FC<ProductionPowerBarProps> = ({
             dailyCallLimit: FREE_TIER_MAX_CALLS,
             dailyTokenLimit: FREE_TIER_MAX_TOKENS,
             monthlyHardUsdCeiling: 0,
+            paidFallbackOnFreeFail: isPaidFallbackOn,
           },
         });
       } else {
@@ -85,6 +87,7 @@ export const ProductionPowerBar: React.FC<ProductionPowerBarProps> = ({
             dailyCallLimit: FREE_TIER_MAX_CALLS,
             dailyTokenLimit: FREE_TIER_MAX_TOKENS,
             monthlyHardUsdCeiling: 0,
+            paidFallbackOnFreeFail: isPaidFallbackOn,
           },
         });
       }
@@ -105,6 +108,7 @@ export const ProductionPowerBar: React.FC<ProductionPowerBarProps> = ({
             dailyCallLimit: FREE_TIER_MAX_CALLS,
             dailyTokenLimit: FREE_TIER_MAX_TOKENS,
             monthlyHardUsdCeiling: 0,
+            paidFallbackOnFreeFail: isPaidFallbackOn,
           },
         });
       } else {
@@ -120,9 +124,29 @@ export const ProductionPowerBar: React.FC<ProductionPowerBarProps> = ({
             dailyCallLimit: PAID_WALLET_MAX_CALLS,
             dailyTokenLimit: PAID_WALLET_MAX_TOKENS,
             monthlyHardUsdCeiling: nextCeiling,
+            paidFallbackOnFreeFail: isPaidFallbackOn,
           },
         });
       }
+    } finally {
+      setTogglingMode(null);
+    }
+  };
+
+  const handleTogglePaidFallback = async () => {
+    setTogglingMode('fallback');
+    try {
+      const current = config.aiBudget ?? {
+        dailyCallLimit: FREE_TIER_MAX_CALLS,
+        dailyTokenLimit: FREE_TIER_MAX_TOKENS,
+        monthlyHardUsdCeiling: 0,
+      };
+      await onSaveConfig({
+        aiBudget: {
+          ...current,
+          paidFallbackOnFreeFail: !isPaidFallbackOn,
+        },
+      });
     } finally {
       setTogglingMode(null);
     }
@@ -227,6 +251,29 @@ export const ProductionPowerBar: React.FC<ProductionPowerBarProps> = ({
             )}
             <span>{isWalletMaxOn ? 'Max Wallet · Paid (ON)' : 'Max Wallet (Paid)'}</span>
           </button>
+
+          <button
+            type="button"
+            disabled={disabled || togglingMode !== null}
+            onClick={() => void handleTogglePaidFallback()}
+            title={
+              isPaidFallbackOn
+                ? 'Paid Fallback is ON: always tries $0 Free Tier (Flash Lite) first, then automatically fails over to paid Hydrogen / Neon tokens only if Free Tier hits 503 busy or 429 quota'
+                : 'Paid Fallback is OFF: strict $0 Free Tier only (pauses if Flash Lite is busy or out of quota)'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 ${
+              isPaidFallbackOn
+                ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                : 'border-slate-700 bg-[#111827] text-slate-400 hover:border-slate-500 hover:text-slate-200'
+            }`}
+          >
+            {togglingMode === 'fallback' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Zap className={`h-3.5 w-3.5 ${isPaidFallbackOn ? 'text-emerald-300' : 'text-slate-500'}`} />
+            )}
+            <span>{isPaidFallbackOn ? 'Paid Fallback: ON' : 'Paid Fallback: OFF'}</span>
+          </button>
         </div>
       </div>
 
@@ -327,7 +374,11 @@ export const ProductionPowerBar: React.FC<ProductionPowerBarProps> = ({
           <span>
             Routing:{' '}
             <span className="text-slate-200">
-              {isPaidWallet ? stop.paidModelNote : stop.freeModelNote}
+              {isPaidWallet
+                ? stop.paidModelNote
+                : isPaidFallbackOn
+                  ? `${stop.freeModelNote} + Paid Failover`
+                  : stop.freeModelNote}
             </span>
           </span>
           <span aria-hidden="true" className="text-slate-700">

@@ -19,6 +19,7 @@ export const DEFAULT_AI_BUDGET: AiBudgetConfig = {
   dailyCallLimit: 200,
   dailyTokenLimit: 500000,
   monthlyHardUsdCeiling: 0,
+  paidFallbackOnFreeFail: true,
 };
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -477,6 +478,30 @@ const DEFAULT_ROADMAP_ITEMS = [
     railOrStack: 'HR Roster Hub · Onboarding & Performance Reviews · Role Reassignment & Standby Controls',
     status: 'planned' as const,
   },
+  {
+    id: 'rm-29',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Location-Based Idea & Lead Scout (Local Places, Emails, Socials & Links)',
+    detail: 'Search any city, neighborhood, or region to discover local businesses, events, public contact emails, social handles, and website links — automatically turning local intel into hyper-local video ideas, outreach pitches, and sponsorship/affiliate angles.',
+    railOrStack: 'Google Maps / Places Grounding · Public Contact & Social Link Extractor · Local Campaign Ideator',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-30',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Interactive Hover Tips & Contextual Guided Tutorials (Follow-Along Coach)',
+    detail: 'Smart hover tooltips across controls plus lightweight, toggleable step-by-step walkthrough tutorials that follow the user across engines, Moodboard, Roadmap, and Editing Room to explain workflows without blocking power users.',
+    railOrStack: 'Contextual Tooltip Registry · Spotlight Tour Engine · Dismissible Per-View Progress',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-31',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Retrain & Rename Studio Crew for Cross-Functional Max Performance',
+    detail: 'Retrain and rename the current studio crew so pending roadmap tasks ship faster with higher quality inside token budgets — every agent is a deep specialist in their primary department/field, can wear multiple hats across adjacent roles, and shares structured handoffs across the whole team for max performance.',
+    railOrStack: 'Cross-Trained Agent Personas · Shared Handoff Protocol · Token-Lean Multi-Hat Routing',
+    status: 'do_now' as const,
+  },
 ];
 
 const DEFAULT_ROADMAP_ESTIMATES: Record<
@@ -517,6 +542,9 @@ const DEFAULT_ROADMAP_ESTIMATES: Record<
   'rm-26': { estimatedDuration: '4–6 hrs', estimatedTokens: 58000 },
   'rm-27': { estimatedDuration: '2–4 days', estimatedTokens: 140000 },
   'rm-28': { estimatedDuration: '1–2 days', estimatedTokens: 82000 },
+  'rm-29': { estimatedDuration: '1–2 days', estimatedTokens: 88000 },
+  'rm-30': { estimatedDuration: '6–10 hrs', estimatedTokens: 64000 },
+  'rm-31': { estimatedDuration: '4–6 hrs', estimatedTokens: 52000 },
 };
 
 const ENRICHED_DEFAULT_ROADMAP_ITEMS = DEFAULT_ROADMAP_ITEMS.map((item) => {
@@ -606,7 +634,11 @@ function clampAiBudget(input?: Partial<AiBudgetConfig>, fallback: AiBudgetConfig
       Number(Number(input?.monthlyHardUsdCeiling ?? fallback.monthlyHardUsdCeiling).toFixed(2)) || 0
     )
   );
-  return { dailyCallLimit, dailyTokenLimit, monthlyHardUsdCeiling };
+  const paidFallbackOnFreeFail =
+    typeof input?.paidFallbackOnFreeFail === 'boolean'
+      ? input.paidFallbackOnFreeFail
+      : Boolean(fallback.paidFallbackOnFreeFail);
+  return { dailyCallLimit, dailyTokenLimit, monthlyHardUsdCeiling, paidFallbackOnFreeFail };
 }
 
 function normalizePipelineRun(run: PipelineRun, voiceName: string): PipelineRun {

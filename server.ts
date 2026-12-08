@@ -76,9 +76,74 @@ import {
   measureLoudness,
   renderBroadcastMp4,
 } from './server/narratecue/broadcastMix.ts';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { createHash } from 'crypto';
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+
+function computeWorkspaceFingerprint(): {
+  fingerprint: string;
+  fileCount: number;
+  latestModifiedAt: string;
+} {
+  const rootDir = process.cwd();
+  const entries: string[] = [];
+  let maxMtimeMs = 0;
+
+  const walk = (relDir: string) => {
+    const absDir = join(rootDir, relDir);
+    let list: string[];
+    try {
+      list = readdirSync(absDir).sort();
+    } catch {
+      return;
+    }
+    for (const name of list) {
+      if (
+        name === 'node_modules' ||
+        name === 'dist' ||
+        name === '.git' ||
+        name === '.data' ||
+        name === 'public'
+      ) {
+        continue;
+      }
+      const relPath = relDir ? `${relDir}/${name}` : name;
+      const absPath = join(rootDir, relPath);
+      try {
+        const st = statSync(absPath);
+        if (st.isDirectory()) {
+          walk(relPath);
+        } else if (/\.(ts|tsx|css|html|json)$/i.test(name)) {
+          const mtimeSec = Math.floor(st.mtimeMs / 1000);
+          if (st.mtimeMs > maxMtimeMs) maxMtimeMs = st.mtimeMs;
+          entries.push(`${relPath}:${st.size}:${mtimeSec}`);
+        }
+      } catch {
+        // Ignore transient file reads
+      }
+    }
+  };
+
+  walk('src');
+  walk('server');
+  for (const rootFile of ['server.ts', 'package.json']) {
+    try {
+      const st = statSync(join(rootDir, rootFile));
+      if (st.mtimeMs > maxMtimeMs) maxMtimeMs = st.mtimeMs;
+      entries.push(`${rootFile}:${st.size}:${Math.floor(st.mtimeMs / 1000)}`);
+    } catch {
+      // Ignore missing root files
+    }
+  }
+
+  const fingerprint = createHash('sha256').update(entries.join('\n')).digest('hex').slice(0, 16);
+  return {
+    fingerprint,
+    fileCount: entries.length,
+    latestModifiedAt: maxMtimeMs > 0 ? new Date(maxMtimeMs).toISOString() : new Date().toISOString(),
+  };
+}
 
 dotenv.config();
 
@@ -1369,6 +1434,17 @@ async function startServer() {
     }
   });
 
+  // Lightweight 0-token workspace fingerprint for Smart Change-Triggered Roadmap Auto-Sync
+  app.get('/api/roadmap/workspace-fingerprint', (_req, res) => {
+    try {
+      res.json(computeWorkspaceFingerprint());
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to read workspace fingerprint.';
+      res.status(500).json({ error: message });
+    }
+  });
+
   // Batch Live Status Check for ALL Active (Do Now + In Progress) Roadmap Items in ONE Gemini Call
   app.post('/api/roadmap/status/refresh-all', async (_req, res) => {
     try {
@@ -1377,7 +1453,11 @@ async function startServer() {
         (i) => i.status === 'do_now' || i.status === 'in_progress'
       );
       if (activeItems.length === 0) {
-        res.json({ updatedCount: 0, state });
+        res.json({
+          updatedCount: 0,
+          workspaceFingerprint: computeWorkspaceFingerprint().fingerprint,
+          state,
+        });
         return;
       }
 
@@ -1404,6 +1484,7 @@ async function startServer() {
         updatedCount: reportById.size,
         modelUsed: batch.modelUsed,
         latencyMs: batch.latencyMs,
+        workspaceFingerprint: computeWorkspaceFingerprint().fingerprint,
         state: updatedState,
       });
     } catch (error) {
