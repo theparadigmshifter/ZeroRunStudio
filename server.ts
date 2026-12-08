@@ -21,13 +21,16 @@ import {
   clearAiUsageLog,
   clearHistoryEntries,
   countRunsToday,
+  emptyTrashRuns,
   loadStudioState,
   patchRunArtifact,
+  permanentlyDeleteRun,
   recordPipelineRun,
   removeHistoryEntry,
   removeWinnerEntry,
   updateRunAgentStep,
   updateRunContent,
+  updateRunLifecycle,
   updateRunReviewStatus,
   updateStudioConfig,
 } from './server/stateStore.ts';
@@ -185,6 +188,45 @@ async function startServer() {
       res.json(updated);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to save human edit.';
+      res.status(message.includes('not found') ? 404 : 400).json({ error: message });
+    }
+  });
+
+  app.patch('/api/runs/:id/lifecycle', (req, res) => {
+    try {
+      const { action } = (req.body ?? {}) as {
+        action?: 'archive' | 'unarchive' | 'trash' | 'restore';
+      };
+      if (
+        action !== 'archive' &&
+        action !== 'unarchive' &&
+        action !== 'trash' &&
+        action !== 'restore'
+      ) {
+        res.status(400).json({
+          error: 'Valid lifecycle action required (archive, unarchive, trash, or restore).',
+        });
+        return;
+      }
+      const updated = updateRunLifecycle(req.params.id, action);
+      res.json(updated);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to update project lifecycle.';
+      res.status(message.includes('not found') ? 404 : 400).json({ error: message });
+    }
+  });
+
+  app.delete('/api/runs/trash/empty', (_req, res) => {
+    const updated = emptyTrashRuns();
+    res.json(updated);
+  });
+
+  app.delete('/api/runs/:id', (req, res) => {
+    try {
+      const updated = permanentlyDeleteRun(req.params.id);
+      res.json(updated);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to delete project.';
       res.status(message.includes('not found') ? 404 : 400).json({ error: message });
     }
   });

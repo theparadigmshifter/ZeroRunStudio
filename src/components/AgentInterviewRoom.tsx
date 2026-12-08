@@ -24,6 +24,7 @@ import type {
   StudioState,
 } from '../types.ts';
 import { AGENT_CREW } from '../lib/agentCrew.ts';
+import { getAllStudioEngines } from '../lib/engineRegistry.ts';
 import { interviewApplicantApi, recruitApplicantsApi } from '../lib/api.ts';
 import {
   DEFAULT_IDEA_MODEL_ID,
@@ -48,13 +49,6 @@ const DEPARTMENTS: AgentRoomDepartment[] = [
   'Quality Control',
 ];
 
-const ENGINE_CHOICES: Array<{ id: EngineId; label: string }> = [
-  { id: 'satire-commentary', label: '01 · Satire Video' },
-  { id: 'vintage-comic', label: '02 · Vintage Comic' },
-  { id: 'trend-jacking', label: '03 · Trend-Jacking' },
-  { id: 'seo-directory', label: '04 · SEO Directory' },
-];
-
 const QUICK_ROLE_PRESETS: Array<{
   label: string;
   prompt: string;
@@ -65,7 +59,7 @@ const QUICK_ROLE_PRESETS: Array<{
     label: 'Music Culture Writer',
     prompt: 'Writer with experience in music, sample history, hip-hop/synth lore, and punchy 60-second storytelling',
     department: "Writers' Room",
-    engines: ['satire-commentary', 'vintage-comic'],
+    engines: ['music-electronic-gear', 'satire-commentary'],
   },
   {
     label: 'Retro Anime Art Director',
@@ -101,6 +95,14 @@ export const AgentInterviewRoom: React.FC<AgentInterviewRoomProps> = ({
   onOpenEngine,
 }) => {
   const hiredAgents = config.hiredAgents ?? [];
+  const engineChoices = useMemo(
+    () =>
+      getAllStudioEngines(config).map((e) => ({
+        id: e.id,
+        label: `${e.code} · ${e.name}`,
+      })),
+    [config]
+  );
 
   // Step 1: Job Post Form
   const [rolePrompt, setRolePrompt] = useState(
@@ -108,8 +110,8 @@ export const AgentInterviewRoom: React.FC<AgentInterviewRoomProps> = ({
   );
   const [department, setDepartment] = useState<AgentRoomDepartment>("Writers' Room");
   const [targetEngines, setTargetEngines] = useState<EngineId[]>([
+    'music-electronic-gear',
     'satire-commentary',
-    'vintage-comic',
   ]);
   const [modelOptionId, setModelOptionId] = useState<IdeaModelOptionId>(DEFAULT_IDEA_MODEL_ID);
   const [callingApplicants, setCallingApplicants] = useState(false);
@@ -442,7 +444,7 @@ export const AgentInterviewRoom: React.FC<AgentInterviewRoomProps> = ({
                 Target Revenue Engines
               </label>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {ENGINE_CHOICES.map((eng) => {
+                {engineChoices.map((eng) => {
                   const checked = targetEngines.includes(eng.id);
                   return (
                     <button
@@ -895,7 +897,7 @@ export const AgentInterviewRoom: React.FC<AgentInterviewRoomProps> = ({
                   {/* Assigned Engines Toggle Row */}
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span className="text-slate-500 mr-1">Assigned Engines:</span>
-                    {ENGINE_CHOICES.map((eng) => {
+                    {engineChoices.map((eng) => {
                       const assigned = agent.engines.includes(eng.id);
                       return (
                         <button

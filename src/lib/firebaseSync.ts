@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -29,12 +30,13 @@ import type {
   WinnerEntry,
 } from '../types.ts';
 
-const VALID_ENGINE_IDS = new Set<EngineId>([
+const VALID_ARCHETYPES = new Set<string>([
   'satire-commentary',
   'vintage-comic',
   'trend-jacking',
   'seo-directory',
 ]);
+const ENGINE_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 const VALID_TIERS = new Set<QualityTier>(['draft', 'standard', 'cinema']);
 const VALID_OUTCOMES = new Set<PipelineRun['status']>(['passed', 'rewritten', 'aborted']);
 const VALID_REVIEW_STATUSES = new Set<ReviewStatus>(['draft', 'needs_review', 'approved', 'locked']);
@@ -43,7 +45,13 @@ const VALID_SCENARIOS = new Set<'conservative' | 'base' | 'breakout'>([
   'base',
   'breakout',
 ]);
-const VALID_ROADMAP_STATUSES = new Set<RoadmapItem['status']>(['done', 'in_progress', 'planned']);
+const VALID_ROADMAP_STATUSES = new Set<RoadmapItem['status']>([
+  'do_now',
+  'done',
+  'in_progress',
+  'planned',
+  'parked',
+]);
 
 export function sanitizeId(raw: string, maxLen = 128): string {
   const cleaned = String(raw ?? '')
@@ -92,8 +100,15 @@ function stripUndefinedDeep<T>(value: T): T {
 }
 
 function validEngineId(val: unknown): EngineId {
-  return typeof val === 'string' && VALID_ENGINE_IDS.has(val as EngineId)
-    ? (val as EngineId)
+  if (typeof val === 'string' && ENGINE_ID_REGEX.test(val.trim())) {
+    return val.trim() as EngineId;
+  }
+  return 'satire-commentary';
+}
+
+function validArchetype(val: unknown): 'satire-commentary' | 'vintage-comic' | 'trend-jacking' | 'seo-directory' {
+  return typeof val === 'string' && VALID_ARCHETYPES.has(val)
+    ? (val as 'satire-commentary' | 'vintage-comic' | 'trend-jacking' | 'seo-directory')
     : 'satire-commentary';
 }
 
@@ -186,6 +201,19 @@ function buildSettingsFields(config: StudioConfig) {
       dailyTokenLimit: clampInt(config.aiBudget?.dailyTokenLimit, 5000, 5000000, 250000),
       monthlyHardUsdCeiling: clampNum(config.aiBudget?.monthlyHardUsdCeiling, 0, 1000, 0),
     },
+    ...(Array.isArray(config.customEngines)
+      ? { customEngines: stripUndefinedDeep(config.customEngines.slice(0, 20)) }
+      : {}),
+    ...(config.engineOverrides && typeof config.engineOverrides === 'object'
+      ? {
+          engineOverrides: stripUndefinedDeep(
+            Object.fromEntries(Object.entries(config.engineOverrides).slice(0, 10))
+          ),
+        }
+      : {}),
+    ...(Array.isArray(config.hiredAgents)
+      ? { hiredAgents: stripUndefinedDeep(config.hiredAgents.slice(0, 20)) }
+      : {}),
   };
 }
 
@@ -216,13 +244,14 @@ function sanitizeReviewLog(log: ReviewLogEntry[] | undefined): ReviewLogEntry[] 
   );
 }
 
-function sanitizeArtifact(engineId: EngineId, artifact: EngineArtifact): EngineArtifact {
+function sanitizeArtifact(artifact: EngineArtifact): EngineArtifact {
   const cleaned = stripUndefinedDeep(artifact) as unknown as Record<string, unknown>;
-  cleaned.kind = engineId;
+  const safeKind = validArchetype(cleaned.kind);
+  cleaned.kind = safeKind;
   // Ensure keys().size() <= 20 to honor hardened Firestore rule
   const keys = Object.keys(cleaned);
   if (keys.length > 20) {
-    const trimmed: Record<string, unknown> = { kind: engineId };
+    const trimmed: Record<string, unknown> = { kind: safeKind };
     for (const k of keys) {
       if (k === 'kind') continue;
       if (Object.keys(trimmed).length >= 20) break;
@@ -266,7 +295,7 @@ function buildRunCreatePayload(uid: string, run: PipelineRun) {
     editedByHuman: Boolean(run.editedByHuman),
     reviewLog: sanitizeReviewLog(run.reviewLog),
     agentSteps: sanitizeAgentSteps(run.agentSteps),
-    artifact: sanitizeArtifact(engineId, run.artifact),
+    artifact: sanitizeArtifact(run.artifact),
     runCreatedAt: nonEmptyStr(run.createdAt, 40, new Date().toISOString()),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -274,6 +303,15 @@ function buildRunCreatePayload(uid: string, run: PipelineRun) {
 
   if (typeof run.syntheticVoiceLabel === 'string' && run.syntheticVoiceLabel.trim().length > 0) {
     payload.syntheticVoiceLabel = run.syntheticVoiceLabel.trim().slice(0, 160);
+  }
+  if (typeof run.archivedAt === 'string' && run.archivedAt.trim().length > 0) {
+    payload.archivedAt = run.archivedAt.trim().slice(0, 40);
+  }
+  if (typeof run.trashedAt === 'string' && run.trashedAt.trim().length > 0) {
+    payload.trashedAt = run.trashedAt.trim().slice(0, 40);
+  }
+  if (typeof run.trashExpiresAt === 'string' && run.trashExpiresAt.trim().length > 0) {
+    payload.trashExpiresAt = run.trashExpiresAt.trim().slice(0, 40);
   }
   return payload;
 }
@@ -313,8 +351,8 @@ function buildAiUsageCreatePayload(uid: string, entry: AiUsageEntry) {
     loggedAt: nonEmptyStr(entry.timestamp, 40, new Date().toISOString()),
     createdAt: serverTimestamp(),
   };
-  if (entry.engineId && VALID_ENGINE_IDS.has(entry.engineId)) {
-    payload.engineId = entry.engineId;
+  if (typeof entry.engineId === 'string' && ENGINE_ID_REGEX.test(entry.engineId.trim())) {
+    payload.engineId = entry.engineId.trim();
   }
   if (typeof entry.errorMessage === 'string' && entry.errorMessage.trim().length > 0) {
     payload.errorMessage = entry.errorMessage.trim().slice(0, 200);
@@ -512,6 +550,11 @@ export async function loadCloudStudioState(
         ...(typeof data.syntheticVoiceLabel === 'string'
           ? { syntheticVoiceLabel: data.syntheticVoiceLabel }
           : {}),
+        ...(typeof data.archivedAt === 'string' ? { archivedAt: data.archivedAt } : {}),
+        ...(typeof data.trashedAt === 'string' ? { trashedAt: data.trashedAt } : {}),
+        ...(typeof data.trashExpiresAt === 'string'
+          ? { trashExpiresAt: data.trashExpiresAt }
+          : {}),
         reviewLog: Array.isArray(data.reviewLog) ? (data.reviewLog as ReviewLogEntry[]) : [],
         agentSteps: Array.isArray(data.agentSteps)
           ? (data.agentSteps as PipelineRun['agentSteps'])
@@ -573,6 +616,16 @@ export async function loadCloudStudioState(
       (s.socialAutoPost as StudioConfig['socialAutoPost']) ?? fallbackState.config.socialAutoPost,
     aiBudget: (s.aiBudget as StudioConfig['aiBudget']) ?? fallbackState.config.aiBudget,
     roadmapItems: roadmapItems.length > 0 ? roadmapItems : fallbackState.config.roadmapItems,
+    customEngines: Array.isArray(s.customEngines)
+      ? (s.customEngines as StudioConfig['customEngines'])
+      : fallbackState.config.customEngines,
+    engineOverrides:
+      s.engineOverrides && typeof s.engineOverrides === 'object'
+        ? (s.engineOverrides as StudioConfig['engineOverrides'])
+        : fallbackState.config.engineOverrides,
+    hiredAgents: Array.isArray(s.hiredAgents)
+      ? (s.hiredAgents as StudioConfig['hiredAgents'])
+      : fallbackState.config.hiredAgents,
   };
 
   return {
@@ -733,11 +786,27 @@ export async function syncRunToCloud(
 
       await updateDoc(ref, {
         topicTitle: nonEmptyStr(run.topicTitle, 250, 'Untitled Topic'),
-        artifact: sanitizeArtifact(validEngineId(existing.engineId), run.artifact),
+        artifact: sanitizeArtifact(run.artifact),
         revision: existingRevision + 1,
         editedByHuman: true,
         reviewStatus: enforcedReviewStatus,
         reviewLog: sanitizeReviewLog(run.reviewLog),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    // Check if lifecycle (archive / trash / restore) changed (Action 3 in firestore.rules)
+    const lifecycleChanged =
+      (existing.archivedAt ?? undefined) !== (run.archivedAt ?? undefined) ||
+      (existing.trashedAt ?? undefined) !== (run.trashedAt ?? undefined) ||
+      (existing.trashExpiresAt ?? undefined) !== (run.trashExpiresAt ?? undefined);
+
+    if (lifecycleChanged) {
+      await updateDoc(ref, {
+        archivedAt: run.archivedAt ? run.archivedAt.slice(0, 40) : deleteField(),
+        trashedAt: run.trashedAt ? run.trashedAt.slice(0, 40) : deleteField(),
+        trashExpiresAt: run.trashExpiresAt ? run.trashExpiresAt.slice(0, 40) : deleteField(),
         updatedAt: serverTimestamp(),
       });
       return;
@@ -757,6 +826,16 @@ export async function syncRunToCloud(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncRunDeleteFromCloud(uid: string, runId: string): Promise<void> {
+  const id = sanitizeId(runId);
+  const path = `users/${uid}/runs/${id}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'runs', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -859,8 +938,9 @@ export async function syncStateDeltaToCloud(
 ): Promise<void> {
   const tasks: Array<Promise<void>> = [];
 
-  // 1. Runs: detect newly created runs or runs with reviewStatus / revision changes
+  // 1. Runs: detect newly created runs, lifecycle/review changes, and permanently deleted runs
   const prevRuns = new Map(prev.runs.map((r) => [r.id, r]));
+  const nextRunIds = new Set(next.runs.map((r) => r.id));
   for (const run of next.runs) {
     const prior = prevRuns.get(run.id);
     if (
@@ -868,9 +948,17 @@ export async function syncStateDeltaToCloud(
       prior.reviewStatus !== run.reviewStatus ||
       prior.revision !== run.revision ||
       (prior.reviewLog?.length ?? 0) !== (run.reviewLog?.length ?? 0) ||
-      prior.topicTitle !== run.topicTitle
+      prior.topicTitle !== run.topicTitle ||
+      prior.archivedAt !== run.archivedAt ||
+      prior.trashedAt !== run.trashedAt ||
+      prior.trashExpiresAt !== run.trashExpiresAt
     ) {
       tasks.push(syncRunToCloud(uid, run, prior));
+    }
+  }
+  for (const prevRun of prev.runs) {
+    if (!nextRunIds.has(prevRun.id)) {
+      tasks.push(syncRunDeleteFromCloud(uid, prevRun.id));
     }
   }
 

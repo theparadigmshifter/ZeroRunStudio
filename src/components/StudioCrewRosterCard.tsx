@@ -1,24 +1,25 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, Coffee, Flame, Power, UserPlus, Users } from 'lucide-react';
 import { AGENT_CREW, type AgentCrewId } from '../lib/agentCrew.ts';
-import type { HiredStudioAgent } from '../types.ts';
+import { resolveStudioEngine } from '../lib/engineRegistry.ts';
+import type { HiredStudioAgent, StudioConfig } from '../types.ts';
 import { AgentAvatar, CustomAgentAvatar } from './AgentAvatar.tsx';
 
 interface StudioCrewRosterCardProps {
+  config?: StudioConfig;
   hiredAgents?: HiredStudioAgent[];
   onToggleHiredAgent?: (agentId: string) => Promise<void>;
   onOpenCastingRoom?: () => void;
   onOpenRoadmap?: () => void;
 }
 
-const ENGINE_SHORT_LABELS: Record<string, string> = {
-  'satire-commentary': '01 Satire',
-  'vintage-comic': '02 Comic',
-  'trend-jacking': '03 Trend-Jack',
-  'seo-directory': '04 SEO',
-};
+function formatEngineShortLabel(engineId: string, config?: StudioConfig): string {
+  const resolved = resolveStudioEngine(engineId, config);
+  return resolved.shortLabel;
+}
 
 export const StudioCrewRosterCard: React.FC<StudioCrewRosterCardProps> = ({
+  config,
   hiredAgents = [],
   onToggleHiredAgent,
   onOpenCastingRoom,
@@ -165,7 +166,7 @@ export const StudioCrewRosterCard: React.FC<StudioCrewRosterCardProps> = ({
                 </h3>
                 <p className="font-mono text-[11px] text-emerald-400">
                   Hired Specialist · {selectedHired.department} · Engines:{' '}
-                  {selectedHired.engines.map((e) => ENGINE_SHORT_LABELS[e] ?? e).join(' / ')}
+                  {selectedHired.engines.map((e) => formatEngineShortLabel(e, config)).join(' / ')}
                 </p>
               </div>
               {onToggleHiredAgent && (
@@ -218,7 +219,7 @@ export const StudioCrewRosterCard: React.FC<StudioCrewRosterCardProps> = ({
                 </h3>
                 <p className="font-mono text-[11px] text-slate-500">
                   {fallbackCore.department} · Engines:{' '}
-                  {fallbackCore.engines.map((e) => ENGINE_SHORT_LABELS[e] ?? e).join(' / ')}
+                  {fallbackCore.engines.map((e) => formatEngineShortLabel(e, config)).join(' / ')}
                 </p>
               </div>
             </div>

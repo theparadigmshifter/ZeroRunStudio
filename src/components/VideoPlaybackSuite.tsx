@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   Award,
   Captions,
   CaptionsOff,
@@ -12,6 +13,7 @@ import {
   RotateCcw,
   SkipBack,
   SkipForward,
+  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -31,11 +33,14 @@ import type {
   VisualStylePillar,
 } from '../types.ts';
 import { getEffectiveReviewStatus } from '../lib/deliveryValidation.ts';
+import { resolveStudioEngine } from '../lib/engineRegistry.ts';
+import { updateRunLifecycleApi } from '../lib/api.ts';
 import type { GeminiVoiceName, VoiceoverTierId } from '../lib/voiceoverCatalog.ts';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
 import { RunReviewGateCard } from './RunReviewGateCard.tsx';
 import { CreativeDirectionBanner } from './CreativeDirectionBanner.tsx';
 import { VoiceoverStudioSelector } from './VoiceoverStudioSelector.tsx';
+import { DownloadAssetsMenu } from './DownloadAssetsMenu.tsx';
 
 interface VideoPlaybackSuiteProps {
   runs: PipelineRun[];
@@ -398,7 +403,10 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
   const videoRuns = useMemo(
     () =>
       runs.filter(
-        (r) => r.engineId === 'satire-commentary' || r.engineId === 'vintage-comic'
+        (r) =>
+          !r.trashedAt &&
+          (r.artifact.kind === 'satire-commentary' ||
+            r.artifact.kind === 'vintage-comic')
       ),
     [runs]
   );
@@ -1115,11 +1123,15 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
             onChange={(e) => setActiveRunId(e.target.value)}
             className="max-w-md rounded-md border border-slate-700 bg-[#111827] px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
           >
-            {videoRuns.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.engineId === 'vintage-comic' ? '02 Comic' : '01 Satire'} · {r.topicTitle.slice(0, 48)}
-              </option>
-            ))}
+            {videoRuns.map((r) => {
+              const eng = resolveStudioEngine(r.engineId, config);
+              return (
+                <option key={r.id} value={r.id}>
+                  {eng.shortLabel} · {r.topicTitle.slice(0, 48)}
+                  {r.archivedAt ? ' [Archived]' : ''}
+                </option>
+              );
+            })}
           </select>
         </div>
       )}
@@ -1321,39 +1333,80 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
             </div>
           </div>
 
-          {/* Export Buttons */}
+          {/* Unified Download Assets + Lifecycle Controls */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
             <div className="flex flex-wrap items-center gap-2">
+              {activeRun && (
+                <DownloadAssetsMenu
+                  run={activeRun}
+                  config={config}
+                  align="left"
+                  onError={(msg) => setExportError(msg)}
+                />
+              )}
               <button
                 type="button"
                 disabled={exportProgress !== null}
                 onClick={() => void handleExportWebm()}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:border-emerald-500/60 hover:text-emerald-300 disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 hover:text-emerald-300 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>
                   {exportProgress !== null
-                    ? `Rendering Video (${exportProgress}%)...`
-                    : 'Export .webm Draft'}
+                    ? `Recording Cut (${exportProgress}%)...`
+                    : 'Quick Record .webm'}
                 </span>
               </button>
               <button
                 type="button"
                 onClick={handleDownloadSrt}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 whitespace-nowrap shrink-0"
               >
                 <FileText className="h-3.5 w-3.5" />
-                <span>Download .srt</span>
+                <span>.srt</span>
               </button>
             </div>
+
+            {activeRun && onStateUpdate && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const next = await updateRunLifecycleApi(
+                        activeRun.id,
+                        activeRun.archivedAt ? 'unarchive' : 'archive'
+                      );
+                      onStateUpdate(next);
+                    } catch (err) {
+                      setExportError(err instanceof Error ? err.message : 'Archive failed.');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-amber-500/50 hover:text-amber-300 whitespace-nowrap shrink-0"
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                  <span>{activeRun.archivedAt ? 'Unarchive' : 'Archive'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const next = await updateRunLifecycleApi(activeRun.id, 'trash');
+                      onStateUpdate(next);
+                    } catch (err) {
+                      setExportError(err instanceof Error ? err.message : 'Send to trash failed.');
+                    }
+                  }}
+                  title="Send to Trash (3-day retention)"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-red-500/50 hover:text-red-300 whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Trash</span>
+                </button>
+              </div>
+            )}
+
             {exportError && <span className="text-xs text-red-400">{exportError}</span>}
-            {activeRun &&
-              getEffectiveReviewStatus(activeRun) !== 'approved' &&
-              getEffectiveReviewStatus(activeRun) !== 'locked' && (
-                <span className="font-mono text-[11px] text-amber-400">
-                  Preview draft · Approve in Review Gate before publishing
-                </span>
-              )}
           </div>
         </div>
 

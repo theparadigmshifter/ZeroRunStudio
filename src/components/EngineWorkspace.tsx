@@ -7,6 +7,7 @@ import {
   Clock,
   Film,
   Loader2,
+  Pencil,
   Play,
   Sparkles,
   Users,
@@ -17,10 +18,13 @@ import type {
   EngineId,
   PipelineRun,
   QualityTier,
+  RevenueEngineDefinition,
   StudioConfig,
   StudioState,
   TrendCandidate,
 } from '../types.ts';
+import { resolveStudioEngine } from '../lib/engineRegistry.ts';
+import { EngineIcon } from './EngineIcon.tsx';
 import {
   Engine1Preview,
   Engine2Preview,
@@ -75,67 +79,8 @@ interface EngineWorkspaceProps {
   onOpenGates?: () => void;
   onOpenGuardrails?: () => void;
   onOpenCastingRoom?: () => void;
+  onEditEngine?: (engine: RevenueEngineDefinition) => void;
 }
-
-const ENGINE_META: Record<
-  EngineId,
-  {
-    title: string;
-    subtitle: string;
-    inputLabel: string;
-    placeholder: string;
-    presets: string[];
-  }
-> = {
-  'satire-commentary': {
-    title: 'Engine 01 · Satirical Gaming & Tech Commentary',
-    subtitle:
-      'Runs Angle Extractor -> Scriptwriter -> Ruthless Critic (>= 8/10) -> Professional Scriptwriter VO Polish -> Creative Director (Anime/Noir/Brutalist) -> Packager.',
-    inputLabel: 'Trending Thread or Tech Drama Topic',
-    placeholder: 'e.g. NVIDIA announces $1,999 RTX GPU requiring a nuclear power plant',
-    presets: [
-      'GTA 6 trailer physics breakdown sparks 40-page forum debate on puddle reflections',
-      'GPU maker charges $1,599 for 12GB VRAM while marketing AI frame interpolation',
-      'Live-service game shuts down servers 14 days after selling $100 deluxe edition',
-    ],
-  },
-  'vintage-comic': {
-    title: 'Engine 02 · Vintage Comic-Book Weird History & Science',
-    subtitle:
-      'Turns historical rivalries, dark etymologies, and strange evolutionary quirks into 60-second scripts and 6 halftone comic panels.',
-    inputLabel: 'Historical Rivalry, Evolution Fact, or Dark Etymology',
-    placeholder: 'e.g. Thomas Edison vs Nikola Tesla and the 1890s War of the Currents',
-    presets: [
-      'The 1890s War of the Currents: Tesla vs Edison pettiness escalated to public spectacles',
-      'How ancient humans bred aggressive wild Aurochs into modern dairy cattle',
-      'The 1904 Olympic Marathon in St. Louis where runners were chased by wild dogs and given rat poison',
-    ],
-  },
-  'trend-jacking': {
-    title: 'Engine 03 · Autonomous Trend-Jacking Commentary Bot',
-    subtitle:
-      'Generates 4 punchy sub-230-char takes and passes them through an Anti-Slop Critic to filter generic replies before funneling to Beehiiv.',
-    inputLabel: 'Breaking Tech / Startup / Gaming Spike',
-    placeholder: 'e.g. Another startup raises $20M to build an AI calendar wrapper',
-    presets: [
-      'Open-source local LLM runs on a Mac Mini and beats a $200/mo enterprise SaaS',
-      'Major cloud provider rebrands outage as "unscheduled resilience verification"',
-      'Game studio lays off QA team then wonders why Day-1 patch is 95 GB',
-    ],
-  },
-  'seo-directory': {
-    title: 'Engine 04 · Programmatic Niche Comparison Directories',
-    subtitle:
-      'Compiles buyer-intent specs, pricing, pros/cons, and affiliate link matrices into Astro/Hugo Markdown ready for Cloudflare Pages.',
-    inputLabel: 'High-Intent Buyer Search Query',
-    placeholder: 'e.g. Best budget GPUs for GTA 6 under $400',
-    presets: [
-      'Best budget GPUs for GTA 6 and 1440p gaming under $450',
-      'Best open-source AI coding tools for solo founders on $0 budget',
-      'Best creator USB and XLR microphones for deadpan voiceover Shorts',
-    ],
-  },
-};
 
 export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   engineId,
@@ -149,8 +94,19 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   onOpenGates,
   onOpenGuardrails,
   onOpenCastingRoom,
+  onEditEngine,
 }) => {
-  const meta = ENGINE_META[engineId];
+  const engineDef = resolveStudioEngine(engineId, state.config);
+  const meta = {
+    title: `Engine ${engineDef.code} · ${engineDef.name}`,
+    subtitle: engineDef.summary,
+    inputLabel: engineDef.inputLabel,
+    placeholder: engineDef.placeholder,
+    presets:
+      engineDef.presets.length > 0
+        ? engineDef.presets
+        : [`Breaking story in ${engineDef.name}`],
+  };
   const engineRuns = state.runs.filter((r) => r.engineId === engineId);
   const activeHiredForEngine = (state.config.hiredAgents ?? []).filter(
     (a) => a.active && a.engines.includes(engineId)
@@ -208,7 +164,7 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
       setSourceCommunity(prefillTopic.community);
       setViewMode('start');
     } else {
-      setTopicTitle(ENGINE_META[engineId].presets[0]);
+      setTopicTitle(meta.presets[0] ?? '');
       setTopicSnippet('');
       setSourceCommunity('Manual Prompt');
     }
@@ -334,33 +290,34 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
 
   const expectedStages = (() => {
     const hasRefs = countReferenceSignals(referenceInput) > 0;
+    const arch = engineDef.baseArchetype;
     const base =
-      engineId === 'satire-commentary'
+      arch === 'satire-commentary'
         ? [
             { label: 'Angle Extractor (Pip)', minPct: 45 },
-            { label: 'Deadpan Scriptwriter (Bram)', minPct: 58 },
+            { label: 'Writers Room Scriptwriter (Bram)', minPct: 58 },
             { label: 'Ruthless Critic Gate (Vex)', minPct: 72 },
             { label: 'Pro Scriptwriter Polish (Margo)', minPct: 82 },
             { label: 'Creative Director (Kuro)', minPct: 89 },
             { label: 'Metadata & Affiliate Packager (Zed)', minPct: 95 },
           ]
-        : engineId === 'vintage-comic'
+        : arch === 'vintage-comic'
           ? [
-              { label: 'Historical Researcher (Toby)', minPct: 50 },
-              { label: 'Comic Storyboarder (Otto)', minPct: 68 },
+              { label: 'Archivist & Research (Barnaby)', minPct: 50 },
+              { label: '6-Panel Storyboarder (Inky)', minPct: 68 },
               { label: 'Pro Scriptwriter Polish (Margo)', minPct: 82 },
               { label: 'Creative Director (Kuro)', minPct: 90 },
               { label: 'Final Panel Packager', minPct: 96 },
             ]
-          : engineId === 'trend-jacking'
+          : arch === 'trend-jacking'
             ? [
-                { label: 'Spike Extractor & 4 Takes (Scout)', minPct: 55 },
-                { label: 'Anti-Slop Critic Gate (Vex)', minPct: 72 },
+                { label: 'Spike Extractor & 4 Takes (Dash)', minPct: 55 },
+                { label: 'Anti-Slop Critic Gate (Sarge)', minPct: 72 },
                 { label: 'Pro Scriptwriter Polish (Margo)', minPct: 84 },
                 { label: 'Creative Director (Kuro)', minPct: 92 },
               ]
             : [
-                { label: 'Directory Architect & Spec Matrix (Dex)', minPct: 58 },
+                { label: 'Directory Architect & Spec Matrix (Ada)', minPct: 58 },
                 { label: 'Pro Scriptwriter Polish (Margo)', minPct: 78 },
                 { label: 'Creative Director (Kuro)', minPct: 90 },
               ];
@@ -373,28 +330,52 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-400">
-            Live Gemini 4 Hydrogen Execution · Quality-Gated Multi-Agent Loop
-          </p>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-400">
+            <span style={{ color: engineDef.accentColor || '#10b981' }}>
+              <EngineIcon iconKey={engineDef.iconKey} className="h-3.5 w-3.5 inline" />
+            </span>
+            <span>{engineDef.niche}</span>
+            {engineDef.topicsCovered.length > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono text-[11px] text-slate-500">
+                  {engineDef.topicsCovered.join(' / ')}
+                </span>
+              </>
+            )}
+          </div>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-100">
             {meta.title}
           </h1>
           <p className="mt-1 text-sm text-slate-400">{meta.subtitle}</p>
         </div>
-        {onOpenCastingRoom && (
-          <button
-            type="button"
-            onClick={onOpenCastingRoom}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#111827] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/50 hover:text-emerald-300 whitespace-nowrap shrink-0"
-          >
-            <Users className="h-3.5 w-3.5 text-emerald-400" />
-            <span>
-              {activeHiredForEngine.length > 0
-                ? `${activeHiredForEngine.length} Hired Specialist${activeHiredForEngine.length > 1 ? 's' : ''} On-Duty · Recruit`
-                : 'Recruit Specialist for Room'}
-            </span>
-          </button>
-        )}
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onEditEngine && (
+            <button
+              type="button"
+              onClick={() => onEditEngine(engineDef)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#111827] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 hover:text-white whitespace-nowrap shrink-0"
+            >
+              <Pencil className="h-3.5 w-3.5 text-slate-400" />
+              <span>Edit Engine</span>
+            </button>
+          )}
+          {onOpenCastingRoom && (
+            <button
+              type="button"
+              onClick={onOpenCastingRoom}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#111827] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/50 hover:text-emerald-300 whitespace-nowrap shrink-0"
+            >
+              <Users className="h-3.5 w-3.5 text-emerald-400" />
+              <span>
+                {activeHiredForEngine.length > 0
+                  ? `${activeHiredForEngine.length} Hired Specialist${activeHiredForEngine.length > 1 ? 's' : ''} On-Duty · Recruit`
+                  : 'Recruit Specialist for Room'}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
 
       {activeHiredForEngine.length > 0 && (
@@ -811,8 +792,8 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
 
           {/* Quick Social Toggles & Playback Suite Action */}
           <div className="space-y-4">
-            {(activeRun.engineId === 'satire-commentary' ||
-              activeRun.engineId === 'vintage-comic') && (
+            {(activeRun.artifact.kind === 'satire-commentary' ||
+              activeRun.artifact.kind === 'vintage-comic') && (
               <div className="flex flex-col gap-3 rounded-lg border border-slate-800 bg-[#111827] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-xs text-slate-300">
                   Want to scrub scenes, test 16:9 vs 9:16, or export a `.webm` draft before publishing?

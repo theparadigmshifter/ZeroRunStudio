@@ -488,6 +488,47 @@ export async function updateRunContentApi(
   return json;
 }
 
+export type RunLifecycleAction = 'archive' | 'unarchive' | 'trash' | 'restore';
+
+export async function updateRunLifecycleApi(
+  runId: string,
+  action: RunLifecycleAction
+): Promise<StudioState> {
+  const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}/lifecycle`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+  });
+  const json = (await resp.json()) as StudioState & { error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Failed to ${action} project (HTTP ${resp.status})`);
+  }
+  mirrorStateLocally(json);
+  return json;
+}
+
+export async function permanentlyDeleteRunApi(runId: string): Promise<StudioState> {
+  const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}`, {
+    method: 'DELETE',
+  });
+  const json = (await resp.json()) as StudioState & { error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Failed to delete project permanently (HTTP ${resp.status})`);
+  }
+  mirrorStateLocally(json);
+  return json;
+}
+
+export async function emptyTrashRunsApi(): Promise<StudioState> {
+  const resp = await fetch('/api/runs/trash/empty', { method: 'DELETE' });
+  const json = (await resp.json()) as StudioState & { error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Failed to empty trash (HTTP ${resp.status})`);
+  }
+  mirrorStateLocally(json);
+  return json;
+}
+
 export async function clearAiUsageLogApi(): Promise<StudioState> {
   const resp = await fetch('/api/usage', { method: 'DELETE' });
   const json = (await resp.json()) as StudioState & { error?: string };

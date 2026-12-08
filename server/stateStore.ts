@@ -12,6 +12,7 @@ import type {
   WinnerEntry,
 } from '../src/types.ts';
 import { computeSocialConnectionSummary, getPublicSocialGates } from './socialGates.ts';
+import { DEFAULT_CUSTOM_ENGINES } from '../src/lib/engineRegistry.ts';
 
 export const DEFAULT_AI_BUDGET: AiBudgetConfig = {
   dailyCallLimit: 40,
@@ -261,6 +262,46 @@ const DEFAULT_ROADMAP_ITEMS = [
     railOrStack: 'Gemini Casting Engine · Active Crew Prompt Injection',
     status: 'done' as const,
   },
+  {
+    id: 'rm-23',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Way Down the Line: Live Video Chat & Real-Time Interactive Calls with Studio Teammates',
+    detail: 'Hop on a live face-to-face video & voice call with your writers, creative director, and hired specialists (e.g. the 05. MUSIC crew) to brainstorm hooks, review cuts together in real time, and direct edits by voice.',
+    railOrStack: 'Gemini Live API · Real-Time Animated Avatars · WebRTC Voice/Video',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-24',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Client Research & Agency Servicing Chain (Brief -> Strategy Plan -> Content Pack)',
+    detail: 'Hand your studio team a client name, website, or industry brief and have them research the brand, audience, and competitors, build a complete content & monetization servicing plan, and generate a ready-to-pitch campaign pack.',
+    railOrStack: 'Research Scout + Strategist + Multi-Engine Content Packager',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-25',
+    phase: 'Phase 5 · Cinema Craft & Exit Plan' as const,
+    title: 'Competitive Intelligence & Platform Benchmarking (Similar Apps, Realistic Projections & Playbook Tips)',
+    detail: 'Research existing AI media studios, faceless video automation platforms, and creator agency tools to compare workflows, gather UX/feature inspiration, calibrate realistic RPM and growth projections, and surface proven tips & tricks.',
+    railOrStack: 'Gemini Search Grounding · Benchmark Matrix · Projection Calibrator',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-26',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Rename Video Playback Suite to "Editing Room" with Live Producing Agent',
+    detail: 'Rebrand the Video Playback Suite into a tactile Editing Room where the exact writer, creative director, or hired specialist who made the cut sits right beside the timeline so you can chat, request punch-ups, swap pacing, and regenerate beats live.',
+    railOrStack: 'Interactive Agent Co-Editor · Timeline Directives · Live Cut Regeneration',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-27',
+    phase: 'Phase 5 · Cinema Craft & Exit Plan' as const,
+    title: 'Way Down the Road: Futuristic Control-Room Virtual Studio Visual Overhaul',
+    detail: 'Upgrade the interactive parallax virtual studio into a sleek futuristic mission-control room with holographic monitors, ambient desk lighting, and crew stations inspired by https://stockcake.com/i/futuristic-control-room_2269326_1403231.',
+    railOrStack: 'Visual Ref: stockcake.com/i/futuristic-control-room_2269326_1403231 · Parallax 3D/WebGL',
+    status: 'planned' as const,
+  },
 ];
 
 const DEFAULT_CONFIG: StudioConfig = {
@@ -284,6 +325,8 @@ const DEFAULT_CONFIG: StudioConfig = {
   defaultQualityTier: 'standard',
   roadmapItems: DEFAULT_ROADMAP_ITEMS,
   hiredAgents: [],
+  customEngines: DEFAULT_CUSTOM_ENGINES,
+  engineOverrides: {},
 };
 
 const DEFAULT_WINNERS: WinnerEntry[] = [
@@ -340,7 +383,8 @@ function clampAiBudget(input?: Partial<AiBudgetConfig>, fallback: AiBudgetConfig
 function normalizePipelineRun(run: PipelineRun, voiceName: string): PipelineRun {
   const defaultStatus: ReviewStatus =
     run.reviewStatus ?? (run.status === 'aborted' ? 'draft' : 'needs_review');
-  const isVideo = run.engineId === 'satire-commentary' || run.engineId === 'vintage-comic';
+  const isVideo =
+    run.artifact?.kind === 'satire-commentary' || run.artifact?.kind === 'vintage-comic';
   const syntheticVoiceLabel =
     run.syntheticVoiceLabel ?? (isVideo ? `Synthetic Preview TTS (${voiceName})` : undefined);
   const reviewLog =
@@ -439,13 +483,28 @@ export function loadStudioState(): StudioState {
       hiredAgents: Array.isArray(parsed.config?.hiredAgents)
         ? parsed.config.hiredAgents
         : [],
+      customEngines: Array.isArray(parsed.config?.customEngines)
+        ? parsed.config.customEngines
+        : DEFAULT_CUSTOM_ENGINES,
+      engineOverrides:
+        parsed.config?.engineOverrides && typeof parsed.config.engineOverrides === 'object'
+          ? parsed.config.engineOverrides
+          : {},
     };
 
-    const normalizedRuns = Array.isArray(parsed.runs)
+    const nowMs = Date.now();
+    const rawRuns = Array.isArray(parsed.runs)
       ? parsed.runs.map((r) => normalizePipelineRun(r, mergedConfig.voiceName))
       : [];
+    const normalizedRuns = rawRuns.filter((r) => {
+      if (!r.trashedAt) return true;
+      const expMs = r.trashExpiresAt
+        ? Date.parse(r.trashExpiresAt)
+        : Date.parse(r.trashedAt) + 3 * 24 * 60 * 60 * 1000;
+      return !Number.isFinite(expMs) || nowMs < expMs;
+    });
 
-    return {
+    const loadedState: StudioState = {
       config: mergedConfig,
       winners: Array.isArray(parsed.winners) ? parsed.winners : DEFAULT_WINNERS,
       history: Array.isArray(parsed.history) ? parsed.history : [],
@@ -453,6 +512,12 @@ export function loadStudioState(): StudioState {
       aiUsageLog: Array.isArray(parsed.aiUsageLog) ? parsed.aiUsageLog : [],
       socialGates: gates,
     };
+
+    if (normalizedRuns.length !== rawRuns.length) {
+      saveStudioState(loadedState);
+    }
+
+    return loadedState;
   } catch {
     return {
       config: DEFAULT_CONFIG,
@@ -504,6 +569,12 @@ export function updateStudioConfig(nextConfig: Partial<StudioConfig>): StudioSta
       },
       socialAutoPost: nextSocial,
       aiBudget: clampAiBudget(nextConfig.aiBudget, current.config.aiBudget ?? DEFAULT_AI_BUDGET),
+      ...(nextConfig.engineOverrides !== undefined
+        ? { engineOverrides: nextConfig.engineOverrides }
+        : {}),
+      ...(nextConfig.customEngines !== undefined
+        ? { customEngines: nextConfig.customEngines }
+        : {}),
     },
   };
   return saveStudioState(updated);
@@ -1123,4 +1194,61 @@ export function countRunsToday(runs: PipelineRun[]): number {
   return runs.filter(
     (r) => r.createdAt.startsWith(todayPrefix) && r.status !== 'aborted'
   ).length;
+}
+
+const TRASH_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
+
+export function updateRunLifecycle(
+  runId: string,
+  action: 'archive' | 'unarchive' | 'trash' | 'restore'
+): StudioState {
+  const current = loadStudioState();
+  const idx = current.runs.findIndex((r) => r.id === runId);
+  if (idx === -1) {
+    throw new Error(`Run ${runId} not found.`);
+  }
+  const nowIso = new Date().toISOString();
+  const expiresIso = new Date(Date.now() + TRASH_RETENTION_MS).toISOString();
+  const existing = current.runs[idx];
+  const updated: PipelineRun = { ...existing };
+
+  if (action === 'archive') {
+    updated.archivedAt = nowIso;
+    delete updated.trashedAt;
+    delete updated.trashExpiresAt;
+  } else if (action === 'unarchive') {
+    delete updated.archivedAt;
+  } else if (action === 'trash') {
+    updated.trashedAt = nowIso;
+    updated.trashExpiresAt = expiresIso;
+    delete updated.archivedAt;
+  } else if (action === 'restore') {
+    delete updated.trashedAt;
+    delete updated.trashExpiresAt;
+    delete updated.archivedAt;
+  }
+
+  const nextRuns = [...current.runs];
+  nextRuns[idx] = updated;
+  return saveStudioState({ ...current, runs: nextRuns });
+}
+
+export function permanentlyDeleteRun(runId: string): StudioState {
+  const current = loadStudioState();
+  const exists = current.runs.some((r) => r.id === runId);
+  if (!exists) {
+    throw new Error(`Run ${runId} not found.`);
+  }
+  return saveStudioState({
+    ...current,
+    runs: current.runs.filter((r) => r.id !== runId),
+  });
+}
+
+export function emptyTrashRuns(): StudioState {
+  const current = loadStudioState();
+  return saveStudioState({
+    ...current,
+    runs: current.runs.filter((r) => !r.trashedAt),
+  });
 }

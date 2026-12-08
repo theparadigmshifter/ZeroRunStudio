@@ -1,8 +1,12 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
-  Clock,
   Circle,
+  Clock,
+  Flame,
+  PauseCircle,
   Plus,
   Trash2,
   Users,
@@ -27,16 +31,20 @@ const PHASES: RoadmapItem['phase'][] = [
   'Phase 6 · Automated Investment Engine',
 ];
 
-const STATUS_ORDER: Record<RoadmapItem['status'], RoadmapItem['status']> = {
-  planned: 'in_progress',
+const STATUS_CYCLE: Record<RoadmapItem['status'], RoadmapItem['status']> = {
+  planned: 'do_now',
+  do_now: 'in_progress',
   in_progress: 'done',
   done: 'planned',
+  parked: 'planned',
 };
 
 const STATUS_LABEL: Record<RoadmapItem['status'], string> = {
+  do_now: 'Do Now',
   done: 'Live / Done',
   in_progress: 'In Progress',
   planned: 'Planned',
+  parked: 'Parked',
 };
 
 export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
@@ -44,7 +52,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   onSaveConfig,
   onOpenCastingRoom,
 }) => {
-  const items = config.roadmapItems ?? [];
+  const items = useMemo(() => config.roadmapItems ?? [], [config.roadmapItems]);
   const [filter, setFilter] = useState<'all' | RoadmapItem['status']>('all');
   const [newTitle, setNewTitle] = useState('');
   const [newDetail, setNewDetail] = useState('');
@@ -53,18 +61,81 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   );
   const [newRail, setNewRail] = useState('');
   const [saving, setSaving] = useState(false);
+  const [mutatingId, setMutatingId] = useState<string | null>(null);
 
+  const doNowItems = useMemo(() => items.filter((i) => i.status === 'do_now'), [items]);
   const doneCount = items.filter((i) => i.status === 'done').length;
   const inProgressCount = items.filter((i) => i.status === 'in_progress').length;
   const plannedCount = items.filter((i) => i.status === 'planned').length;
+  const parkedCount = items.filter((i) => i.status === 'parked').length;
   const completionPct =
     items.length > 0 ? Math.round((doneCount / items.length) * 100) : 0;
 
-  const handleCycleStatus = async (id: string) => {
+  const persistOrder = async (nextItems: RoadmapItem[], activeId?: string) => {
+    if (activeId) setMutatingId(activeId);
+    try {
+      const withOrder = nextItems.map((item, idx) => ({ ...item, sortOrder: idx }));
+      await onSaveConfig({ roadmapItems: withOrder });
+    } finally {
+      if (activeId) setMutatingId(null);
+    }
+  };
+
+  const handleSetStatus = async (id: string, nextStatus: RoadmapItem['status']) => {
     const nextItems = items.map((item) =>
-      item.id === id ? { ...item, status: STATUS_ORDER[item.status] } : item
+      item.id === id ? { ...item, status: nextStatus } : item
     );
-    await onSaveConfig({ roadmapItems: nextItems });
+    await persistOrder(nextItems, id);
+  };
+
+  const handleCycleStatus = async (id: string) => {
+    const target = items.find((i) => i.id === id);
+    if (!target) return;
+    await handleSetStatus(id, STATUS_CYCLE[target.status]);
+  };
+
+  const handleToggleDoNow = async (item: RoadmapItem) => {
+    await handleSetStatus(item.id, item.status === 'do_now' ? 'planned' : 'do_now');
+  };
+
+  const handleTogglePark = async (item: RoadmapItem) => {
+    await handleSetStatus(item.id, item.status === 'parked' ? 'planned' : 'parked');
+  };
+
+  /**
+   * Moves an item up or down relative to its siblings inside the same phase (or inside Do Now queue).
+   */
+  const handleMoveItem = async (
+    id: string,
+    direction: 'up' | 'down',
+    scope: 'phase' | 'do_now'
+  ) => {
+    const source = items.find((i) => i.id === id);
+    if (!source) return;
+
+    const siblingIndices: number[] = [];
+    items.forEach((item, idx) => {
+      if (scope === 'do_now') {
+        if (item.status === 'do_now') siblingIndices.push(idx);
+      } else if (
+        item.phase === source.phase &&
+        (filter === 'all' || item.status === filter)
+      ) {
+        siblingIndices.push(idx);
+      }
+    });
+
+    const currentPos = siblingIndices.findIndex((idx) => items[idx].id === id);
+    if (currentPos === -1) return;
+    const swapPos = direction === 'up' ? currentPos - 1 : currentPos + 1;
+    if (swapPos < 0 || swapPos >= siblingIndices.length) return;
+
+    const fromIdx = siblingIndices[currentPos];
+    const toIdx = siblingIndices[swapPos];
+    const nextItems = [...items];
+    const [moved] = nextItems.splice(fromIdx, 1);
+    nextItems.splice(toIdx, 0, moved);
+    await persistOrder(nextItems, id);
   };
 
   const handleAddItem = async (e: React.FormEvent) => {
@@ -80,8 +151,9 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         railOrStack: newRail.trim() || 'ZeroRun Studio',
         status: 'planned',
         isCustom: true,
+        sortOrder: items.length,
       };
-      await onSaveConfig({ roadmapItems: [...items, created] });
+      await persistOrder([...items, created]);
       setNewTitle('');
       setNewDetail('');
       setNewRail('');
@@ -91,7 +163,175 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   };
 
   const handleDeleteCustom = async (id: string) => {
-    await onSaveConfig({ roadmapItems: items.filter((i) => i.id !== id) });
+    await persistOrder(
+      items.filter((i) => i.id !== id),
+      id
+    );
+  };
+
+  const renderStatusIcon = (status: RoadmapItem['status']) => {
+    if (status === 'do_now') return <Flame className="h-4 w-4 text-cyan-400" />;
+    if (status === 'done') return <CheckCircle2 className="h-4 w-4 text-emerald-400" />;
+    if (status === 'in_progress') return <Clock className="h-4 w-4 text-amber-400" />;
+    if (status === 'parked') return <PauseCircle className="h-4 w-4 text-slate-500" />;
+    return <Circle className="h-4 w-4 text-slate-500" />;
+  };
+
+  const renderRow = (
+    item: RoadmapItem,
+    indexInGroup: number,
+    groupLength: number,
+    scope: 'phase' | 'do_now'
+  ) => {
+    const isDoNow = item.status === 'do_now';
+    const isParked = item.status === 'parked';
+    const isBusy = mutatingId === item.id;
+
+    return (
+      <div
+        key={`${scope}-${item.id}`}
+        className={`flex flex-col gap-3 p-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+          isDoNow
+            ? 'bg-cyan-950/20 hover:bg-cyan-950/30'
+            : isParked
+              ? 'bg-[#0A0E17]/40 opacity-70 hover:opacity-95'
+              : 'hover:bg-slate-800/20'
+        }`}
+      >
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          {/* Up / Down Reorder Arrows */}
+          <div className="mt-0.5 flex flex-col gap-0.5 shrink-0">
+            <button
+              type="button"
+              disabled={isBusy || indexInGroup === 0}
+              onClick={() => void handleMoveItem(item.id, 'up', scope)}
+              title="Move up"
+              aria-label={`Move ${item.title} up`}
+              className="rounded border border-slate-800 bg-[#0A0E17] p-0.5 text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-100 disabled:opacity-25 disabled:cursor-not-allowed"
+            >
+              <ArrowUp className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              disabled={isBusy || indexInGroup === groupLength - 1}
+              onClick={() => void handleMoveItem(item.id, 'down', scope)}
+              title="Move down"
+              aria-label={`Move ${item.title} down`}
+              className="rounded border border-slate-800 bg-[#0A0E17] p-0.5 text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-100 disabled:opacity-25 disabled:cursor-not-allowed"
+            >
+              <ArrowDown className="h-3 w-3" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleCycleStatus(item.id)}
+            className="mt-1 shrink-0 transition-transform hover:scale-110"
+            aria-label={`Toggle status for ${item.title}`}
+          >
+            {renderStatusIcon(item.status)}
+          </button>
+
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p
+                className={`text-sm font-medium ${
+                  isParked
+                    ? 'text-slate-400 line-through decoration-slate-600'
+                    : item.status === 'done'
+                      ? 'text-slate-200'
+                      : 'text-slate-100'
+                }`}
+              >
+                {item.title}
+              </p>
+              {scope === 'do_now' && (
+                <span className="font-mono text-[10px] text-slate-500">{item.phase}</span>
+              )}
+            </div>
+            <p className="text-xs leading-relaxed text-slate-400">{item.detail}</p>
+            <p className="font-mono text-[11px] text-slate-500">{item.railOrStack}</p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0 pl-9 sm:pl-0">
+          {item.id === 'rm-20' && onOpenCastingRoom && (
+            <button
+              type="button"
+              onClick={onOpenCastingRoom}
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap shrink-0"
+            >
+              <Users className="h-3.5 w-3.5" />
+              <span>Interview Room</span>
+            </button>
+          )}
+
+          {/* Do Now Quick Action */}
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => void handleToggleDoNow(item)}
+            title={isDoNow ? 'Remove from Do Now queue' : 'Prioritize to Do Now queue'}
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              isDoNow
+                ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+                : 'border-slate-700 bg-[#0A0E17] text-slate-300 hover:border-cyan-500/60 hover:text-cyan-300'
+            }`}
+          >
+            <Flame className="h-3 w-3" />
+            <span>Do Now</span>
+          </button>
+
+          {/* Park Quick Action */}
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => void handleTogglePark(item)}
+            title={isParked ? 'Unpark back to Planned' : 'Park for later'}
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              isParked
+                ? 'border-slate-500 bg-slate-800 text-slate-200'
+                : 'border-slate-800 bg-[#0A0E17] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+            }`}
+          >
+            <PauseCircle className="h-3 w-3" />
+            <span>{isParked ? 'Unpark' : 'Park'}</span>
+          </button>
+
+          {/* Status Cycle Button */}
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => void handleCycleStatus(item.id)}
+            className={`rounded-md border px-2.5 py-1 font-mono text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              item.status === 'do_now'
+                ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300'
+                : item.status === 'done'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : item.status === 'in_progress'
+                    ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                    : item.status === 'parked'
+                      ? 'border-slate-700 bg-slate-900 text-slate-400'
+                      : 'border-slate-700 bg-[#0A0E17] text-slate-300 hover:border-slate-500'
+            }`}
+          >
+            {STATUS_LABEL[item.status]}
+          </button>
+
+          {item.isCustom && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void handleDeleteCustom(item.id)}
+              className="rounded p-1.5 text-slate-500 hover:bg-slate-800 hover:text-red-400"
+              aria-label={`Delete ${item.title}`}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -99,10 +339,10 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-medium text-slate-400">
-            Top Priority: Real Video Render Chain · Studio-in-a-Box & Revenue Milestones
+            Top Priority: Real Video Render Chain · Studio-in-a-Box &amp; Revenue Milestones
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-100">
-            Product Roadmap & To-Do Tracker
+            Product Roadmap &amp; To-Do Tracker
           </h1>
         </div>
         <span className="font-mono text-xs text-emerald-400 tabular-nums">
@@ -128,49 +368,55 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
-          <p className="text-xs text-slate-400">Live / Done</p>
-          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-100 tabular-nums">
-            {doneCount}
+        <div className="rounded-lg border border-cyan-500/30 bg-[#111827] p-4">
+          <p className="text-xs text-cyan-300">Do Now Queue</p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-cyan-400 tabular-nums">
+            {doNowItems.length}
           </p>
-          <p className="mt-1 text-xs text-slate-500">Shipped milestones</p>
+          <p className="mt-1 text-xs text-slate-500">Pinned immediate focus</p>
         </div>
 
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
-          <p className="text-xs text-slate-400">In Progress</p>
+          <p className="text-xs text-slate-400">In Progress / Live</p>
           <p className="mt-1.5 font-mono text-2xl font-semibold text-amber-400 tabular-nums">
-            {inProgressCount}
+            {inProgressCount}{' '}
+            <span className="text-sm text-slate-500">/ {doneCount} live</span>
           </p>
-          <p className="mt-1 text-xs text-slate-500">Active build / setup</p>
+          <p className="mt-1 text-xs text-slate-500">Active build &amp; shipped</p>
         </div>
 
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
-          <p className="text-xs text-slate-400">Planned Queue</p>
+          <p className="text-xs text-slate-400">Planned / Parked</p>
           <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-300 tabular-nums">
-            {plannedCount}
+            {plannedCount}{' '}
+            <span className="text-sm text-slate-500">/ {parkedCount} parked</span>
           </p>
-          <p className="mt-1 text-xs text-slate-500">Upcoming chains & tools</p>
+          <p className="mt-1 text-xs text-slate-500">Backlog &amp; icebox</p>
         </div>
       </div>
 
-      {/* Filter Tabs + Add Custom To-Do */}
+      {/* Filter Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#111827] p-1">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#111827] p-1">
           {(
             [
               ['all', `All (${items.length})`],
-              ['done', `Live (${doneCount})`],
+              ['do_now', `Do Now (${doNowItems.length})`],
               ['in_progress', `In Progress (${inProgressCount})`],
               ['planned', `Planned (${plannedCount})`],
+              ['parked', `Parked (${parkedCount})`],
+              ['done', `Live (${doneCount})`],
             ] as const
           ).map(([key, label]) => (
             <button
               key={key}
               type="button"
               onClick={() => setFilter(key)}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 filter === key
-                  ? 'bg-emerald-600 text-white'
+                  ? key === 'do_now'
+                    ? 'bg-cyan-600 text-white'
+                    : 'bg-emerald-600 text-white'
                   : 'text-slate-400 hover:text-slate-100'
               }`}
             >
@@ -179,7 +425,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
           ))}
         </div>
         <span className="text-xs text-slate-400">
-          Click any milestone status to cycle Planned → In Progress → Live
+          Use ↑/↓ to reorder, Do Now to pin up top, or Park to icebox
         </span>
       </div>
 
@@ -256,6 +502,23 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         </form>
       </div>
 
+      {/* Pinned Do Now Queue (when active) */}
+      {doNowItems.length > 0 && (filter === 'all' || filter === 'do_now') && (
+        <section className="space-y-2.5">
+          <div className="flex items-center gap-2">
+            <Flame className="h-4 w-4 text-cyan-400" />
+            <h2 className="text-sm font-semibold text-cyan-300">
+              Do Now · Immediate Action Queue ({doNowItems.length})
+            </h2>
+          </div>
+          <div className="divide-y divide-cyan-900/40 rounded-lg border border-cyan-500/40 bg-[#111827]">
+            {doNowItems.map((item, idx) =>
+              renderRow(item, idx, doNowItems.length, 'do_now')
+            )}
+          </div>
+        </section>
+      )}
+
       {/* Grouped Phase Sections */}
       <div className="space-y-6">
         {PHASES.map((phase) => {
@@ -268,82 +531,9 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             <section key={phase} className="space-y-2.5">
               <h2 className="text-sm font-semibold text-slate-200">{phase}</h2>
               <div className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-[#111827]">
-                {phaseItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between hover:bg-slate-800/20"
-                  >
-                    <div className="flex items-start gap-3 min-w-0 flex-1">
-                      <button
-                        type="button"
-                        onClick={() => void handleCycleStatus(item.id)}
-                        className="mt-0.5 shrink-0 transition-transform hover:scale-110"
-                        aria-label={`Toggle status for ${item.title}`}
-                      >
-                        {item.status === 'done' ? (
-                          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                        ) : item.status === 'in_progress' ? (
-                          <Clock className="h-4 w-4 text-amber-400" />
-                        ) : (
-                          <Circle className="h-4 w-4 text-slate-500" />
-                        )}
-                      </button>
-
-                      <div className="min-w-0 space-y-1">
-                        <p
-                          className={`text-sm font-medium ${
-                            item.status === 'done' ? 'text-slate-200' : 'text-slate-100'
-                          }`}
-                        >
-                          {item.title}
-                        </p>
-                        <p className="text-xs leading-relaxed text-slate-400">
-                          {item.detail}
-                        </p>
-                        <p className="font-mono text-[11px] text-slate-500">
-                          {item.railOrStack}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0 pl-7 sm:pl-0">
-                      {item.id === 'rm-20' && onOpenCastingRoom && (
-                        <button
-                          type="button"
-                          onClick={onOpenCastingRoom}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap shrink-0"
-                        >
-                          <Users className="h-3.5 w-3.5" />
-                          <span>Open Interview Room</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void handleCycleStatus(item.id)}
-                        className={`rounded-md border px-2.5 py-1 font-mono text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                          item.status === 'done'
-                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                            : item.status === 'in_progress'
-                              ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-                              : 'border-slate-700 bg-[#0A0E17] text-slate-300 hover:border-slate-500'
-                        }`}
-                      >
-                        {STATUS_LABEL[item.status]}
-                      </button>
-
-                      {item.isCustom && (
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteCustom(item.id)}
-                          className="rounded p-1.5 text-slate-500 hover:bg-slate-800 hover:text-red-400"
-                          aria-label={`Delete ${item.title}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                {phaseItems.map((item, idx) =>
+                  renderRow(item, idx, phaseItems.length, 'phase')
+                )}
               </div>
             </section>
           );

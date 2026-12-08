@@ -15,6 +15,7 @@ import type {
   StudioConfig,
   StudioState,
 } from '../types.ts';
+import { getAllStudioEngines } from '../lib/engineRegistry.ts';
 import { runAutomatedWorkflowStreamApi } from '../lib/api.ts';
 import {
   countReferenceSignals,
@@ -60,13 +61,6 @@ const QUALITY_TIERS: Array<{
   },
 ];
 
-const ENGINES: Array<{ id: EngineId; label: string }> = [
-  { id: 'satire-commentary', label: '01. Satire Commentary (Short)' },
-  { id: 'vintage-comic', label: '02. Vintage Comic (6-Panel)' },
-  { id: 'trend-jacking', label: '03. Trend-Jacking (X / Threads)' },
-  { id: 'seo-directory', label: '04. SEO Directory (.md)' },
-];
-
 export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
   config,
   socialGates = [],
@@ -74,6 +68,7 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
   onOpenView,
   onSaveConfig,
 }) => {
+  const studioEngines = getAllStudioEngines(config);
   const [engineId, setEngineId] = useState<EngineId>('satire-commentary');
   const [qualityTier, setQualityTier] = useState<QualityTier>(
     config.defaultQualityTier ?? 'standard'
@@ -164,9 +159,9 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
             className="rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none disabled:opacity-60"
             aria-label="Target engine for workflow"
           >
-            {ENGINES.map((eng) => (
+            {studioEngines.map((eng) => (
               <option key={eng.id} value={eng.id}>
-                {eng.label}
+                {eng.shortLabel}
               </option>
             ))}
           </select>
@@ -302,7 +297,8 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
                 type="button"
                 onClick={() =>
                   onOpenView(
-                    lastRun.engineId === 'satire-commentary' || lastRun.engineId === 'vintage-comic'
+                    lastRun.artifact.kind === 'satire-commentary' ||
+                      lastRun.artifact.kind === 'vintage-comic'
                       ? 'playback-suite'
                       : lastRun.engineId
                   )
@@ -310,7 +306,8 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
                 className="inline-flex items-center gap-1 font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap"
               >
                 <span>
-                  {lastRun.engineId === 'satire-commentary' || lastRun.engineId === 'vintage-comic'
+                  {lastRun.artifact.kind === 'satire-commentary' ||
+                  lastRun.artifact.kind === 'vintage-comic'
                     ? 'Review in Playback Suite'
                     : 'Open Generated Output'}
                 </span>

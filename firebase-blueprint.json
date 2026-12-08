@@ -84,6 +84,18 @@
         "aiBudget": {
           "type": "object"
         },
+        "customEngines": {
+          "type": "array",
+          "description": "Up to 20 user-created modular revenue engine definitions (e.g. 05. MUSIC)."
+        },
+        "engineOverrides": {
+          "type": "object",
+          "description": "Optional user edits to built-in revenue engine metadata."
+        },
+        "hiredAgents": {
+          "type": "array",
+          "description": "Up to 20 custom hired studio specialist agents."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -124,7 +136,9 @@
         },
         "engineId": {
           "type": "string",
-          "enum": ["satire-commentary", "vintage-comic", "trend-jacking", "seo-directory"]
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "hook": {
           "type": "string",
@@ -181,7 +195,9 @@
         },
         "engineId": {
           "type": "string",
-          "enum": ["satire-commentary", "vintage-comic", "trend-jacking", "seo-directory"]
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "topicTitle": {
           "type": "string",
@@ -229,6 +245,18 @@
         "syntheticVoiceLabel": {
           "type": "string",
           "maxLength": 160
+        },
+        "archivedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "trashedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "trashExpiresAt": {
+          "type": "string",
+          "maxLength": 40
         },
         "reviewLog": {
           "type": "array"
@@ -299,7 +327,9 @@
         },
         "engineId": {
           "type": "string",
-          "enum": ["satire-commentary", "vintage-comic", "trend-jacking", "seo-directory"]
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "status": {
           "type": "string",
@@ -347,7 +377,9 @@
         },
         "engineId": {
           "type": "string",
-          "enum": ["satire-commentary", "vintage-comic", "trend-jacking", "seo-directory"]
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "model": {
           "type": "string",
@@ -441,7 +473,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["done", "in_progress", "planned"]
+          "enum": ["do_now", "done", "in_progress", "planned", "parked"]
         },
         "isCustom": {
           "type": "boolean"

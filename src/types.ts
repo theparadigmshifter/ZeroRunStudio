@@ -1,8 +1,44 @@
-export type EngineId =
+export type BuiltInEngineId =
   | 'satire-commentary'
   | 'vintage-comic'
   | 'trend-jacking'
   | 'seo-directory';
+
+export type EngineId = BuiltInEngineId | (string & {});
+
+export type EngineIconKey =
+  | 'tv'
+  | 'book'
+  | 'zap'
+  | 'spreadsheet'
+  | 'music'
+  | 'cpu'
+  | 'flame'
+  | 'globe'
+  | 'sparkles'
+  | 'mic';
+
+export interface RevenueEngineDefinition {
+  id: EngineId;
+  code: string;
+  name: string;
+  shortLabel: string;
+  niche: string;
+  monetization: string;
+  yieldNote: string;
+  summary: string;
+  baseArchetype: BuiltInEngineId;
+  topicsCovered: string[];
+  targetCommunities: string[];
+  teamVoiceDirective: string;
+  inputLabel: string;
+  placeholder: string;
+  presets: string[];
+  iconKey: EngineIconKey;
+  accentColor: string;
+  isBuiltIn?: boolean;
+  enabled?: boolean;
+}
 
 export interface AffiliateConfig {
   amazonTag: string;
@@ -81,8 +117,9 @@ export interface RoadmapItem {
   title: string;
   detail: string;
   railOrStack: string;
-  status: 'done' | 'in_progress' | 'planned';
+  status: 'do_now' | 'done' | 'in_progress' | 'planned' | 'parked';
   isCustom?: boolean;
+  sortOrder?: number;
 }
 
 export type QualityTier = 'draft' | 'standard' | 'cinema';
@@ -210,6 +247,8 @@ export interface StudioConfig {
   defaultQualityTier?: QualityTier;
   roadmapItems: RoadmapItem[];
   hiredAgents?: HiredStudioAgent[];
+  customEngines?: RevenueEngineDefinition[];
+  engineOverrides?: Record<string, Partial<RevenueEngineDefinition>>;
 }
 
 export interface TrendCandidate {
@@ -464,6 +503,9 @@ export interface PipelineRun {
   editedByHuman?: boolean;
   syntheticVoiceLabel?: string;
   reviewLog?: ReviewLogEntry[];
+  archivedAt?: string;
+  trashedAt?: string;
+  trashExpiresAt?: string;
   agentSteps: AgentStepTrace[];
   artifact: EngineArtifact;
   createdAt: string;

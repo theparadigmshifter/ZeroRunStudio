@@ -43,8 +43,12 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
     }
 
-    function isValidEngineId(val) {
+    function isValidArtifactArchetype(val) {
       return val in ['satire-commentary', 'vintage-comic', 'trend-jacking', 'seo-directory'];
+    }
+
+    function isValidEngineId(val) {
+      return val is string && val.size() >= 1 && val.size() <= 64 && val.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidQualityTier(val) {
@@ -203,6 +207,9 @@ service cloud.firestore {
           'revenueGoals',
           'socialAutoPost',
           'aiBudget',
+          'customEngines',
+          'engineOverrides',
+          'hiredAgents',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -222,6 +229,9 @@ service cloud.firestore {
         isValidRevenueGoalsMap(data.revenueGoals) &&
         isValidSocialAutoPostMap(data.socialAutoPost) &&
         isValidAiBudgetMap(data.aiBudget) &&
+        (!('customEngines' in data) || (data.customEngines is list && data.customEngines.size() <= 20 && (data.customEngines.size() == 0 || data.customEngines[0] is map))) &&
+        (!('engineOverrides' in data) || (data.engineOverrides is map && data.engineOverrides.keys().size() <= 10)) &&
+        (!('hiredAgents' in data) || (data.hiredAgents is list && data.hiredAgents.size() <= 20 && (data.hiredAgents.size() == 0 || data.hiredAgents[0] is map))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -299,6 +309,9 @@ service cloud.firestore {
           'revision',
           'editedByHuman',
           'syntheticVoiceLabel',
+          'archivedAt',
+          'trashedAt',
+          'trashExpiresAt',
           'reviewLog',
           'agentSteps',
           'artifact',
@@ -322,6 +335,9 @@ service cloud.firestore {
         data.revision is int && data.revision >= 1 && data.revision <= 500 &&
         data.editedByHuman is bool &&
         (!('syntheticVoiceLabel' in data) || (data.syntheticVoiceLabel is string && data.syntheticVoiceLabel.size() <= 160)) &&
+        (!('archivedAt' in data) || (data.archivedAt is string && data.archivedAt.size() <= 40)) &&
+        (!('trashedAt' in data) || (data.trashedAt is string && data.trashedAt.size() <= 40)) &&
+        (!('trashExpiresAt' in data) || (data.trashExpiresAt is string && data.trashExpiresAt.size() <= 40)) &&
         data.reviewLog is list && data.reviewLog.size() <= 30 &&
         (data.reviewLog.size() == 0 || data.reviewLog[0] is map) &&
         data.agentSteps is list && data.agentSteps.size() <= 12 &&
@@ -330,8 +346,7 @@ service cloud.firestore {
         data.artifact.keys().size() <= 20 &&
         'kind' in data.artifact &&
         data.artifact.kind is string &&
-        isValidEngineId(data.artifact.kind) &&
-        data.artifact.kind == data.engineId &&
+        isValidArtifactArchetype(data.artifact.kind) &&
         data.runCreatedAt is string && data.runCreatedAt.size() >= 1 && data.runCreatedAt.size() <= 40 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -452,7 +467,7 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
         data.detail is string && data.detail.size() <= 600 &&
         data.railOrStack is string && data.railOrStack.size() <= 160 &&
-        data.status is string && data.status in ['done', 'in_progress', 'planned'] &&
+        data.status is string && data.status in ['do_now', 'done', 'in_progress', 'planned', 'parked'] &&
         data.isCustom is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -517,6 +532,9 @@ service cloud.firestore {
             'revenueGoals',
             'socialAutoPost',
             'aiBudget',
+            'customEngines',
+            'engineOverrides',
+            'hiredAgents',
             'updatedAt'
           ]) &&
           hasValidParentWorkspace(userId);
@@ -595,6 +613,15 @@ service cloud.firestore {
                 !(existing().reviewStatus in ['approved', 'locked']) ||
                 incoming().reviewStatus == 'needs_review'
               )
+            ) ||
+            // Action 3: Project Archive / 3-Day Trash / Restore Lifecycle Transition
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'archivedAt',
+                'trashedAt',
+                'trashExpiresAt',
+                'updatedAt'
+              ])
             )
           ) &&
           hasValidParentWorkspace(userId);

@@ -20,6 +20,7 @@ import type {
   PipelineRun,
   QualityTier,
   RecruitApplicant,
+  RevenueEngineDefinition,
   ReviewLogEntry,
   ReviewStatus,
   SatireDraft,
@@ -30,6 +31,7 @@ import type {
   VisualStylePillar,
   WinnerEntry,
 } from '../src/types.ts';
+import { resolveStudioEngine } from '../src/lib/engineRegistry.ts';
 import { getIdeaModelOption, type IdeaModelOptionId } from '../src/lib/ideaModels.ts';
 import { computeTopicHash } from './trendsProxy.ts';
 import {
@@ -147,6 +149,7 @@ interface AgentCallContext {
   qualityTier: QualityTier;
   operation: AiUsageEntry['operation'];
   engineId?: EngineId;
+  engineDefinition?: RevenueEngineDefinition;
   referenceContext?: ReferenceContext | null;
   hiredCrew?: HiredStudioAgent[];
 }
@@ -266,6 +269,24 @@ async function callJsonAgent<T>(
       'Honor these user-supplied inspiration materials naturally without sounding robotic.',
     ].filter(Boolean);
     enrichedSystemInstruction = `${systemInstruction}${refLines.join('\n')}`;
+  }
+
+  if (ctx.engineDefinition && !options?.skipReferenceInjection) {
+    const eng = ctx.engineDefinition;
+    const isCustomOrOverridden = !eng.isBuiltIn || Boolean(eng.teamVoiceDirective?.trim());
+    if (isCustomOrOverridden) {
+      const engineBriefLines = [
+        `\n\n--- ACTIVE MODULAR REVENUE ENGINE: ${eng.code}. ${eng.name.toUpperCase()} ---`,
+        `Niche Focus: ${eng.niche}`,
+        eng.topicsCovered.length > 0 ? `Core Topics Covered: ${eng.topicsCovered.join(', ')}` : null,
+        `Monetization & CTA Focus: ${eng.monetization}`,
+        eng.teamVoiceDirective ? `Team Voice & Domain Directive: ${eng.teamVoiceDirective}` : null,
+        !eng.isBuiltIn
+          ? 'IMPORTANT: Override any generic gaming/history examples from the base template and tailor 100% of your terminology, references, hooks, titles, tags, and affiliate/funnel angles to this engine’s domain.'
+          : null,
+      ].filter(Boolean);
+      enrichedSystemInstruction = `${enrichedSystemInstruction}${engineBriefLines.join('\n')}`;
+    }
   }
 
   if (ctx.hiredCrew && ctx.hiredCrew.length > 0 && !options?.skipReferenceInjection) {
@@ -444,7 +465,7 @@ function sanitizeHexColor(val: string | undefined, fallback: string): string {
   return typeof val === 'string' && /^#[0-9A-Fa-f]{6}$/.test(val.trim()) ? val.trim() : fallback;
 }
 
-const CHAIN_TONE_GUIDES: Record<EngineId, string> = {
+const CHAIN_TONE_GUIDES: Record<string, string> = {
   'satire-commentary':
     'CHAIN 01 (Satirical Tech & Gaming VO): Write like an elite late-night cyberpunk essayist + standup comic. Crisp 2-second cold-open hook with immediate irony, short punchy rhythmic beats for voiceover delivery, zero generic YouTuber hype ("let\'s dive in", "buckle up", "insane"), razor-sharp hardware/culture specificity, strictly 80–115 spoken words.',
   'vintage-comic':
@@ -471,7 +492,13 @@ async function runProfessionalScriptwriterAgent(params: {
   step: AgentStepTrace;
 }> {
   const { ai, ctx, engineId, topicTitle, draftHook, draftBody, secondaryCopy = '' } = params;
-  const chainGuide = CHAIN_TONE_GUIDES[engineId];
+  const baseGuide =
+    CHAIN_TONE_GUIDES[engineId] ??
+    CHAIN_TONE_GUIDES[ctx.engineDefinition?.baseArchetype ?? 'satire-commentary'] ??
+    CHAIN_TONE_GUIDES['satire-commentary'];
+  const chainGuide = ctx.engineDefinition && !ctx.engineDefinition.isBuiltIn
+    ? `CHAIN ${ctx.engineDefinition.code} (${ctx.engineDefinition.name} — ${ctx.engineDefinition.niche}): ${ctx.engineDefinition.teamVoiceDirective}\nBase pacing rules: ${baseGuide}`
+    : baseGuide;
 
   const res = await callJsonAgent<{
     polishedHook: string;
@@ -1984,6 +2011,9 @@ export async function executeEnginePipeline(params: {
     `${params.operation ?? 'engine-pipeline'}:${params.engineId}:${topicHash}:${tier}`
   );
 
+  const engineDef = resolveStudioEngine(params.engineId, params.config);
+  const effectiveArchetype = engineDef.baseArchetype;
+
   const activeHiredCrew = (params.config.hiredAgents ?? []).filter(
     (agent) => agent.active && agent.engines.includes(params.engineId)
   );
@@ -1992,6 +2022,7 @@ export async function executeEnginePipeline(params: {
     qualityTier: tier,
     operation: params.operation ?? 'engine-pipeline',
     engineId: params.engineId,
+    engineDefinition: engineDef,
     referenceContext: null,
     hiredCrew: activeHiredCrew,
   };
@@ -2015,14 +2046,14 @@ export async function executeEnginePipeline(params: {
         ai,
         ctx,
         referenceInput: params.referenceInput!,
-        engineId: params.engineId,
+        engineId: effectiveArchetype,
         topicTitle,
       });
       ctx.referenceContext = distilled.context;
       referenceStep = distilled.step;
     }
 
-    if (params.engineId === 'satire-commentary') {
+    if (effectiveArchetype === 'satire-commentary') {
       result = await runEngine1Satire(
         ai,
         ctx,
@@ -2033,7 +2064,7 @@ export async function executeEnginePipeline(params: {
         params.winners,
         params.onStepProgress
       );
-    } else if (params.engineId === 'vintage-comic') {
+    } else if (effectiveArchetype === 'vintage-comic') {
       result = await runEngine2Comic(
         ai,
         ctx,
@@ -2042,7 +2073,7 @@ export async function executeEnginePipeline(params: {
         params.config,
         params.onStepProgress
       );
-    } else if (params.engineId === 'trend-jacking') {
+    } else if (effectiveArchetype === 'trend-jacking') {
       result = await runEngine3TrendJack(
         ai,
         ctx,
@@ -2086,7 +2117,7 @@ export async function executeEnginePipeline(params: {
         ? 'approved'
         : 'needs_review';
   const isVideoEngine =
-    params.engineId === 'satire-commentary' || params.engineId === 'vintage-comic';
+    effectiveArchetype === 'satire-commentary' || effectiveArchetype === 'vintage-comic';
 
   const reviewLog: ReviewLogEntry[] = [
     {

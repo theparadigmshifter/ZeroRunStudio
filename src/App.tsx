@@ -14,21 +14,26 @@ import {
   Map,
   Menu,
   Plug,
+  Plus,
   ShieldAlert,
   ShieldCheck,
-  Tv,
   UserPlus,
   X,
-  Zap,
 } from 'lucide-react';
 import type {
   CampaignReferenceInput,
   EngineId,
   QualityTier,
+  RevenueEngineDefinition,
   StudioConfig,
   StudioState,
   TrendCandidate,
 } from './types.ts';
+import {
+  DEFAULT_CUSTOM_ENGINES,
+  getAllStudioEngines,
+  isBuiltInEngineId,
+} from './lib/engineRegistry.ts';
 import {
   clearAiUsageLogApi,
   clearAllHistoryApi,
@@ -67,26 +72,26 @@ import { RoadmapPanel } from './components/RoadmapPanel.tsx';
 import { VideoPlaybackSuite } from './components/VideoPlaybackSuite.tsx';
 import { SocialGatesPanel } from './components/SocialGatesPanel.tsx';
 import { AgentInterviewRoom } from './components/AgentInterviewRoom.tsx';
+import { EngineEditorModal } from './components/EngineEditorModal.tsx';
+import { EngineIcon } from './components/EngineIcon.tsx';
 
-type StudioView =
+type StaticStudioView =
   | 'overview'
   | 'scout'
   | 'playback-suite'
   | 'casting-room'
   | 'roadmap'
-  | 'satire-commentary'
-  | 'vintage-comic'
-  | 'trend-jacking'
-  | 'seo-directory'
   | 'social-gates'
   | 'ledgers'
   | 'google-drive'
   | 'github-kit';
 
-const NAV_ITEMS: Array<{
-  id: StudioView;
+type StudioView = StaticStudioView | EngineId;
+
+const STATIC_NAV_ITEMS: Array<{
+  id: StaticStudioView;
   label: string;
-  group: 'command' | 'engines' | 'deploy';
+  group: 'command' | 'deploy';
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'overview', label: 'Overview & Library', group: 'command', icon: Activity },
@@ -94,10 +99,6 @@ const NAV_ITEMS: Array<{
   { id: 'playback-suite', label: 'Video Playback Suite', group: 'command', icon: Film },
   { id: 'casting-room', label: 'Casting & Crew', group: 'command', icon: UserPlus },
   { id: 'roadmap', label: 'App Roadmap', group: 'command', icon: Map },
-  { id: 'satire-commentary', label: '01. Satire Commentary', group: 'engines', icon: Tv },
-  { id: 'vintage-comic', label: '02. Vintage Comic', group: 'engines', icon: BookOpen },
-  { id: 'trend-jacking', label: '03. Trend-Jacking Bot', group: 'engines', icon: Zap },
-  { id: 'seo-directory', label: '04. SEO Directories', group: 'engines', icon: FileSpreadsheet },
   { id: 'social-gates', label: 'Social & CMS Gates', group: 'deploy', icon: Plug },
   { id: 'ledgers', label: 'Ledgers & AI Usage', group: 'deploy', icon: Flame },
   { id: 'google-drive', label: 'Google Drive', group: 'deploy', icon: HardDrive },
@@ -146,6 +147,8 @@ const DEFAULT_FALLBACK_STATE: StudioState = {
       monthlyHardUsdCeiling: 0,
     },
     roadmapItems: [],
+    customEngines: DEFAULT_CUSTOM_ENGINES,
+    engineOverrides: {},
   },
   winners: [],
   history: [],
@@ -216,6 +219,11 @@ export default function App() {
   const [selectedPlaybackRunId, setSelectedPlaybackRunId] = useState<string | undefined>(
     undefined
   );
+  const [engineModal, setEngineModal] = useState<{
+    open: boolean;
+    mode: 'create' | 'edit';
+    engine: RevenueEngineDefinition | null;
+  }>({ open: false, mode: 'create', engine: null });
 
   // Firebase Auth & Cloud Sync state
   const [user, setUser] = useState<User | null>(null);
@@ -331,7 +339,12 @@ export default function App() {
     [runCloudTask]
   );
 
-  const currentNav = NAV_ITEMS.find((item) => item.id === activeView) ?? NAV_ITEMS[0];
+  const studioEngines = getAllStudioEngines(state.config);
+  const activeEngineDef = studioEngines.find((e) => e.id === activeView);
+  const currentNavLabel =
+    STATIC_NAV_ITEMS.find((item) => item.id === activeView)?.label ??
+    activeEngineDef?.shortLabel ??
+    'Overview & Library';
 
   const todayPrefix = new Date().toISOString().slice(0, 10);
   const runsToday = state.runs.filter(
@@ -343,6 +356,53 @@ export default function App() {
     const updated = await updateConfigApi(next);
     setState(updated);
     void runCloudTask((uid) => syncConfigToCloud(uid, prevConfig, updated.config));
+  };
+
+  const handleSaveEngine = async (engine: RevenueEngineDefinition) => {
+    const currentConfig = stateRef.current.config;
+    if (isBuiltInEngineId(engine.id)) {
+      const nextOverrides = {
+        ...(currentConfig.engineOverrides ?? {}),
+        [engine.id]: {
+          ...engine,
+          isBuiltIn: true,
+        },
+      };
+      await handleSaveConfig({ engineOverrides: nextOverrides });
+    } else {
+      const existing =
+        currentConfig.customEngines !== undefined
+          ? currentConfig.customEngines
+          : DEFAULT_CUSTOM_ENGINES;
+      const exists = existing.some((e) => e.id === engine.id);
+      const nextCustom = exists
+        ? existing.map((e) => (e.id === engine.id ? { ...engine, isBuiltIn: false } : e))
+        : [...existing, { ...engine, isBuiltIn: false }];
+      await handleSaveConfig({ customEngines: nextCustom });
+      if (!exists) {
+        setActiveView(engine.id);
+      }
+    }
+  };
+
+  const handleDeleteEngine = async (engineId: string) => {
+    const currentConfig = stateRef.current.config;
+    const existing =
+      currentConfig.customEngines !== undefined
+        ? currentConfig.customEngines
+        : DEFAULT_CUSTOM_ENGINES;
+    const nextCustom = existing.filter((e) => e.id !== engineId);
+    await handleSaveConfig({ customEngines: nextCustom });
+    if (activeView === engineId) {
+      setActiveView('overview');
+    }
+  };
+
+  const handleResetBuiltInEngine = async (engineId: string) => {
+    const currentConfig = stateRef.current.config;
+    const nextOverrides = { ...(currentConfig.engineOverrides ?? {}) };
+    delete nextOverrides[engineId];
+    await handleSaveConfig({ engineOverrides: nextOverrides });
   };
 
   const handleDispatchToEngine = (engineId: EngineId, topic: TrendCandidate) => {
@@ -440,10 +500,10 @@ export default function App() {
     void runCloudTask((uid) => syncAiUsageClearFromCloud(uid, prevUsage));
   };
 
-  const renderSidebarLinks = (group: 'command' | 'engines' | 'deploy', title: string) => (
+  const renderSidebarLinks = (group: 'command' | 'deploy', title: string) => (
     <div className="space-y-1">
       <p className="px-3 text-[11px] font-medium text-slate-500">{title}</p>
-      {NAV_ITEMS.filter((item) => item.group === group).map((item) => {
+      {STATIC_NAV_ITEMS.filter((item) => item.group === group).map((item) => {
         const Icon = item.icon;
         const active = activeView === item.id;
         return (
@@ -462,6 +522,52 @@ export default function App() {
           >
             <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-emerald-400' : 'text-slate-400'}`} />
             <span className="truncate">{item.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const renderSidebarEngines = () => (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between px-3">
+        <p className="text-[11px] font-medium text-slate-500">Revenue Engines</p>
+        <button
+          type="button"
+          onClick={() => {
+            setEngineModal({ open: true, mode: 'create', engine: null });
+            setMobileMenuOpen(false);
+          }}
+          className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-400 hover:text-emerald-300 whitespace-nowrap shrink-0"
+          title="Create a new Revenue Engine"
+        >
+          <Plus className="h-3 w-3" />
+          <span>New</span>
+        </button>
+      </div>
+      {studioEngines.map((eng) => {
+        const active = activeView === eng.id;
+        return (
+          <button
+            key={eng.id}
+            type="button"
+            onClick={() => {
+              setActiveView(eng.id);
+              setMobileMenuOpen(false);
+            }}
+            className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-xs font-medium transition-colors whitespace-nowrap ${
+              active
+                ? 'bg-slate-800/80 text-emerald-400'
+                : 'text-slate-300 hover:bg-slate-800/40 hover:text-slate-100'
+            }`}
+          >
+            <span
+              className="shrink-0"
+              style={{ color: active ? '#34d399' : eng.accentColor || '#94a3b8' }}
+            >
+              <EngineIcon iconKey={eng.iconKey} className="h-4 w-4" />
+            </span>
+            <span className="truncate">{eng.shortLabel}</span>
           </button>
         );
       })}
@@ -489,7 +595,7 @@ export default function App() {
 
           <nav className="space-y-5">
             {renderSidebarLinks('command', 'Command')}
-            {renderSidebarLinks('engines', 'Revenue Engines')}
+            {renderSidebarEngines()}
             {renderSidebarLinks('deploy', 'Memory & Deploy')}
           </nav>
         </div>
@@ -555,7 +661,7 @@ export default function App() {
               </div>
               <nav className="space-y-5">
                 {renderSidebarLinks('command', 'Command')}
-                {renderSidebarLinks('engines', 'Revenue Engines')}
+                {renderSidebarEngines()}
                 {renderSidebarLinks('deploy', 'Memory & Deploy')}
               </nav>
             </div>
@@ -602,7 +708,7 @@ export default function App() {
                 ZeroRun Studio
               </button>
               <span aria-hidden="true">/</span>
-              <span className="text-slate-100 font-medium truncate">{currentNav.label}</span>
+              <span className="text-slate-100 font-medium truncate">{currentNavLabel}</span>
             </div>
           </div>
 
@@ -654,6 +760,12 @@ export default function App() {
                 setActiveView('playback-suite');
               }}
               onOpenCastingRoom={() => setActiveView('casting-room')}
+              onCreateEngine={() =>
+                setEngineModal({ open: true, mode: 'create', engine: null })
+              }
+              onEditEngine={(engine) =>
+                setEngineModal({ open: true, mode: 'edit', engine })
+              }
             />
           ) : activeView === 'scout' ? (
             <TrendScoutPanel
@@ -726,11 +838,27 @@ export default function App() {
               onOpenGates={() => setActiveView('social-gates')}
               onOpenGuardrails={() => setActiveView('overview')}
               onOpenCastingRoom={() => setActiveView('casting-room')}
+              onEditEngine={(engine) =>
+                setEngineModal({ open: true, mode: 'edit', engine })
+              }
             />
           )}
           </StudioErrorBoundary>
         </main>
       </div>
+
+      {/* Modular Revenue Engine Create / Edit Modal */}
+      <EngineEditorModal
+        open={engineModal.open}
+        mode={engineModal.mode}
+        initialEngine={engineModal.engine}
+        config={state.config}
+        onClose={() => setEngineModal((prev) => ({ ...prev, open: false }))}
+        onSaveEngine={handleSaveEngine}
+        onDeleteEngine={handleDeleteEngine}
+        onResetBuiltIn={handleResetBuiltInEngine}
+        onStateUpdate={handleStateUpdate}
+      />
     </div>
   );
 }

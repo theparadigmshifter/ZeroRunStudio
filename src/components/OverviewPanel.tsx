@@ -5,11 +5,20 @@ import {
   Check,
   CheckCircle2,
   Circle,
+  Pencil,
+  Plus,
   Save,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import type { EngineId, PipelineRun, StudioConfig, StudioState } from '../types.ts';
+import type {
+  PipelineRun,
+  RevenueEngineDefinition,
+  StudioConfig,
+  StudioState,
+} from '../types.ts';
+import { getAllStudioEngines } from '../lib/engineRegistry.ts';
+import { EngineIcon } from './EngineIcon.tsx';
 import { RevenueProjections } from './RevenueProjections.tsx';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
 import { StudioCrewRosterCard } from './StudioCrewRosterCard.tsx';
@@ -23,6 +32,8 @@ interface OverviewPanelProps {
   onStateUpdate: (nextState: StudioState) => void;
   onPlayRun?: (runId: string) => void;
   onOpenCastingRoom?: () => void;
+  onCreateEngine?: () => void;
+  onEditEngine?: (engine: RevenueEngineDefinition) => void;
 }
 
 const INFRA_LAYERS = [
@@ -58,52 +69,6 @@ const INFRA_LAYERS = [
   },
 ];
 
-const ENGINE_CARDS: Array<{
-  id: EngineId;
-  title: string;
-  niche: string;
-  monetization: string;
-  yieldNote: string;
-  summary: string;
-}> = [
-  {
-    id: 'satire-commentary',
-    title: '01. Satirical Gaming & Tech Commentary',
-    niche: 'r/GTA6 · r/gaming · r/nvidia',
-    monetization: 'YouTube Shorts · Amazon Associates · Waitlist',
-    yieldNote: 'Day-1 Affiliate Links',
-    summary:
-      'Path of least resistance: 3-agent writers room with Ruthless Critic (>= 8/10) quality gate, edge-tts pacing, and pinned affiliate comment.',
-  },
-  {
-    id: 'vintage-comic',
-    title: '02. Vintage Comic History & Science',
-    niche: 'r/todayilearned · Historical Rivalries',
-    monetization: 'Evergreen AdSense · Printful / Gumroad Posters',
-    yieldNote: 'High Evergreen RPM',
-    summary:
-      'Transforms bizarre historical conflicts and evolutionary facts into 6-panel 1890s halftone comic storyboards with pan/zoom directives.',
-  },
-  {
-    id: 'trend-jacking',
-    title: '03. Autonomous Trend-Jacking Bot',
-    niche: 'Hacker News · Breaking Tech Drama',
-    monetization: 'X & Threads · Beehiiv Boosts · Startup Funnel',
-    yieldNote: 'Paid Per Subscriber',
-    summary:
-      'Rapid writer plus anti-slop critic filter that discards generic takes and pairs sharp one-liners with a newsletter reply funnel.',
-  },
-  {
-    id: 'seo-directory',
-    title: '04. Programmatic SEO Comparison Directories',
-    niche: 'High-Intent Hardware & SaaS Queries',
-    monetization: 'Cloudflare Pages · Amazon & SaaS Referrals',
-    yieldNote: 'Passive Search Intent',
-    summary:
-      'Compiles spec matrices, pros/cons verdicts, and FAQs into Astro/Hugo-ready Markdown pages for passive search traffic.',
-  },
-];
-
 function computeTelemetry(runs: PipelineRun[]) {
   const today = new Date().toISOString().slice(0, 10);
   const runsToday = runs.filter(
@@ -125,7 +90,10 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
   onStateUpdate,
   onPlayRun,
   onOpenCastingRoom,
+  onCreateEngine,
+  onEditEngine,
 }) => {
+  const studioEngines = getAllStudioEngines(state.config);
   const [draftConfig, setDraftConfig] = useState<StudioConfig>(state.config);
   const [subredditsText, setSubredditsText] = useState(state.config.subreddits.join(', '));
   const [saving, setSaving] = useState(false);
@@ -282,10 +250,11 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
         ))}
       </div>
 
-      {/* Homepage Video & Project Library */}
+      {/* Homepage Video & Project Library (with Direct Inline Playback) */}
       <VideoLibrarySection
         runs={state.runs}
-        onPlayRun={(runId) => {
+        config={state.config}
+        onPlayRunInSuite={(runId) => {
           if (onPlayRun) {
             onPlayRun(runId);
           } else {
@@ -355,6 +324,7 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
 
       {/* Meet Your Studio Agent Crew (Core 12 + Hired Specialists) */}
       <StudioCrewRosterCard
+        config={state.config}
         hiredAgents={state.config.hiredAgents ?? []}
         onToggleHiredAgent={async (agentId) => {
           const next = (state.config.hiredAgents ?? []).map((a) =>
@@ -366,44 +336,96 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
         onOpenRoadmap={() => onSelectView('roadmap')}
       />
 
-      {/* Four Parallel Revenue Engines */}
+      {/* Modular Parallel Revenue Engines (Create / Edit / Run) */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-100">Four Parallel Revenue Engines</h2>
-          <span className="text-xs text-slate-400">Shared codebase · Swappable prompts</span>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-100">
+              Parallel Revenue Engines ({studioEngines.length})
+            </h2>
+            <p className="text-xs text-slate-400">
+              Modular studio desks · Create new niche teams or customize existing engines anytime
+            </p>
+          </div>
+          {onCreateEngine && (
+            <button
+              type="button"
+              onClick={onCreateEngine}
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Create New Engine</span>
+            </button>
+          )}
         </div>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {ENGINE_CARDS.map((card) => {
-            const runCount = state.runs.filter((r) => r.engineId === card.id).length;
+          {studioEngines.map((eng) => {
+            const runCount = state.runs.filter((r) => r.engineId === eng.id).length;
             return (
               <div
-                key={card.id}
+                key={eng.id}
                 className="flex flex-col justify-between rounded-lg border border-slate-800 bg-[#111827] p-5 transition-colors hover:border-slate-700"
               >
                 <div>
-                  <div className="flex items-start justify-between gap-4">
-                    <h3 className="text-base font-semibold text-slate-100">{card.title}</h3>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-800 bg-[#0A0E17]"
+                        style={{ color: eng.accentColor || '#10b981' }}
+                      >
+                        <EngineIcon iconKey={eng.iconKey} className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className="truncate text-base font-semibold text-slate-100">
+                          {eng.code}. {eng.name}
+                        </h3>
+                        <p className="truncate text-xs text-slate-400">
+                          {eng.niche}
+                        </p>
+                      </div>
+                    </div>
                     <span className="font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap shrink-0">
                       {runCount} runs
                     </span>
                   </div>
-                  <p className="mt-1 text-xs text-slate-400">
-                    {card.niche} <span aria-hidden="true">·</span> {card.monetization}
-                  </p>
-                  <p className="mt-3 text-sm leading-relaxed text-slate-300">{card.summary}</p>
+
+                  {eng.topicsCovered.length > 0 && (
+                    <p className="mt-2.5 font-mono text-[11px] text-slate-400">
+                      Topics: {eng.topicsCovered.join(' · ')}
+                    </p>
+                  )}
+
+                  <p className="mt-2 text-sm leading-relaxed text-slate-300">{eng.summary}</p>
+                  <p className="mt-2 text-[11px] text-slate-500">{eng.monetization}</p>
                 </div>
-                <div className="mt-4 flex items-center justify-between border-t border-slate-800/80 pt-3">
-                  <span className="font-mono text-xs text-emerald-400">
-                    $0/mo · {card.yieldNote}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onSelectView(card.id)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3">
+                  <span
+                    className="font-mono text-xs"
+                    style={{ color: eng.accentColor || '#34d399' }}
                   >
-                    <span>Open Studio</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
+                    $0/mo · {eng.yieldNote}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {onEditEngine && (
+                      <button
+                        type="button"
+                        onClick={() => onEditEngine(eng)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        <span>Edit</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onSelectView(eng.id)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <span>Open Studio</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               </div>
             );

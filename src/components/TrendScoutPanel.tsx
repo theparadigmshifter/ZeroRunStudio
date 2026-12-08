@@ -40,11 +40,12 @@ const VIBE_SEEDS = [
   'Retro Consoles & Emulation',
 ];
 
-const ENGINE_LABEL: Record<EngineId, string> = {
+const ENGINE_LABEL: Record<string, string> = {
   'satire-commentary': '01. Satire',
   'vintage-comic': '02. Comic',
   'trend-jacking': '03. Trend-Jack',
   'seo-directory': '04. SEO Guide',
+  'music-electronic-gear': '05. MUSIC',
 };
 
 export const TrendScoutPanel: React.FC<TrendScoutPanelProps> = ({
