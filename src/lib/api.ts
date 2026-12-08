@@ -794,3 +794,109 @@ export async function refreshAllRoadmapStatusesApi(): Promise<{
   mirrorStateLocally(json.state);
   return json;
 }
+
+export interface LoudnessMetrics {
+  lufs: number;
+  truePeakDb: number;
+}
+
+export interface AudioQcResponse {
+  qc: import('./narratecue/audioQc.ts').TakeQc;
+  loudness: LoudnessMetrics;
+  durationMs: number;
+}
+
+export async function analyzeAudioQcApi(wavBase64: string): Promise<AudioQcResponse> {
+  const resp = await fetch('/api/audio/qc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ wavBase64 }),
+  });
+  const json = (await resp.json()) as AudioQcResponse & { error?: string };
+  if (!resp.ok || !json.qc) {
+    throw new Error(json.error ?? `Audio QC failed (HTTP ${resp.status})`);
+  }
+  return json;
+}
+
+export interface MasteredAudioResponse {
+  mimeType: string;
+  audioBase64: string;
+  durationMs: number;
+  trimmedInMs: number;
+  trimmedOutMs: number;
+  beforeLoudness: LoudnessMetrics;
+  afterLoudness: LoudnessMetrics;
+  qc: import('./narratecue/audioQc.ts').TakeQc | null;
+  targetLufs: number;
+  musicBedApplied: boolean;
+}
+
+export async function masterVoiceoverAudioApi(params: {
+  wavBase64: string;
+  trim?: boolean;
+  stretchFactor?: number;
+  addMusicBed?: boolean;
+  targetLufs?: number;
+}): Promise<MasteredAudioResponse> {
+  const resp = await fetch('/api/audio/master', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await resp.json()) as MasteredAudioResponse & { error?: string };
+  if (!resp.ok || !json.audioBase64) {
+    throw new Error(json.error ?? `Broadcast mastering failed (HTTP ${resp.status})`);
+  }
+  return json;
+}
+
+export async function exportBroadcastZipApi(params: {
+  runId: string;
+  wavBase64?: string | null;
+  aspect?: '9:16' | '16:9';
+}): Promise<Blob> {
+  const resp = await fetch(`/api/runs/${encodeURIComponent(params.runId)}/export-zip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      wavBase64: params.wavBase64 || undefined,
+      aspect: params.aspect ?? '9:16',
+    }),
+  });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Broadcast ZIP export failed (HTTP ${resp.status})`);
+  }
+  return resp.blob();
+}
+
+export async function renderBroadcastMp4Api(params: {
+  runId: string;
+  wavBase64?: string | null;
+  aspect?: '9:16' | '16:9';
+  addMusicBed?: boolean;
+  masterAudio?: boolean;
+}): Promise<{ blob: Blob; durationMs: number; loudnessLufs: number | null; audioMastered: boolean }> {
+  const resp = await fetch(`/api/runs/${encodeURIComponent(params.runId)}/render-mp4`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      wavBase64: params.wavBase64 || undefined,
+      aspect: params.aspect ?? '9:16',
+      addMusicBed: params.addMusicBed ?? true,
+      masterAudio: params.masterAudio ?? true,
+    }),
+  });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Broadcast MP4 render failed (HTTP ${resp.status})`);
+  }
+  const durationMs = Number(resp.headers.get('X-ZeroRun-Duration-Ms') ?? '0') || 0;
+  const rawLufs = resp.headers.get('X-ZeroRun-Loudness-Lufs');
+  const loudnessLufs = rawLufs !== null && Number.isFinite(Number(rawLufs)) ? Number(rawLufs) : null;
+  const audioMastered = resp.headers.get('X-ZeroRun-Audio-Mastered') === '1';
+  const blob = await resp.blob();
+  return { blob, durationMs, loudnessLufs, audioMastered };
+}
+

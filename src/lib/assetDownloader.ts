@@ -1,16 +1,37 @@
 import JSZip from 'jszip';
 import type { CaptionSegment, ComicPanel, PipelineRun, StudioConfig } from '../types.ts';
 import { resolveStudioEngine } from './engineRegistry.ts';
-import { synthesizeVoiceoverApi } from './api.ts';
+import {
+  exportBroadcastZipApi,
+  renderBroadcastMp4Api,
+  synthesizeVoiceoverApi,
+} from './api.ts';
+import {
+  buildBroadcastAss,
+  buildShapedSubtitlesFromScript,
+  buildSubtitleSrt,
+  buildSubtitleVtt,
+  NETFLIX_EN,
+  SHORTS_MOBILE,
+} from './narratecue/subtitles.ts';
 
 export type AssetDownloadMode =
   | 'full-package'
+  | 'broadcast-mp4'
+  | 'broadcast-zip'
   | 'video-only'
   | 'audio-only'
   | 'accompanying-zip'
   | 'script-only'
   | 'captions-srt'
+  | 'captions-ass'
   | 'poster-svg';
+
+export interface AssetDownloadOptions {
+  wavBase64?: string | null;
+  aspect?: '9:16' | '16:9';
+  addMusicBed?: boolean;
+}
 
 export interface AssetDownloadProgress {
   label: string;
@@ -175,7 +196,17 @@ export function extractRunTextAssets(
   };
 }
 
-function buildSrtString(segments: CaptionSegment[]): string {
+function buildSrtString(segments: CaptionSegment[], scriptText?: string): string {
+  if (scriptText?.trim()) {
+    const shaped = buildShapedSubtitlesFromScript({
+      scriptText,
+      segments,
+      profile: NETFLIX_EN,
+    });
+    if (shaped.subtitles.length > 0) {
+      return buildSubtitleSrt(shaped.subtitles);
+    }
+  }
   return segments
     .map(
       (seg, i) =>
@@ -549,8 +580,30 @@ function populateAccompanyingFiles(zip: JSZip, run: PipelineRun, config: StudioC
     )
   );
 
-  if (meta.segments.length > 0) {
-    zip.file('captions.srt', buildSrtString(meta.segments));
+  if (meta.segments.length > 0 || meta.scriptText.trim()) {
+    const netflix = buildShapedSubtitlesFromScript({
+      scriptText: meta.scriptText,
+      segments: meta.segments,
+      profile: NETFLIX_EN,
+    });
+    const shorts = buildShapedSubtitlesFromScript({
+      scriptText: meta.scriptText,
+      segments: meta.segments,
+      profile: SHORTS_MOBILE,
+    });
+    zip.file('captions.srt', buildSrtString(meta.segments, meta.scriptText));
+    zip.file('captions.vtt', buildSubtitleVtt(netflix.subtitles));
+    zip.file(
+      'captions-9x16.ass',
+      buildBroadcastAss({
+        subtitles: shorts.subtitles,
+        title: meta.title,
+        subtitleTag: `${run.sourceCommunity} · ${meta.engineLabel}`,
+        durationMs: shorts.durationMs,
+        aspect: '9:16',
+        accentHex: meta.accentColor,
+      })
+    );
   }
   if (meta.markdownContent) {
     zip.file('article.md', meta.markdownContent);
@@ -574,10 +627,36 @@ export async function downloadProjectAsset(
   run: PipelineRun,
   config: StudioConfig,
   mode: AssetDownloadMode,
-  onProgress?: (p: AssetDownloadProgress) => void
+  onProgress?: (p: AssetDownloadProgress) => void,
+  options?: AssetDownloadOptions
 ): Promise<void> {
   const meta = extractRunTextAssets(run, config);
   const slug = slugifyFilename(meta.title);
+  const aspect = options?.aspect ?? '9:16';
+
+  if (mode === 'broadcast-mp4') {
+    onProgress?.({ label: 'Rendering Broadcast MP4 (FFmpeg + ASS)' });
+    const res = await renderBroadcastMp4Api({
+      runId: run.id,
+      wavBase64: options?.wavBase64,
+      aspect,
+      addMusicBed: options?.addMusicBed ?? true,
+      masterAudio: true,
+    });
+    triggerBlobDownload(res.blob, `zerorun-${slug}-${aspect.replace(':', 'x')}.mp4`);
+    return;
+  }
+
+  if (mode === 'broadcast-zip') {
+    onProgress?.({ label: 'Building Native Broadcast ZIP' });
+    const blob = await exportBroadcastZipApi({
+      runId: run.id,
+      wavBase64: options?.wavBase64,
+      aspect,
+    });
+    triggerBlobDownload(blob, `zerorun-${slug}-broadcast-pack.zip`);
+    return;
+  }
 
   if (mode === 'script-only') {
     const isMd = run.artifact.kind === 'seo-directory';
@@ -589,13 +668,35 @@ export async function downloadProjectAsset(
   }
 
   if (mode === 'captions-srt') {
-    if (meta.segments.length === 0) {
+    if (meta.segments.length === 0 && !meta.scriptText.trim()) {
       throw new Error('No timed captions available for this project.');
     }
-    const blob = new Blob([buildSrtString(meta.segments)], {
+    const blob = new Blob([buildSrtString(meta.segments, meta.scriptText)], {
       type: 'text/plain;charset=utf-8',
     });
-    triggerBlobDownload(blob, `zerorun-${slug}-captions.srt`);
+    triggerBlobDownload(blob, `zerorun-${slug}-netflix.srt`);
+    return;
+  }
+
+  if (mode === 'captions-ass') {
+    if (meta.segments.length === 0 && !meta.scriptText.trim()) {
+      throw new Error('No timed captions available for this project.');
+    }
+    const shaped = buildShapedSubtitlesFromScript({
+      scriptText: meta.scriptText,
+      segments: meta.segments,
+      profile: aspect === '9:16' ? SHORTS_MOBILE : NETFLIX_EN,
+    });
+    const ass = buildBroadcastAss({
+      subtitles: shaped.subtitles,
+      title: meta.title,
+      subtitleTag: `${run.sourceCommunity} · ${meta.engineLabel}`,
+      durationMs: shaped.durationMs,
+      aspect,
+      accentHex: meta.accentColor,
+    });
+    const blob = new Blob([ass], { type: 'text/plain;charset=utf-8' });
+    triggerBlobDownload(blob, `zerorun-${slug}-${aspect.replace(':', 'x')}.ass`);
     return;
   }
 

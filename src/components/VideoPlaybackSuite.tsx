@@ -7,6 +7,7 @@ import {
   Download,
   FileText,
   Film,
+  Loader2,
   Maximize2,
   Pause,
   Play,
@@ -34,7 +35,12 @@ import type {
 } from '../types.ts';
 import { getEffectiveReviewStatus } from '../lib/deliveryValidation.ts';
 import { resolveStudioEngine } from '../lib/engineRegistry.ts';
-import { updateRunLifecycleApi } from '../lib/api.ts';
+import { renderBroadcastMp4Api, updateRunLifecycleApi } from '../lib/api.ts';
+import {
+  buildShapedSubtitlesFromScript,
+  buildSubtitleSrt,
+  NETFLIX_EN,
+} from '../lib/narratecue/subtitles.ts';
 import type { GeminiVoiceName, VoiceoverTierId } from '../lib/voiceoverCatalog.ts';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
 import { RunReviewGateCard } from './RunReviewGateCard.tsx';
@@ -429,7 +435,10 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
   const [voTier, setVoTier] = useState<VoiceoverTierId>('gemini-flash-lite-tts');
   const [voPersona, setVoPersona] = useState<GeminiVoiceName>('Charon');
   const [studioAudioUrl, setStudioAudioUrl] = useState<string | null>(null);
+  const [studioAudioBase64, setStudioAudioBase64] = useState<string | null>(null);
   const [studioAudioLabel, setStudioAudioLabel] = useState<string>('Browser Free Preview');
+  const [renderingMp4, setRenderingMp4] = useState(false);
+  const [mp4SuccessNote, setMp4SuccessNote] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const studioAudioElRef = useRef<HTMLAudioElement | null>(null);
@@ -964,22 +973,62 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
   };
 
   const handleDownloadSrt = () => {
-    if (!timelineData.segments.length || !activeRun) return;
-    const srtBody = timelineData.segments
-      .map(
-        (seg, i) =>
-          `${i + 1}\n${formatSrtTime(seg.startSec)} --> ${formatSrtTime(seg.endSec)}\n${seg.word}\n`
-      )
-      .join('\n');
+    if ((!timelineData.segments.length && !timelineData.scriptText.trim()) || !activeRun) return;
+    const shaped = buildShapedSubtitlesFromScript({
+      scriptText: timelineData.scriptText,
+      segments: timelineData.segments,
+      durationMs: Math.round(timelineData.duration * 1000),
+      profile: NETFLIX_EN,
+    });
+    const srtBody =
+      shaped.subtitles.length > 0
+        ? buildSubtitleSrt(shaped.subtitles)
+        : timelineData.segments
+            .map(
+              (seg, i) =>
+                `${i + 1}\n${formatSrtTime(seg.startSec)} --> ${formatSrtTime(seg.endSec)}\n${seg.word}\n`
+            )
+            .join('\n');
     const blob = new Blob([srtBody], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `zerorun-${activeRun.topicHash}.srt`;
+    a.download = `zerorun-${activeRun.topicHash}-netflix.srt`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  };
+
+  const handleRenderBroadcastMp4 = async () => {
+    if (!activeRun || renderingMp4) return;
+    setRenderingMp4(true);
+    setExportError(null);
+    setMp4SuccessNote(null);
+    try {
+      const res = await renderBroadcastMp4Api({
+        runId: activeRun.id,
+        wavBase64: studioAudioBase64,
+        aspect,
+        addMusicBed: true,
+        masterAudio: true,
+      });
+      const url = URL.createObjectURL(res.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `zerorun-${activeRun.engineId}-${activeRun.topicHash}-${aspect.replace(':', 'x')}.mp4`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      const durStr = res.durationMs ? `${(res.durationMs / 1000).toFixed(1)}s` : '';
+      const lufsStr = res.loudnessLufs !== null ? ` · ${res.loudnessLufs} LUFS` : '';
+      setMp4SuccessNote(`Exported H.264 MP4 (${aspect}${durStr ? ` · ${durStr}` : ''}${lufsStr})`);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Broadcast MP4 render failed.');
+    } finally {
+      setRenderingMp4(false);
+    }
   };
 
   const handleExportWebm = async () => {
@@ -1068,7 +1117,7 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
           </h2>
           <p className="mx-auto mt-1 max-w-md text-xs text-slate-400">
             Run Engine 01 (Satire Commentary) or Engine 02 (Vintage Comic) to inspect synchronized
-            voiceover, kinetic captions, storyboard pan/zoom, and export `.webm` drafts here.
+            voiceover, kinetic captions, -14 LUFS broadcast mastering, and export H.264 MP4 or WebM cuts here.
           </p>
           {onGoToEngine && (
             <div className="mt-4 flex flex-wrap justify-center gap-2.5">
@@ -1341,9 +1390,29 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
                   run={activeRun}
                   config={config}
                   align="left"
+                  wavBase64={studioAudioBase64}
+                  aspect={aspect}
                   onError={(msg) => setExportError(msg)}
                 />
               )}
+              <button
+                type="button"
+                disabled={renderingMp4 || !activeRun}
+                onClick={() => void handleRenderBroadcastMp4()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {renderingMp4 ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Rendering MP4...</span>
+                  </>
+                ) : (
+                  <>
+                    <Film className="h-3.5 w-3.5" />
+                    <span>Export Broadcast .mp4</span>
+                  </>
+                )}
+              </button>
               <button
                 type="button"
                 disabled={exportProgress !== null}
@@ -1353,13 +1422,14 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
                 <Download className="h-3.5 w-3.5" />
                 <span>
                   {exportProgress !== null
-                    ? `Recording Cut (${exportProgress}%)...`
-                    : 'Quick Record .webm'}
+                    ? `Recording (${exportProgress}%)...`
+                    : 'Canvas .webm'}
                 </span>
               </button>
               <button
                 type="button"
                 onClick={handleDownloadSrt}
+                title="Download Netflix-spec shaped SRT captions"
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 whitespace-nowrap shrink-0"
               >
                 <FileText className="h-3.5 w-3.5" />
@@ -1406,6 +1476,9 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
               </div>
             )}
 
+            {mp4SuccessNote && (
+              <span className="font-mono text-[11px] text-emerald-400">{mp4SuccessNote}</span>
+            )}
             {exportError && <span className="text-xs text-red-400">{exportError}</span>}
           </div>
         </div>
@@ -1421,8 +1494,9 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
               selectedVoice={voPersona}
               onTierChange={setVoTier}
               onVoiceChange={setVoPersona}
-              onStudioAudioReady={(url, label) => {
+              onStudioAudioReady={(url, label, wavBase64) => {
                 setStudioAudioUrl(url);
+                setStudioAudioBase64(wavBase64 ?? null);
                 setStudioAudioLabel(label);
               }}
               compact
