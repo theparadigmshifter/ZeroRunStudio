@@ -2969,6 +2969,8 @@ Rules:
     `- Prior Progress Estimate: ${typeof item.progressPercent === 'number' ? `${item.progressPercent}%` : 'unset'}`,
     `- Prior Duration Estimate: ${item.estimatedDuration || 'unset'}`,
     `- Prior Token Estimate: ${typeof item.estimatedTokens === 'number' ? item.estimatedTokens : 'unset'}`,
+    `- Delegated Agents: ${item.assignedAgents && item.assignedAgents.length > 0 ? item.assignedAgents.join(', ') : 'Solo / Unassigned'}`,
+    `- Turnaround Speed Mode: ${item.turnaroundMode ?? 'standard'}`,
     ``,
     `Live ZeroRun Studio Workspace Snapshot:`,
     workspaceSnapshot,

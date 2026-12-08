@@ -15,10 +15,13 @@ import {
   Plus,
   Timer,
   Trash2,
+  UserPlus,
   Users,
+  Zap,
 } from 'lucide-react';
 import type { AiUsageEntry, RoadmapItem, StudioConfig, StudioState } from '../types.ts';
 import { requestRoadmapItemStatusApi } from '../lib/api.ts';
+import { AGENT_CREW } from '../lib/agentCrew.ts';
 import { FieldIdeaButton } from './FieldIdeaButton.tsx';
 import { VideoChainBlueprint } from './VideoChainBlueprint.tsx';
 
@@ -29,6 +32,44 @@ interface RoadmapPanelProps {
   onStateUpdate?: (nextState: StudioState) => void;
   onOpenCastingRoom?: () => void;
 }
+
+type TurnaroundMode = 'standard' | 'turbo' | 'blitz';
+
+interface TurnaroundPreset {
+  id: TurnaroundMode;
+  label: string;
+  badge: string;
+  speedFactor: number;
+  tokenMultiplier: number;
+  tagline: string;
+}
+
+const TURNAROUND_PRESETS: TurnaroundPreset[] = [
+  {
+    id: 'standard',
+    label: 'Standard',
+    badge: '1× tokens',
+    speedFactor: 1,
+    tokenMultiplier: 1,
+    tagline: 'Normal cadence · base token budget',
+  },
+  {
+    id: 'turbo',
+    label: 'Turbo Boost',
+    badge: '1.8× tokens · ~2× faster',
+    speedFactor: 1.9,
+    tokenMultiplier: 1.8,
+    tagline: 'Extra reasoning & parallel passes',
+  },
+  {
+    id: 'blitz',
+    label: 'Blitz Sprint',
+    badge: '2.8× tokens · ~3× faster',
+    speedFactor: 3.0,
+    tokenMultiplier: 2.8,
+    tagline: 'Max token overdrive for fastest ship',
+  },
+];
 
 const PHASES: RoadmapItem['phase'][] = [
   'Phase 0 · Top Priority · Video Instead of Slides',
@@ -76,6 +117,84 @@ function formatRelativeChecked(iso?: string): string {
   return `${Math.floor(diffHr / 24)}d ago`;
 }
 
+function computeBoostedMetrics(
+  baseDuration: string,
+  baseTokens: number,
+  mode: TurnaroundMode,
+  delegatedCount: number
+): {
+  effectiveDuration: string;
+  effectiveTokens: number;
+  speedFactor: number;
+  isAccelerated: boolean;
+} {
+  const preset = TURNAROUND_PRESETS.find((p) => p.id === mode) ?? TURNAROUND_PRESETS[0];
+  const clampedAgents = Math.max(0, Math.min(4, delegatedCount));
+  const agentSpeedBoost = 1 + clampedAgents * 0.25;
+  const agentTokenFactor = 1 + clampedAgents * 0.18;
+  const totalSpeed = preset.speedFactor * agentSpeedBoost;
+  const effectiveTokens = Math.round(baseTokens * preset.tokenMultiplier * agentTokenFactor);
+  const isAccelerated = totalSpeed > 1.05;
+
+  if (!isAccelerated || baseDuration.toLowerCase() === 'shipped') {
+    return {
+      effectiveDuration: baseDuration,
+      effectiveTokens,
+      speedFactor: totalSpeed,
+      isAccelerated: false,
+    };
+  }
+
+  // Parse durations like "3–4 days", "1-2 days", "4–6 hrs", "1 day", "45 min"
+  const normalized = baseDuration.toLowerCase().replace(/–|—/g, '-');
+  const rangeMatch = normalized.match(/(\d+(?:\.\d+)?)\s*(?:-\s*(\d+(?:\.\d+)?))?\s*(min|mins|minute|minutes|hr|hrs|hour|hours|day|days)/);
+  if (!rangeMatch) {
+    return {
+      effectiveDuration: `${baseDuration} (${totalSpeed.toFixed(1)}× faster)`,
+      effectiveTokens,
+      speedFactor: totalSpeed,
+      isAccelerated: true,
+    };
+  }
+
+  const lowRaw = Number(rangeMatch[1]);
+  const highRaw = rangeMatch[2] ? Number(rangeMatch[2]) : lowRaw;
+  const unit = rangeMatch[3];
+  const unitToHours = unit.startsWith('day') ? 8 : unit.startsWith('hr') || unit.startsWith('hour') ? 1 : 1 / 60;
+
+  const lowHours = (lowRaw * unitToHours) / totalSpeed;
+  const highHours = (highRaw * unitToHours) / totalSpeed;
+
+  const formatHoursRange = (loH: number, hiH: number): string => {
+    if (hiH < 1) {
+      const loM = Math.max(10, Math.round((loH * 60) / 5) * 5);
+      const hiM = Math.max(loM, Math.round((hiH * 60) / 5) * 5);
+      return loM === hiM ? `~${loM} min` : `~${loM}–${hiM} min`;
+    }
+    if (hiH < 8) {
+      const lo = Math.max(0.5, Math.round(loH * 2) / 2);
+      const hi = Math.max(lo, Math.round(hiH * 2) / 2);
+      const loStr = Number.isInteger(lo) ? String(lo) : lo.toFixed(1);
+      const hiStr = Number.isInteger(hi) ? String(hi) : hi.toFixed(1);
+      return loStr === hiStr ? `~${loStr} hrs` : `~${loStr}–${hiStr} hrs`;
+    }
+    const loD = Math.max(0.5, Math.round((loH / 8) * 2) / 2);
+    const hiD = Math.max(loD, Math.round((hiH / 8) * 2) / 2);
+    const loStr = Number.isInteger(loD) ? String(loD) : loD.toFixed(1);
+    const hiStr = Number.isInteger(hiD) ? String(hiD) : hiD.toFixed(1);
+    return loStr === hiStr
+      ? `~${loStr} ${loD === 1 ? 'day' : 'days'}`
+      : `~${loStr}–${hiStr} days`;
+  };
+
+  return {
+    effectiveDuration: formatHoursRange(lowHours, highHours),
+    effectiveTokens,
+    speedFactor: totalSpeed,
+    isAccelerated: true,
+  };
+}
+
 export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   config,
   aiUsageLog = [],
@@ -97,7 +216,36 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [expandedReportIds, setExpandedReportIds] = useState<Record<string, boolean>>({});
+  const [expandedDelegateIds, setExpandedDelegateIds] = useState<Record<string, boolean>>({});
   const [statusErrors, setStatusErrors] = useState<Record<string, string>>({});
+
+  // Build unified studio roster for delegation (Hired Specialists first + Core Studio Crew)
+  const delegatableAgents = useMemo(() => {
+    const hired = (config.hiredAgents ?? []).map((a) => ({
+      id: a.id,
+      name: a.firstName,
+      role: a.title,
+      accentHex: a.avatar?.accentHex ?? '#10b981',
+      isHired: true,
+    }));
+    const core = AGENT_CREW.map((a) => ({
+      id: a.id,
+      name: a.firstName,
+      role: a.title,
+      accentHex: a.accentHex,
+      isHired: false,
+    }));
+    return [...hired, ...core];
+  }, [config.hiredAgents]);
+
+  const agentLookup = useMemo(() => {
+    const map = new Map<string, (typeof delegatableAgents)[number]>();
+    for (const ag of delegatableAgents) {
+      map.set(ag.id, ag);
+      map.set(ag.name.toLowerCase(), ag);
+    }
+    return map;
+  }, [delegatableAgents]);
 
   const doNowItems = useMemo(() => items.filter((i) => i.status === 'do_now'), [items]);
   const doneCount = items.filter((i) => i.status === 'done').length;
@@ -125,7 +273,16 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const activeQueueTokens = useMemo(() => {
     return items
       .filter((i) => i.status === 'do_now' || i.status === 'in_progress')
-      .reduce((sum, item) => sum + (Number(item.estimatedTokens) || 0), 0);
+      .reduce((sum, item) => {
+        const baseTok = typeof item.estimatedTokens === 'number' ? item.estimatedTokens : 35000;
+        const { effectiveTokens } = computeBoostedMetrics(
+          item.estimatedDuration ?? '2–4 hrs',
+          baseTok,
+          item.turnaroundMode ?? 'standard',
+          item.assignedAgents?.length ?? 0
+        );
+        return sum + effectiveTokens;
+      }, 0);
   }, [items]);
 
   const activeQueueFitsBalance = activeQueueTokens <= tokensRemainingToday;
@@ -170,6 +327,28 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
 
   const handleTogglePark = async (item: RoadmapItem) => {
     await handleSetStatus(item.id, item.status === 'parked' ? 'planned' : 'parked');
+  };
+
+  const handleSetTurnaroundMode = async (id: string, mode: TurnaroundMode) => {
+    const nextItems = items.map((item) =>
+      item.id === id ? { ...item, turnaroundMode: mode } : item
+    );
+    await persistOrder(nextItems, id);
+  };
+
+  const handleToggleAssignedAgent = async (itemId: string, agentId: string) => {
+    const nextItems = items.map((item) => {
+      if (item.id !== itemId) return item;
+      const current = item.assignedAgents ?? [];
+      const exists = current.includes(agentId);
+      const nextAgents = exists
+        ? current.filter((a) => a !== agentId)
+        : current.length < 4
+          ? [...current, agentId]
+          : current;
+      return { ...item, assignedAgents: nextAgents };
+    });
+    await persistOrder(nextItems, itemId);
   };
 
   const handleRequestStatus = async (item: RoadmapItem) => {
@@ -251,6 +430,8 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
           Number.isFinite(parsedTokens) && parsedTokens > 0
             ? Math.min(5_000_000, Math.round(parsedTokens))
             : 35000,
+        turnaroundMode: 'standard',
+        assignedAgents: [],
       };
       await persistOrder([...items, created]);
       setNewTitle('');
@@ -291,12 +472,19 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     const isBusy = mutatingId === item.id;
     const isChecking = checkingId === item.id;
 
-    const estDuration = item.estimatedDuration ?? (isDone ? 'Shipped' : '2–4 hrs');
-    const estTokens = typeof item.estimatedTokens === 'number' ? item.estimatedTokens : isDone ? 0 : 35000;
-    const fitsBalance = estTokens <= tokensRemainingToday;
+    const baseDuration = item.estimatedDuration ?? (isDone ? 'Shipped' : '2–4 hrs');
+    const baseTokens =
+      typeof item.estimatedTokens === 'number' ? item.estimatedTokens : isDone ? 0 : 35000;
+    const turnaroundMode: TurnaroundMode = item.turnaroundMode ?? 'standard';
+    const assignedAgents = item.assignedAgents ?? [];
+
+    const { effectiveDuration, effectiveTokens, speedFactor, isAccelerated } =
+      computeBoostedMetrics(baseDuration, baseTokens, turnaroundMode, assignedAgents.length);
+
+    const fitsBalance = effectiveTokens <= tokensRemainingToday;
     const pctOfDailyBalance =
-      dailyTokenLimit > 0 && estTokens > 0
-        ? Math.min(999, Math.round((estTokens / dailyTokenLimit) * 100))
+      dailyTokenLimit > 0 && effectiveTokens > 0
+        ? Math.min(999, Math.round((effectiveTokens / dailyTokenLimit) * 100))
         : 0;
 
     const showProgressBar =
@@ -311,7 +499,15 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         (item.statusRemaining && item.statusRemaining.length > 0)
     );
     const isReportExpanded = Boolean(expandedReportIds[item.id]);
+    const isDelegateExpanded = Boolean(expandedDelegateIds[item.id]);
     const rowError = statusErrors[item.id];
+
+    const resolvedAgentNames = assignedAgents.map((id) => {
+      const found = agentLookup.get(id) ?? agentLookup.get(id.toLowerCase());
+      return found ? found.name : id;
+    });
+
+    const hasDelegationOrBoost = assignedAgents.length > 0 || turnaroundMode !== 'standard';
 
     return (
       <div
@@ -379,23 +575,31 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
 
               <p className="text-xs leading-relaxed text-slate-400">{item.detail}</p>
 
-              {/* Stack + Estimated Duration & Token Cost/Balance Strip */}
+              {/* Stack + Estimated Duration + Token Cost/Balance + Delegated Crew Strip */}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-[11px] text-slate-500">
                 <span>{item.railOrStack}</span>
                 <span className="text-slate-700">·</span>
                 <span className="inline-flex items-center gap-1 text-slate-300">
                   <Timer className="h-3 w-3 text-slate-400" />
-                  <span>Est. {estDuration}</span>
+                  <span>
+                    Est.{' '}
+                    <strong className={isAccelerated ? 'text-cyan-300 font-semibold' : 'font-normal'}>
+                      {effectiveDuration}
+                    </strong>
+                    {isAccelerated && (
+                      <span className="ml-1.5 text-slate-500 line-through">{baseDuration}</span>
+                    )}
+                  </span>
                 </span>
                 <span className="inline-flex items-center gap-1 text-slate-300 tabular-nums">
                   <Coins className="h-3 w-3 text-amber-400/80" />
                   <span>
-                    {isDone && estTokens === 0
+                    {isDone && effectiveTokens === 0
                       ? '0 tokens (done)'
-                      : `~${formatCompactTokens(estTokens)} tokens`}
+                      : `~${formatCompactTokens(effectiveTokens)} tokens`}
                   </span>
                 </span>
-                {!isDone && estTokens > 0 && (
+                {!isDone && effectiveTokens > 0 && (
                   <span
                     className={`tabular-nums ${
                       fitsBalance ? 'text-emerald-400/90' : 'text-amber-400'
@@ -404,11 +608,159 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                     {fitsBalance
                       ? `Fits balance (${pctOfDailyBalance}% of daily cap · $0.00 Free Tier)`
                       : `Exceeds today's balance by +${formatCompactTokens(
-                          estTokens - tokensRemainingToday
+                          effectiveTokens - tokensRemainingToday
                         )}`}
                   </span>
                 )}
+                {resolvedAgentNames.length > 0 && (
+                  <span className="inline-flex items-center gap-1 text-violet-300">
+                    <Users className="h-3 w-3" />
+                    <span>Delegated: {resolvedAgentNames.join(', ')}</span>
+                  </span>
+                )}
+                {turnaroundMode !== 'standard' && (
+                  <span className="inline-flex items-center gap-1 text-cyan-300">
+                    <Zap className="h-3 w-3" />
+                    <span>
+                      {turnaroundMode === 'blitz' ? 'Blitz' : 'Turbo'} ({speedFactor.toFixed(1)}× speed)
+                    </span>
+                  </span>
+                )}
               </div>
+
+              {/* Delegation & Token Boost Control Drawer */}
+              {isDelegateExpanded && !isDone && (
+                <div className="mt-2 rounded-md border border-violet-500/35 bg-[#0A0E17] p-3.5 text-xs space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Zap className="h-3.5 w-3.5 text-cyan-400" />
+                      <span className="font-semibold text-slate-100">
+                        Delegate &amp; Token Boost Turnaround
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 font-mono text-[11px]">
+                      <span className="text-slate-400">
+                        Result:{' '}
+                        <span className="text-cyan-300 font-semibold">{effectiveDuration}</span> ·{' '}
+                        <span className="text-amber-300">
+                          ~{formatCompactTokens(effectiveTokens)} tokens
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedDelegateIds((prev) => ({ ...prev, [item.id]: false }))
+                        }
+                        className="rounded border border-slate-700 px-2 py-0.5 text-[11px] text-slate-300 hover:border-slate-500 hover:text-white"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Speed / Token Spend Multiplier */}
+                  <div className="space-y-1.5">
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                      Spend More Tokens for Faster Turnaround
+                    </p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      {TURNAROUND_PRESETS.map((preset) => {
+                        const active = turnaroundMode === preset.id;
+                        const preview = computeBoostedMetrics(
+                          baseDuration,
+                          baseTokens,
+                          preset.id,
+                          assignedAgents.length
+                        );
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleSetTurnaroundMode(item.id, preset.id)}
+                            className={`rounded-md border p-2.5 text-left transition-colors ${
+                              active
+                                ? preset.id === 'blitz'
+                                  ? 'border-cyan-400/80 bg-cyan-500/15'
+                                  : preset.id === 'turbo'
+                                    ? 'border-amber-400/80 bg-amber-500/15'
+                                    : 'border-emerald-500/60 bg-emerald-500/10'
+                                : 'border-slate-800 bg-[#111827] hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-semibold text-slate-100">{preset.label}</span>
+                              <span className="font-mono text-[10px] text-cyan-300">
+                                {preview.effectiveDuration}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 font-mono text-[10px] text-amber-300/90">
+                              {preset.badge} · ~{formatCompactTokens(preview.effectiveTokens)}
+                            </p>
+                            <p className="mt-1 text-[11px] text-slate-400">{preset.tagline}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Delegate to Studio Agents */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                        Delegate to Other Studio Agents ({assignedAgents.length}/4 · +25% speed / +18% tokens each)
+                      </p>
+                      {assignedAgents.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            const nextItems = items.map((i) =>
+                              i.id === item.id ? { ...i, assignedAgents: [] } : i
+                            );
+                            await persistOrder(nextItems, item.id);
+                          }}
+                          className="text-[11px] text-slate-400 hover:text-slate-200"
+                        >
+                          Clear crew
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {delegatableAgents.map((agent) => {
+                        const selected = assignedAgents.includes(agent.id);
+                        const atLimit = !selected && assignedAgents.length >= 4;
+                        return (
+                          <button
+                            key={agent.id}
+                            type="button"
+                            disabled={isBusy || atLimit}
+                            onClick={() => void handleToggleAssignedAgent(item.id, agent.id)}
+                            title={`${agent.name} — ${agent.role}`}
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors disabled:opacity-40 ${
+                              selected
+                                ? 'border-violet-400/80 bg-violet-500/20 text-violet-100 font-medium'
+                                : 'border-slate-800 bg-[#111827] text-slate-300 hover:border-slate-600'
+                            }`}
+                          >
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{ backgroundColor: agent.accentHex }}
+                            />
+                            <span>{agent.name}</span>
+                            <span className="text-[10px] text-slate-400">
+                              · {agent.role.split('&')[0].trim().slice(0, 18)}
+                            </span>
+                            {agent.isHired && (
+                              <span className="font-mono text-[9px] text-emerald-400">HIRED</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Progress Bar for In-Progress (and checked Do Now) items */}
               {showProgressBar && (
@@ -529,6 +881,43 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
               >
                 <Users className="h-3.5 w-3.5" />
                 <span>Interview Room</span>
+              </button>
+            )}
+
+            {/* Delegate & Token Boost Button */}
+            {!isDone && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() =>
+                  setExpandedDelegateIds((prev) => ({
+                    ...prev,
+                    [item.id]: !prev[item.id],
+                  }))
+                }
+                title="Delegate to studio agents or spend more tokens for faster turnaround"
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  hasDelegationOrBoost || isDelegateExpanded
+                    ? 'border-violet-400/70 bg-violet-500/20 text-violet-200'
+                    : 'border-slate-700 bg-[#0A0E17] text-slate-300 hover:border-violet-500/60 hover:text-violet-200'
+                }`}
+              >
+                {turnaroundMode !== 'standard' ? (
+                  <Zap className="h-3 w-3 text-cyan-300" />
+                ) : (
+                  <UserPlus className="h-3 w-3" />
+                )}
+                <span>
+                  {assignedAgents.length > 0 && turnaroundMode !== 'standard'
+                    ? `${assignedAgents.length} Crew · ${turnaroundMode === 'blitz' ? 'Blitz' : 'Turbo'}`
+                    : assignedAgents.length > 0
+                      ? `${assignedAgents.length} Delegated`
+                      : turnaroundMode !== 'standard'
+                        ? turnaroundMode === 'blitz'
+                          ? 'Blitz 2.8×'
+                          : 'Turbo 1.8×'
+                        : 'Delegate / Boost'}
+                </span>
               </button>
             )}
 
@@ -731,7 +1120,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
           ))}
         </div>
         <span className="text-xs text-slate-400">
-          Use ↑/↓ to reorder, Do Now to pin, or Request Status on active items
+          Delegate to crew or boost tokens on any task to accelerate turnaround
         </span>
       </div>
 

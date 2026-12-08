@@ -515,6 +515,16 @@
         "estimatedTokens": {
           "type": "integer"
         },
+        "assignedAgents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "turnaroundMode": {
+          "type": "string",
+          "enum": ["standard", "turbo", "blitz"]
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

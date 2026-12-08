@@ -128,6 +128,8 @@ export interface RoadmapItem {
   statusCheckedAt?: string;
   estimatedDuration?: string;
   estimatedTokens?: number;
+  assignedAgents?: string[];
+  turnaroundMode?: 'standard' | 'turbo' | 'blitz';
 }
 
 export type QualityTier = 'draft' | 'standard' | 'cinema';

@@ -401,6 +401,19 @@ function buildRoadmapMutableFields(item: RoadmapItem) {
   if (typeof item.estimatedTokens === 'number' && Number.isFinite(item.estimatedTokens)) {
     fields.estimatedTokens = clampInt(item.estimatedTokens, 0, 5000000, 0);
   }
+  if (Array.isArray(item.assignedAgents)) {
+    fields.assignedAgents = item.assignedAgents
+      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      .slice(0, 6)
+      .map((s) => s.trim().slice(0, 64));
+  }
+  if (
+    item.turnaroundMode === 'standard' ||
+    item.turnaroundMode === 'turbo' ||
+    item.turnaroundMode === 'blitz'
+  ) {
+    fields.turnaroundMode = item.turnaroundMode;
+  }
   return fields;
 }
 
@@ -577,6 +590,14 @@ export async function loadCloudStudioState(
           : {}),
         ...(typeof data.estimatedTokens === 'number'
           ? { estimatedTokens: data.estimatedTokens }
+          : {}),
+        ...(Array.isArray(data.assignedAgents)
+          ? { assignedAgents: data.assignedAgents as string[] }
+          : {}),
+        ...(data.turnaroundMode === 'standard' ||
+        data.turnaroundMode === 'turbo' ||
+        data.turnaroundMode === 'blitz'
+          ? { turnaroundMode: data.turnaroundMode }
           : {}),
       };
     })
@@ -763,7 +784,9 @@ export async function syncConfigToCloud(
       prior.statusSummary !== item.statusSummary ||
       prior.statusCheckedAt !== item.statusCheckedAt ||
       prior.estimatedDuration !== item.estimatedDuration ||
-      prior.estimatedTokens !== item.estimatedTokens
+      prior.estimatedTokens !== item.estimatedTokens ||
+      prior.turnaroundMode !== item.turnaroundMode ||
+      JSON.stringify(prior.assignedAgents ?? []) !== JSON.stringify(item.assignedAgents ?? [])
     ) {
       const ref = doc(db, 'users', uid, 'roadmapItems', id);
       promises.push(
