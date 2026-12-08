@@ -113,12 +113,14 @@ export interface RoadmapItem {
     | 'Phase 3 · Funds Management'
     | 'Phase 4 · Colab & Writers Room'
     | 'Phase 5 · Cinema Craft & Exit Plan'
-    | 'Phase 6 · Automated Investment Engine';
+    | 'Phase 6 · Automated Investment Engine'
+    | 'Personal';
   title: string;
   detail: string;
   railOrStack: string;
   status: 'do_now' | 'done' | 'in_progress' | 'paused' | 'planned' | 'parked';
   isCustom?: boolean;
+  localOnly?: boolean;
   sortOrder?: number;
   progressPercent?: number;
   statusSummary?: string;

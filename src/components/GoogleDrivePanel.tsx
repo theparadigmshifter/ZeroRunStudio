@@ -4,9 +4,11 @@ import {
   AlertCircle,
   Check,
   CloudUpload,
+  Download,
   ExternalLink,
   FileText,
   FolderSync,
+  Lock,
   LogOut,
   RefreshCw,
   Search,
@@ -26,8 +28,15 @@ import {
   ensureZeroRunFolder,
   listDriveFiles,
   readDriveFileContent,
+  upsertDriveBinaryFile,
   upsertDriveTextFile,
 } from '../lib/driveApi.ts';
+
+interface PrivatePdfItem {
+  filename: string;
+  sizeBytes: number;
+  updatedAt: string;
+}
 
 interface GoogleDrivePanelProps {
   state: StudioState;
@@ -57,16 +66,49 @@ type PendingMutation =
       title: string;
       description: string;
       items: string[];
+    }
+  | {
+      kind: 'upload-private-pdf';
+      filename: string;
+      destination: 'root' | 'zerorun-folder';
+      title: string;
+      description: string;
+      items: string[];
+    }
+  | {
+      kind: 'delete-private-pdf';
+      filename: string;
+      title: string;
+      description: string;
+      items: string[];
     };
 
 function formatDriveMime(mimeType: string): string {
   if (mimeType === 'application/vnd.google-apps.folder') return 'Folder';
   if (mimeType === 'application/vnd.google-apps.document') return 'Google Doc';
   if (mimeType === 'application/vnd.google-apps.spreadsheet') return 'Google Sheet';
+  if (mimeType === 'application/pdf') return 'PDF';
   if (mimeType === 'application/json') return 'JSON';
   if (mimeType === 'text/markdown') return 'Markdown';
   if (mimeType.startsWith('text/')) return 'Text';
   return mimeType.split('/').pop() ?? 'File';
+}
+
+function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  return `${(kb / 1024).toFixed(2)} MB`;
+}
+
+function isSafeHttpsUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 function buildRunExportPayload(run: PipelineRun): {
@@ -154,6 +196,10 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [statusLink, setStatusLink] = useState<{ label: string; href: string } | null>(null);
+
+  const [privatePdfs, setPrivatePdfs] = useState<PrivatePdfItem[]>([]);
+  const [pdfDestination, setPdfDestination] = useState<'root' | 'zerorun-folder'>('root');
 
   const [selectedFile, setSelectedFile] = useState<DriveFileItem | null>(null);
   const [previewText, setPreviewText] = useState<string>('');
@@ -161,6 +207,17 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
 
   const [pendingMutation, setPendingMutation] = useState<PendingMutation | null>(null);
   const [mutating, setMutating] = useState(false);
+
+  const loadPrivatePdfs = async () => {
+    try {
+      const resp = await fetch('/api/private-docs');
+      if (!resp.ok) return;
+      const data = (await resp.json()) as { files?: PrivatePdfItem[] };
+      setPrivatePdfs(data.files ?? []);
+    } catch {
+      // Ignore if local private docs folder is empty or unavailable
+    }
+  };
 
   const loadFiles = async (activeToken: string, query = searchQuery) => {
     setLoadingFiles(true);
@@ -176,6 +233,7 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
   };
 
   useEffect(() => {
+    void loadPrivatePdfs();
     const unsub = initDriveAuth(
       (signedUser, activeToken) => {
         setUser(signedUser);
@@ -193,7 +251,7 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleLogin = async () => {
+  const handleLogin = async (pendingPdfFilename?: string) => {
     setIsLoggingIn(true);
     setError(null);
     try {
@@ -202,6 +260,9 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
       setToken(result.accessToken);
       setNeedsAuth(false);
       await loadFiles(result.accessToken);
+      if (pendingPdfFilename) {
+        promptUploadPrivatePdf(pendingPdfFilename);
+      }
     } catch (err) {
       setError(
         err instanceof Error
@@ -287,13 +348,55 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
     });
   };
 
+  const promptUploadPrivatePdf = (filename: string) => {
+    const targetLabel =
+      pdfDestination === 'root' ? 'My Drive (Root)' : 'ZeroRun Studio folder';
+    setPendingMutation({
+      kind: 'upload-private-pdf',
+      filename,
+      destination: pdfDestination,
+      title: `Upload "${filename}" to Google Drive?`,
+      description: `This will upload the local PDF to ${targetLabel} in your Google Drive (creating or updating it if the same filename already exists there).`,
+      items: [`${targetLabel} / ${filename}`],
+    });
+  };
+
+  const promptDeletePrivatePdf = (filename: string) => {
+    setPendingMutation({
+      kind: 'delete-private-pdf',
+      filename,
+      title: `Delete local copy of "${filename}"?`,
+      description:
+        'This removes the private local PDF file from this workspace (.data/private-docs). Any copy already uploaded to Google Drive will remain untouched.',
+      items: [filename],
+    });
+  };
+
   const executeConfirmedMutation = async () => {
-    if (!pendingMutation || !token) return;
+    if (!pendingMutation) return;
+    if (pendingMutation.kind !== 'delete-private-pdf' && !token) return;
     setMutating(true);
     setError(null);
     setStatusNotice(null);
+    setStatusLink(null);
 
     try {
+      if (pendingMutation.kind === 'delete-private-pdf') {
+        const resp = await fetch(
+          `/api/private-docs/${encodeURIComponent(pendingMutation.filename)}`,
+          { method: 'DELETE' }
+        );
+        if (!resp.ok) {
+          throw new Error('Could not remove local PDF file.');
+        }
+        setStatusNotice(`Removed local copy "${pendingMutation.filename}" from private storage.`);
+        setPendingMutation(null);
+        await loadPrivatePdfs();
+        return;
+      }
+
+      if (!token) return;
+
       if (pendingMutation.kind === 'sync-ledgers') {
         const folderId = await ensureZeroRunFolder(token);
         await Promise.all([
@@ -332,6 +435,36 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
         setStatusNotice(
           `${res.action === 'created' ? 'Created' : 'Updated'} "${pendingMutation.filename}" inside ZeroRun Studio.`
         );
+      } else if (pendingMutation.kind === 'upload-private-pdf') {
+        const pdfResp = await fetch(
+          `/api/private-docs/${encodeURIComponent(pendingMutation.filename)}`
+        );
+        if (!pdfResp.ok) {
+          throw new Error('Failed to load local PDF for upload.');
+        }
+        const bytes = new Uint8Array(await pdfResp.arrayBuffer());
+        const folderId =
+          pendingMutation.destination === 'zerorun-folder'
+            ? await ensureZeroRunFolder(token)
+            : undefined;
+        const res = await upsertDriveBinaryFile({
+          token,
+          folderId,
+          name: pendingMutation.filename,
+          bytes,
+          mimeType: 'application/pdf',
+        });
+        const targetLabel =
+          pendingMutation.destination === 'root' ? 'My Drive' : 'ZeroRun Studio';
+        setStatusNotice(
+          `${res.action === 'created' ? 'Uploaded' : 'Updated'} "${pendingMutation.filename}" in ${targetLabel}.`
+        );
+        if (isSafeHttpsUrl(res.file.webViewLink)) {
+          setStatusLink({
+            label: 'Open PDF in Google Drive',
+            href: res.file.webViewLink!,
+          });
+        }
       } else if (pendingMutation.kind === 'delete-file') {
         await deleteDriveFile({ token, fileId: pendingMutation.file.id });
         if (selectedFile?.id === pendingMutation.file.id) {
@@ -393,9 +526,115 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
       )}
 
       {statusNotice && (
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/25 p-3.5 text-xs text-emerald-200">
-          <Check className="h-4 w-4 shrink-0 text-emerald-400" />
-          <span>{statusNotice}</span>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/40 bg-emerald-950/25 p-3.5 text-xs text-emerald-200">
+          <div className="flex items-center gap-2">
+            <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span>{statusNotice}</span>
+          </div>
+          {statusLink && (
+            <a
+              href={statusLink.href}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/50 bg-emerald-600/25 px-2.5 py-1 text-xs font-semibold text-emerald-100 hover:bg-emerald-600/40"
+            >
+              <span>{statusLink.label}</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
+        </div>
+      )}
+
+      {privatePdfs.length > 0 && (
+        <div className="rounded-lg border border-emerald-500/30 bg-[#111827] p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              <div>
+                <h2 className="text-sm font-semibold text-slate-100">
+                  Private Local PDFs Ready for Google Drive
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Stored only in git-ignored local storage (never tracked in GitHub). Download locally or save directly to Google Drive.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-slate-400 whitespace-nowrap">Save to:</span>
+              <select
+                value={pdfDestination}
+                onChange={(e) =>
+                  setPdfDestination(e.target.value as 'root' | 'zerorun-folder')
+                }
+                aria-label="Google Drive upload destination"
+                className="rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+              >
+                <option value="root">My Drive (Root)</option>
+                <option value="zerorun-folder">ZeroRun Studio folder</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="mt-3 divide-y divide-slate-800 rounded-md border border-slate-800 bg-[#0A0E17]">
+            {privatePdfs.map((pdf) => (
+              <div
+                key={pdf.filename}
+                className="flex flex-col gap-3 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-slate-100">
+                    {pdf.filename}
+                  </p>
+                  <p className="mt-0.5 font-mono text-xs text-slate-400 tabular-nums">
+                    PDF · {formatByteSize(pdf.sizeBytes)} · {pdf.updatedAt.slice(0, 10)}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <a
+                    href={`/api/private-docs/${encodeURIComponent(pdf.filename)}?download=1`}
+                    download={pdf.filename}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#111827] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Download PDF</span>
+                  </a>
+
+                  {!needsAuth && token ? (
+                    <button
+                      type="button"
+                      onClick={() => promptUploadPrivatePdf(pdf.filename)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 whitespace-nowrap"
+                    >
+                      <CloudUpload className="h-3.5 w-3.5" />
+                      <span>Save to Google Drive</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isLoggingIn}
+                      onClick={() => void handleLogin(pdf.filename)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <CloudUpload className="h-3.5 w-3.5" />
+                      <span>{isLoggingIn ? 'Signing in...' : 'Sign In & Save to Drive'}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => promptDeletePrivatePdf(pdf.filename)}
+                    className="rounded-md border border-slate-800 p-1.5 text-slate-400 hover:border-red-500/40 hover:text-red-400"
+                    aria-label={`Delete local copy of ${pdf.filename}`}
+                    title="Delete local copy after uploading"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -674,7 +913,8 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
                 disabled={mutating}
                 onClick={() => void executeConfirmedMutation()}
                 className={`rounded-md px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 ${
-                  pendingMutation.kind === 'delete-file'
+                  pendingMutation.kind === 'delete-file' ||
+                  pendingMutation.kind === 'delete-private-pdf'
                     ? 'bg-red-600 hover:bg-red-500'
                     : 'bg-emerald-600 hover:bg-emerald-500'
                 }`}
@@ -683,7 +923,9 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
                   ? 'Applying...'
                   : pendingMutation.kind === 'delete-file'
                     ? 'Delete File'
-                    : 'Confirm & Write to Drive'}
+                    : pendingMutation.kind === 'delete-private-pdf'
+                      ? 'Delete Local Copy'
+                      : 'Confirm & Write to Drive'}
               </button>
             </div>
           </div>

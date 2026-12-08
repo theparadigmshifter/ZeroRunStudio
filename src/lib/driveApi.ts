@@ -161,6 +161,72 @@ export async function upsertDriveTextFile(params: {
   return { file, action: existingId ? 'updated' : 'created' };
 }
 
+export async function upsertDriveBinaryFile(params: {
+  token: string;
+  folderId?: string;
+  name: string;
+  bytes: Uint8Array;
+  mimeType: string;
+}): Promise<{ file: DriveFileItem; action: 'created' | 'updated' }> {
+  const escapedName = params.name.replace(/'/g, "\\'");
+  const parentFilter = params.folderId
+    ? `'${params.folderId}' in parents`
+    : `'root' in parents`;
+  const q = encodeURIComponent(
+    `name = '${escapedName}' and ${parentFilter} and trashed = false`
+  );
+  const checkResp = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`,
+    { headers: { Authorization: `Bearer ${params.token}` } }
+  );
+  if (!checkResp.ok) {
+    throw new Error(await parseDriveError(checkResp));
+  }
+  const found = (await checkResp.json()) as { files?: Array<{ id: string }> };
+  const existingId = found.files?.[0]?.id;
+
+  const boundary = 'zerorun_drive_bin_boundary_9c41e';
+  const metadata = existingId
+    ? { name: params.name, mimeType: params.mimeType }
+    : params.folderId
+      ? { name: params.name, mimeType: params.mimeType, parents: [params.folderId] }
+      : { name: params.name, mimeType: params.mimeType };
+
+  const preamble =
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${JSON.stringify(metadata)}\r\n` +
+    `--${boundary}\r\n` +
+    `Content-Type: ${params.mimeType}\r\n\r\n`;
+  const epilogue = `\r\n--${boundary}--`;
+
+  const safeBytes = new Uint8Array(params.bytes.byteLength);
+  safeBytes.set(params.bytes);
+  const body = new Blob([preamble, safeBytes, epilogue], {
+    type: `multipart/related; boundary=${boundary}`,
+  });
+
+  const uploadUrl = existingId
+    ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(
+        existingId
+      )}?uploadType=multipart&fields=id,name,mimeType,modifiedTime,webViewLink`
+    : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime,webViewLink`;
+
+  const resp = await fetch(uploadUrl, {
+    method: existingId ? 'PATCH' : 'POST',
+    headers: {
+      Authorization: `Bearer ${params.token}`,
+      'Content-Type': `multipart/related; boundary=${boundary}`,
+    },
+    body,
+  });
+  if (!resp.ok) {
+    throw new Error(await parseDriveError(resp));
+  }
+  const file = (await resp.json()) as DriveFileItem;
+  return { file, action: existingId ? 'updated' : 'created' };
+}
+
 export async function deleteDriveFile(params: {
   token: string;
   fileId: string;

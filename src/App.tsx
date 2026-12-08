@@ -74,6 +74,11 @@ import { SocialGatesPanel } from './components/SocialGatesPanel.tsx';
 import { AgentInterviewRoom } from './components/AgentInterviewRoom.tsx';
 import { EngineEditorModal } from './components/EngineEditorModal.tsx';
 import { EngineIcon } from './components/EngineIcon.tsx';
+import { LiveStorefrontMockup } from './components/LiveStorefrontMockup.tsx';
+import type {
+  MockupOrder,
+  PersonalClientMockupData,
+} from './components/PersonalClientMockupView.tsx';
 
 type StaticStudioView =
   | 'overview'
@@ -242,6 +247,68 @@ class StudioErrorBoundary extends React.Component<
 }
 
 export default function App() {
+  const [standalonePreview, setStandalonePreview] = useState<boolean>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('preview') === 'storefront';
+    } catch {
+      return false;
+    }
+  });
+  const [standaloneMockup, setStandaloneMockup] = useState<PersonalClientMockupData | null>(null);
+
+  useEffect(() => {
+    if (!standalonePreview) return;
+    let active = true;
+    fetch('/api/private-roadmap-mockup')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((payload: { available?: boolean; data?: PersonalClientMockupData } | null) => {
+        if (active && payload?.available && payload.data?.storefront) {
+          setStandaloneMockup(payload.data);
+        }
+      })
+      .catch(() => {
+        // Ignore if local preview data is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, [standalonePreview]);
+
+  const exitStandalonePreview = (targetView?: StudioView) => {
+    setStandalonePreview(false);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('preview');
+      if (targetView) {
+        url.searchParams.set('view', targetView);
+      }
+      window.history.replaceState(null, '', url.toString());
+    } catch {
+      // Ignore history restrictions
+    }
+    if (targetView) {
+      setActiveViewState(targetView);
+    }
+  };
+
+  const handleStandaloneOrderPlaced = async (newOrder: MockupOrder) => {
+    if (!standaloneMockup) return;
+    const nextData: PersonalClientMockupData = {
+      ...standaloneMockup,
+      orders: [newOrder, ...standaloneMockup.orders],
+    };
+    setStandaloneMockup(nextData);
+    try {
+      await fetch('/api/private-roadmap-mockup', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: nextData }),
+      });
+    } catch {
+      // Keep local preview responsive
+    }
+  };
+
   const [activeView, setActiveViewState] = useState<StudioView>(() => readViewFromUrl());
   const [openTabs, setOpenTabs] = useState<StudioView[]>(() =>
     loadInitialOpenTabs(readViewFromUrl())
@@ -1131,6 +1198,15 @@ export default function App() {
         onResetBuiltIn={handleResetBuiltInEngine}
         onStateUpdate={handleStateUpdate}
       />
+
+      {standalonePreview && standaloneMockup?.storefront && (
+        <LiveStorefrontMockup
+          data={standaloneMockup}
+          onOrderPlaced={handleStandaloneOrderPlaced}
+          onSwitchToManager={() => exitStandalonePreview('roadmap')}
+          onClose={() => exitStandalonePreview('roadmap')}
+        />
+      )}
     </div>
   );
 }

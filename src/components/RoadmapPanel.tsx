@@ -13,6 +13,7 @@ import {
   Crosshair,
   Flame,
   Loader2,
+  Lock,
   Pause,
   PauseCircle,
   Play,
@@ -49,6 +50,13 @@ import {
   useProcessEta,
 } from '../lib/processEta.ts';
 import { FieldIdeaButton } from './FieldIdeaButton.tsx';
+import {
+  PersonalClientMockupView,
+  PersonalMockupTriggerButton,
+  type MockupOrder,
+  type PersonalClientMockupData,
+} from './PersonalClientMockupView.tsx';
+import { LiveStorefrontMockup } from './LiveStorefrontMockup.tsx';
 import { VideoChainBlueprint } from './VideoChainBlueprint.tsx';
 
 interface RoadmapPanelProps {
@@ -106,6 +114,7 @@ const PHASES: RoadmapItem['phase'][] = [
   'Phase 4 · Colab & Writers Room',
   'Phase 5 · Cinema Craft & Exit Plan',
   'Phase 6 · Automated Investment Engine',
+  'Personal',
 ];
 
 const STATUS_CYCLE: Record<RoadmapItem['status'], RoadmapItem['status']> = {
@@ -472,6 +481,48 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const [expandedReportIds, setExpandedReportIds] = useState<Record<string, boolean>>({});
   const [expandedDelegateIds, setExpandedDelegateIds] = useState<Record<string, boolean>>({});
   const [statusErrors, setStatusErrors] = useState<Record<string, string>>({});
+  const [personalMockup, setPersonalMockup] = useState<PersonalClientMockupData | null>(null);
+  const [showPersonalMockup, setShowPersonalMockup] = useState(false);
+  const [showLiveStorefront, setShowLiveStorefront] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/private-roadmap-mockup')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: { available?: boolean; data?: PersonalClientMockupData } | null) => {
+        if (active && payload?.available && payload.data) {
+          setPersonalMockup(payload.data);
+        }
+      })
+      .catch(() => {
+        // Optional local-only preview not present
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleUpdatePersonalMockup = async (nextData: PersonalClientMockupData) => {
+    setPersonalMockup(nextData);
+    try {
+      await fetch('/api/private-roadmap-mockup', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: nextData }),
+      });
+    } catch {
+      // Keep optimistic local UI state
+    }
+  };
+
+  const handlePlaceStorefrontOrder = async (newOrder: MockupOrder) => {
+    if (!personalMockup) return;
+    const nextData: PersonalClientMockupData = {
+      ...personalMockup,
+      orders: [newOrder, ...personalMockup.orders],
+    };
+    await handleUpdatePersonalMockup(nextData);
+  };
 
   const singleCheckEta = useProcessEta(Boolean(checkingId), 4500);
 
@@ -1662,6 +1713,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         railOrStack: newRail.trim() || 'ZeroRun Studio',
         status: 'planned',
         isCustom: true,
+        ...(newPhase === 'Personal' ? { localOnly: true } : {}),
         sortOrder: items.length,
         estimatedDuration: newDuration.trim() || '2–4 hrs',
         estimatedTokens:
@@ -1920,6 +1972,12 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                 </p>
                 {(scope === 'do_now' || scope === 'sorted') && (
                   <span className="font-mono text-[10px] text-slate-500">{item.phase}</span>
+                )}
+                {(item.localOnly || item.phase === 'Personal') && (
+                  <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                    <Lock className="h-2.5 w-2.5" />
+                    <span>Local Only</span>
+                  </span>
                 )}
                 {scope === 'sorted' && sortMode === 'best_now' && rankMeta?.reason && (
                   <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
@@ -3185,8 +3243,55 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             if (phaseItems.length === 0) return null;
 
             return (
-              <section key={phase} className="space-y-2.5">
-                <h2 className="text-sm font-semibold text-slate-200">{phase}</h2>
+              <section key={phase} className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold text-slate-200">{phase}</h2>
+                    {phase === 'Personal' && (
+                      <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                        <Lock className="h-2.5 w-2.5" />
+                        <span>Private · Local Only</span>
+                      </span>
+                    )}
+                  </div>
+                  {phase === 'Personal' && personalMockup && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {personalMockup.storefront && (
+                        <button
+                          type="button"
+                          onClick={() => setShowLiveStorefront(true)}
+                          className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <Rocket className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            {personalMockup.uiLabels?.openLiveSiteButton ??
+                              'Open Live Storefront'}
+                          </span>
+                        </button>
+                      )}
+                      <PersonalMockupTriggerButton
+                        isOpen={showPersonalMockup}
+                        onOpen={() => setShowPersonalMockup((prev) => !prev)}
+                        label={
+                          showPersonalMockup
+                            ? personalMockup.uiLabels?.closePreviewLabel ?? 'Hide Preview'
+                            : personalMockup.uiLabels?.previewBannerTitle ??
+                              'Open Client Preview'
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {phase === 'Personal' && personalMockup && showPersonalMockup && (
+                  <PersonalClientMockupView
+                    data={personalMockup}
+                    onUpdateData={handleUpdatePersonalMockup}
+                    onOpenLiveSite={() => setShowLiveStorefront(true)}
+                    onClose={() => setShowPersonalMockup(false)}
+                  />
+                )}
+
                 <div className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-[#111827]">
                   {phaseItems.map((item, idx) =>
                     renderRow(item, idx, phaseItems.length, 'phase')
@@ -3196,6 +3301,18 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             );
           })}
         </div>
+      )}
+
+      {showLiveStorefront && personalMockup?.storefront && (
+        <LiveStorefrontMockup
+          data={personalMockup}
+          onOrderPlaced={handlePlaceStorefrontOrder}
+          onSwitchToManager={() => {
+            setShowLiveStorefront(false);
+            setShowPersonalMockup(true);
+          }}
+          onClose={() => setShowLiveStorefront(false)}
+        />
       )}
 
       {/* Top Priority Video Instead of Slides Blueprint & Cost Calculator */}

@@ -370,6 +370,10 @@ function buildAiUsageCreatePayload(uid: string, entry: AiUsageEntry) {
   return payload;
 }
 
+function isLocalOnlyRoadmapItem(item: RoadmapItem): boolean {
+  return Boolean(item.localOnly || item.phase === 'Personal');
+}
+
 function buildRoadmapMutableFields(item: RoadmapItem) {
   const fields: Record<string, unknown> = {
     phase: nonEmptyStr(item.phase, 80, 'Phase 1 · Core $0 Engines'),
@@ -509,8 +513,10 @@ export async function loadCloudStudioState(
         updatedAt: serverTimestamp(),
       });
 
-      // Seed up to 15 roadmap items, 10 winners, 10 recent runs, 20 history, 25 usage entries
-      for (const item of (fallbackState.config.roadmapItems ?? []).slice(0, 15)) {
+      // Seed up to 15 non-local roadmap items, 10 winners, 10 recent runs, 20 history, 25 usage entries
+      for (const item of (fallbackState.config.roadmapItems ?? [])
+        .filter((i) => !isLocalOnlyRoadmapItem(i))
+        .slice(0, 15)) {
         const itemId = sanitizeId(item.id);
         batch.set(
           doc(db, 'users', uid, 'roadmapItems', itemId),
@@ -836,9 +842,17 @@ export async function syncConfigToCloud(
     handleFirestoreError(error, OperationType.WRITE, settingsPath);
   }
 
-  // Diff roadmapItems only when they actually changed
-  const prevItems = new Map((prevConfig.roadmapItems ?? []).map((i) => [sanitizeId(i.id), i]));
-  const nextItems = new Map((nextConfig.roadmapItems ?? []).map((i) => [sanitizeId(i.id), i]));
+  // Diff roadmapItems only when they actually changed (skip strictly localOnly / Personal items)
+  const prevItems = new Map(
+    (prevConfig.roadmapItems ?? [])
+      .filter((i) => !isLocalOnlyRoadmapItem(i))
+      .map((i) => [sanitizeId(i.id), i])
+  );
+  const nextItems = new Map(
+    (nextConfig.roadmapItems ?? [])
+      .filter((i) => !isLocalOnlyRoadmapItem(i))
+      .map((i) => [sanitizeId(i.id), i])
+  );
 
   const promises: Array<Promise<void>> = [];
 
