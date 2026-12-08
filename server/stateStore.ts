@@ -11,6 +11,19 @@ import type {
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const STATE_FILE = path.join(DATA_DIR, 'studio-state.json');
 
+const DEFAULT_REVENUE_GOALS = {
+  monthlyGoalUsd: 1500,
+  earningsByEngine: {
+    satireCommentary: 0,
+    vintageComic: 0,
+    trendJacking: 0,
+    seoDirectory: 0,
+  },
+  projectionScenario: 'base' as const,
+  avgViewsPerPost: 4500,
+  blendedRpmUsd: 2.4,
+};
+
 const DEFAULT_CONFIG: StudioConfig = {
   killSwitchActive: false,
   dailyPostCap: 3,
@@ -26,6 +39,7 @@ const DEFAULT_CONFIG: StudioConfig = {
   },
   voiceName: 'en-US-ChristopherNeural',
   voiceRate: '+8%',
+  revenueGoals: DEFAULT_REVENUE_GOALS,
 };
 
 const DEFAULT_WINNERS: WinnerEntry[] = [
@@ -81,6 +95,14 @@ export function loadStudioState(): StudioState {
           ...DEFAULT_CONFIG.affiliates,
           ...(parsed.config?.affiliates ?? {}),
         },
+        revenueGoals: {
+          ...DEFAULT_REVENUE_GOALS,
+          ...(parsed.config?.revenueGoals ?? {}),
+          earningsByEngine: {
+            ...DEFAULT_REVENUE_GOALS.earningsByEngine,
+            ...(parsed.config?.revenueGoals?.earningsByEngine ?? {}),
+          },
+        },
       },
       winners: Array.isArray(parsed.winners) ? parsed.winners : DEFAULT_WINNERS,
       history: Array.isArray(parsed.history) ? parsed.history : [],
@@ -112,6 +134,14 @@ export function updateStudioConfig(nextConfig: Partial<StudioConfig>): StudioSta
       affiliates: {
         ...current.config.affiliates,
         ...(nextConfig.affiliates ?? {}),
+      },
+      revenueGoals: {
+        ...current.config.revenueGoals,
+        ...(nextConfig.revenueGoals ?? {}),
+        earningsByEngine: {
+          ...current.config.revenueGoals.earningsByEngine,
+          ...(nextConfig.revenueGoals?.earningsByEngine ?? {}),
+        },
       },
     },
   };

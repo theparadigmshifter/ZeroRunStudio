@@ -50,7 +50,7 @@ const NAV_ITEMS: Array<{
   group: 'command' | 'engines' | 'deploy';
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'overview', label: 'Overview & Guardrails', group: 'command', icon: Activity },
+  { id: 'overview', label: 'Overview & Revenue', group: 'command', icon: Activity },
   { id: 'scout', label: 'Live Trend Scout', group: 'command', icon: Compass },
   { id: 'satire-commentary', label: '01. Satire Commentary', group: 'engines', icon: Tv },
   { id: 'vintage-comic', label: '02. Vintage Comic', group: 'engines', icon: BookOpen },
@@ -77,6 +77,18 @@ const DEFAULT_FALLBACK_STATE: StudioState = {
     },
     voiceName: 'en-US-ChristopherNeural',
     voiceRate: '+8%',
+    revenueGoals: {
+      monthlyGoalUsd: 1500,
+      earningsByEngine: {
+        satireCommentary: 0,
+        vintageComic: 0,
+        trendJacking: 0,
+        seoDirectory: 0,
+      },
+      projectionScenario: 'base',
+      avgViewsPerPost: 4500,
+      blendedRpmUsd: 2.4,
+    },
   },
   winners: [],
   history: [],

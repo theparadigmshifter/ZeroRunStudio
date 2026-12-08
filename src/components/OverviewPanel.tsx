@@ -3,11 +3,14 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
+  CheckCircle2,
+  Circle,
   Save,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
 import type { EngineId, PipelineRun, StudioConfig, StudioState } from '../types.ts';
+import { RevenueProjections } from './RevenueProjections.tsx';
 
 interface OverviewPanelProps {
   state: StudioState;
@@ -24,7 +27,7 @@ const INFRA_LAYERS = [
   },
   {
     layer: 'Multi-Agent Brains',
-    tooling: 'Gemini 4 Hydrogen (Free Tier)',
+    tooling: 'Gemini 4 Hydrogen & 3.1 Flash Lite',
     cost: '$0/mo · Free API quota',
     role: 'Runs Angle Extractor, Scriptwriter, Ruthless Critic, and SEO Architect.',
   },
@@ -53,6 +56,7 @@ const ENGINE_CARDS: Array<{
   title: string;
   niche: string;
   monetization: string;
+  yieldNote: string;
   summary: string;
 }> = [
   {
@@ -60,6 +64,7 @@ const ENGINE_CARDS: Array<{
     title: '01. Satirical Gaming & Tech Commentary',
     niche: 'r/GTA6 · r/gaming · r/nvidia',
     monetization: 'YouTube Shorts · Amazon Associates · Waitlist',
+    yieldNote: 'Day-1 Affiliate Links',
     summary:
       'Path of least resistance: 3-agent writers room with Ruthless Critic (>= 8/10) quality gate, edge-tts pacing, and pinned affiliate comment.',
   },
@@ -68,6 +73,7 @@ const ENGINE_CARDS: Array<{
     title: '02. Vintage Comic History & Science',
     niche: 'r/todayilearned · Historical Rivalries',
     monetization: 'Evergreen AdSense · Printful / Gumroad Posters',
+    yieldNote: 'High Evergreen RPM',
     summary:
       'Transforms bizarre historical conflicts and evolutionary facts into 6-panel 1890s halftone comic storyboards with pan/zoom directives.',
   },
@@ -76,6 +82,7 @@ const ENGINE_CARDS: Array<{
     title: '03. Autonomous Trend-Jacking Bot',
     niche: 'Hacker News · Breaking Tech Drama',
     monetization: 'X & Threads · Beehiiv Boosts · Startup Funnel',
+    yieldNote: 'Paid Per Subscriber',
     summary:
       'Rapid writer plus anti-slop critic filter that discards generic takes and pairs sharp one-liners with a newsletter reply funnel.',
   },
@@ -84,6 +91,7 @@ const ENGINE_CARDS: Array<{
     title: '04. Programmatic SEO Comparison Directories',
     niche: 'High-Intent Hardware & SaaS Queries',
     monetization: 'Cloudflare Pages · Amazon & SaaS Referrals',
+    yieldNote: 'Passive Search Intent',
     summary:
       'Compiles spec matrices, pros/cons verdicts, and FAQs into Astro/Hugo-ready Markdown pages for passive search traffic.',
   },
@@ -141,16 +149,37 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
     await onSaveConfig({ killSwitchActive: nextVal });
   };
 
+  const workflowSteps = [
+    {
+      step: '01. Scout Rising Trends',
+      detail: 'Pull live Reddit & HN spikes',
+      done: state.history.length > 0,
+      target: 'scout',
+    },
+    {
+      step: '02. Run Quality-Gated Engine',
+      detail: 'Test scripts, comics, or SEO pages',
+      done: state.runs.length > 0,
+      target: 'satire-commentary',
+    },
+    {
+      step: '03. Automate on GitHub',
+      detail: 'Export or push cron workflows',
+      done: false,
+      target: 'github-kit',
+    },
+  ];
+
   return (
     <div className="space-y-8">
-      {/* Hero Header + Kill-Switch Banner */}
+      {/* Hero Header + Primary Actions */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-medium text-slate-400">
-            Zero-Cost Multi-Agent Automation · GitHub Actions + Gemini Free Tier
+            Zero-Cost Multi-Agent Network · Parallel Cash-Flowing Media & Affiliate Engines
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-100 sm:text-3xl">
-            Parallel Revenue Command Center
+            ZeroRun Command Center
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -166,7 +195,7 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
             {state.config.killSwitchActive ? (
               <>
                 <ShieldAlert className="h-4 w-4 text-red-400" />
-                <span>Kill-Switch Engaged (Click to Resume)</span>
+                <span>Kill-Switch Engaged</span>
               </>
             ) : (
               <>
@@ -198,6 +227,34 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
           </div>
         </div>
       )}
+
+      {/* Intuitive 3-Step Launch Checklist */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        {workflowSteps.map((item) => (
+          <button
+            key={item.step}
+            type="button"
+            onClick={() => onSelectView(item.target)}
+            className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#111827] px-4 py-3 text-left transition-colors hover:border-emerald-500/50"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              {item.done ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              ) : (
+                <Circle className="h-4 w-4 shrink-0 text-slate-600" />
+              )}
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-slate-100">{item.step}</p>
+                <p className="truncate text-[11px] text-slate-400">{item.detail}</p>
+              </div>
+            </div>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          </button>
+        ))}
+      </div>
+
+      {/* Earnings, Monthly Goal & 12-Month Projection Curve */}
+      <RevenueProjections config={state.config} onSaveConfig={onSaveConfig} />
 
       {/* 4-Column Telemetry Strip (Real Measured Studio Data) */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -265,13 +322,15 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
                   <p className="mt-3 text-sm leading-relaxed text-slate-300">{card.summary}</p>
                 </div>
                 <div className="mt-4 flex items-center justify-between border-t border-slate-800/80 pt-3">
-                  <span className="font-mono text-xs text-emerald-400">$0/mo Tier</span>
+                  <span className="font-mono text-xs text-emerald-400">
+                    $0/mo · {card.yieldNote}
+                  </span>
                   <button
                     type="button"
                     onClick={() => onSelectView(card.id)}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200 hover:text-emerald-400 transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
                   >
-                    <span>Open Engine Studio</span>
+                    <span>Open Studio</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </div>

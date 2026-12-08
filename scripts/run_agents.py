@@ -1,11 +1,13 @@
 import argparse
 import json
 import os
+import time
 from datetime import datetime, timezone
 from google import genai
 from google.genai import types
 
 MODEL = "gemini-4-hydrogen"
+FALLBACK_MODEL = "gemini-3.1-flash-lite"
 
 
 def load_json(path: str, default):
@@ -24,15 +26,34 @@ def save_json(path: str, payload):
 
 
 def call_gemini_json(client: genai.Client, system: str, prompt: str) -> dict:
-    resp = client.models.generate_content(
-        model=MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=system,
-            response_mime_type="application/json",
-        ),
-    )
-    return json.loads((resp.text or "{}").strip())
+    attempts = [
+        (MODEL, 0),
+        (MODEL, 1.5),
+        (FALLBACK_MODEL, 1.0),
+        (FALLBACK_MODEL, 2.5),
+    ]
+    last_err = None
+    for model_name, delay in attempts:
+        if delay > 0:
+            time.sleep(delay)
+        try:
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system,
+                    response_mime_type="application/json",
+                ),
+            )
+            raw = (resp.text or "{}").strip()
+            return json.loads(raw)
+        except Exception as exc:
+            last_err = exc
+            msg = str(exc)
+            if any(k in msg for k in ("503", "UNAVAILABLE", "429", "high demand")):
+                continue
+            raise
+    raise last_err
 
 
 def run_satire_loop(client: genai.Client, topic: dict, winners: list, config: dict) -> dict:

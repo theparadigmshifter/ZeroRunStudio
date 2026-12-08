@@ -12,6 +12,19 @@ export interface AffiliateConfig {
   startupWaitlistUrl: string;
 }
 
+export interface RevenueGoalsConfig {
+  monthlyGoalUsd: number;
+  earningsByEngine: {
+    satireCommentary: number;
+    vintageComic: number;
+    trendJacking: number;
+    seoDirectory: number;
+  };
+  projectionScenario: 'conservative' | 'base' | 'breakout';
+  avgViewsPerPost: number;
+  blendedRpmUsd: number;
+}
+
 export interface StudioConfig {
   killSwitchActive: boolean;
   dailyPostCap: number;
@@ -21,6 +34,7 @@ export interface StudioConfig {
   affiliates: AffiliateConfig;
   voiceName: string;
   voiceRate: string;
+  revenueGoals: RevenueGoalsConfig;
 }
 
 export interface TrendCandidate {

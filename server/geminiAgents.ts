@@ -15,6 +15,7 @@ import type {
 import { computeTopicHash } from './trendsProxy.ts';
 
 const MODEL_NAME = 'gemini-4-hydrogen';
+const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -50,6 +51,44 @@ function buildCaptionSegments(script: string, rateStr: string): CaptionSegment[]
   });
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('high demand') ||
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED')
+  );
+}
+
+function formatGeminiError(err: unknown): Error {
+  const raw = err instanceof Error ? err.message : String(err);
+  try {
+    const parsed = JSON.parse(raw) as { error?: { code?: number; message?: string; status?: string } };
+    if (parsed.error?.message) {
+      return new Error(
+        `Gemini API (${parsed.error.code ?? parsed.error.status ?? 'Error'}): ${parsed.error.message}`
+      );
+    }
+  } catch {
+    // Not raw JSON
+  }
+  return err instanceof Error ? err : new Error(raw);
+}
+
+function stripJsonFence(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+}
+
 async function callJsonAgent<T>(
   ai: GoogleGenAI,
   systemInstruction: string,
@@ -58,23 +97,45 @@ async function callJsonAgent<T>(
   thinkingLevel: ThinkingLevel
 ): Promise<{ data: T; latencyMs: number }> {
   const start = Date.now();
-  const response = await ai.models.generateContent({
-    model: MODEL_NAME,
-    contents: prompt,
-    config: {
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: responseSchema as never,
-      thinkingConfig: { thinkingLevel },
-    },
-  });
-  const latencyMs = Date.now() - start;
-  const raw = (response.text ?? '').trim();
-  if (!raw) {
-    throw new Error('Gemini returned an empty response payload.');
+  const attempts: Array<{ model: string; delayMs: number; useThinking: boolean }> = [
+    { model: MODEL_NAME, delayMs: 0, useThinking: true },
+    { model: MODEL_NAME, delayMs: 1200, useThinking: true },
+    { model: FALLBACK_MODEL, delayMs: 800, useThinking: false },
+    { model: FALLBACK_MODEL, delayMs: 2200, useThinking: false },
+  ];
+
+  let lastError: unknown;
+  for (const attempt of attempts) {
+    if (attempt.delayMs > 0) {
+      await sleep(attempt.delayMs);
+    }
+    try {
+      const response = await ai.models.generateContent({
+        model: attempt.model,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: responseSchema as never,
+          ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel } } : {}),
+        },
+      });
+      const latencyMs = Date.now() - start;
+      const raw = stripJsonFence(response.text ?? '');
+      if (!raw) {
+        throw new Error('Gemini returned an empty response payload.');
+      }
+      const parsed = JSON.parse(raw) as T;
+      return { data: parsed, latencyMs };
+    } catch (err) {
+      lastError = err;
+      if (!isTransientError(err)) {
+        throw formatGeminiError(err);
+      }
+    }
   }
-  const parsed = JSON.parse(raw) as T;
-  return { data: parsed, latencyMs };
+
+  throw formatGeminiError(lastError);
 }
 
 async function runEngine1Satire(

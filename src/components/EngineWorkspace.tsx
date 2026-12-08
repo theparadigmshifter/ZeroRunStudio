@@ -380,12 +380,20 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
       ) : (
         <div className="rounded-lg border border-dashed border-slate-800 bg-[#111827]/50 p-10 text-center">
           <p className="text-sm font-medium text-slate-300">
-            No pipeline runs recorded for this engine yet.
+            Ready to test {meta.title.split('·')[1]?.trim() ?? 'this engine'}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Select a quick topic above or dispatch a live thread from Trend Scout, then click{' '}
-            <strong className="text-slate-300">Run Agent Pipeline</strong>.
+          <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
+            We've preloaded a sample topic above—run the pipeline now or dispatch a live thread
+            from Trend Scout.
           </p>
+          <button
+            type="button"
+            onClick={() => void handleSubmit({ preventDefault: () => {} } as React.FormEvent)}
+            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors"
+          >
+            <Play className="h-3.5 w-3.5" />
+            <span>Run Sample Topic Now</span>
+          </button>
         </div>
       )}
     </div>
