@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "cb4f845d390e",
+    "title": "Alp\u00f6ge claims proofs for ABC, Vojta, and other major number theory conjectures",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-08T13:18:43.163409+00:00"
+  },
+  {
+    "topicHash": "443c820ef788",
+    "title": "Ten years ago I asked HN for help",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-08T13:18:19.225888+00:00"
+  },
+  {
+    "topicHash": "fe327e646473",
+    "title": "Thank You HN: Six Years of Mathematics",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-08T13:17:52.345698+00:00"
+  },
+  {
     "topicHash": "ea198cf10e41",
     "title": "Unprivileged users can hijack TCP ports on Linux kernels since 4.11",
     "engineId": "satire-commentary",
