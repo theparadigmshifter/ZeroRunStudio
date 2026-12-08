@@ -17,5 +17,13 @@
     "startupWaitlistUrl": "https://yourstartup.example.com/waitlist"
   },
   "voiceName": "en-US-ChristopherNeural",
-  "voiceRate": "+8%"
+  "voiceRate": "+8%",
+  "socialAutoPost": {
+    "masterEnabled": true,
+    "youtubeShorts": true,
+    "xTwitter": true,
+    "threads": false,
+    "tiktok": false,
+    "beehiivNewsletter": true
+  }
 }

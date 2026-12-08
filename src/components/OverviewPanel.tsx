@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { EngineId, PipelineRun, StudioConfig, StudioState } from '../types.ts';
 import { RevenueProjections } from './RevenueProjections.tsx';
+import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
 
 interface OverviewPanelProps {
   state: StudioState;
@@ -373,6 +374,21 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
         </div>
       </section>
 
+      {/* Social Auto-Post Publishing Toggles */}
+      <SocialAutoPostControls
+        socialAutoPost={
+          state.config.socialAutoPost ?? {
+            masterEnabled: true,
+            youtubeShorts: true,
+            xTwitter: true,
+            threads: false,
+            tiktok: false,
+            beehiivNewsletter: true,
+          }
+        }
+        onSaveConfig={onSaveConfig}
+      />
+
       {/* Guardrails & Affiliate Funnel Settings */}
       <section className="rounded-lg border border-slate-800 bg-[#111827] p-5">
         <div className="flex flex-col gap-1 border-b border-slate-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
@@ -574,6 +590,41 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
             </button>
           </div>
         </form>
+      </section>
+
+      {/* Compact App Roadmap Summary Strip */}
+      <section className="rounded-lg border border-slate-800 bg-[#111827] p-5">
+        {(() => {
+          const items = state.config.roadmapItems ?? [];
+          const done = items.filter((i) => i.status === 'done').length;
+          const active = items.filter((i) => i.status === 'in_progress').length;
+          const planned = items.filter((i) => i.status === 'planned').length;
+          const pct = items.length > 0 ? Math.round((done / items.length) * 100) : 0;
+
+          return (
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <div className="flex items-center gap-3">
+                  <h2 className="text-base font-semibold text-slate-100">App Roadmap</h2>
+                  <span className="font-mono text-xs text-emerald-400 tabular-nums">
+                    {pct}% complete
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 tabular-nums">
+                  {done} live · {active} in progress · {planned} planned (Revenue Retrieval & Guarded Agent Funds chains)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectView('roadmap')}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-[#0A0E17] px-3.5 py-2 text-xs font-semibold text-slate-100 transition-colors hover:border-emerald-500/60 hover:text-emerald-400 whitespace-nowrap shrink-0"
+              >
+                <span>Open Roadmap & To-Dos</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          );
+        })()}
       </section>
     </div>
   );

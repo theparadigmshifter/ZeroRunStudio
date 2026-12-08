@@ -25,6 +25,30 @@ export interface RevenueGoalsConfig {
   blendedRpmUsd: number;
 }
 
+export interface SocialAutoPostConfig {
+  masterEnabled: boolean;
+  youtubeShorts: boolean;
+  xTwitter: boolean;
+  threads: boolean;
+  tiktok: boolean;
+  beehiivNewsletter: boolean;
+}
+
+export interface RoadmapItem {
+  id: string;
+  phase:
+    | 'Phase 1 · Core $0 Engines'
+    | 'Phase 2 · Revenue Retrieval'
+    | 'Phase 3 · Funds Management'
+    | 'Phase 4 · Colab & Writers Room'
+    | 'Phase 5 · Cinema Craft & Exit Plan';
+  title: string;
+  detail: string;
+  railOrStack: string;
+  status: 'done' | 'in_progress' | 'planned';
+  isCustom?: boolean;
+}
+
 export interface StudioConfig {
   killSwitchActive: boolean;
   dailyPostCap: number;
@@ -35,6 +59,8 @@ export interface StudioConfig {
   voiceName: string;
   voiceRate: string;
   revenueGoals: RevenueGoalsConfig;
+  socialAutoPost: SocialAutoPostConfig;
+  roadmapItems: RoadmapItem[];
 }
 
 export interface TrendCandidate {

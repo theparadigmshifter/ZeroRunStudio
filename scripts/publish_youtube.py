@@ -21,7 +21,15 @@ def main():
     amazon_tag = "zerorun-20"
     if os.path.exists("config/engine_config.json"):
         with open("config/engine_config.json", "r", encoding="utf-8") as f:
-            amazon_tag = json.load(f).get("affiliates", {}).get("amazonTag", amazon_tag)
+            cfg = json.load(f)
+            amazon_tag = cfg.get("affiliates", {}).get("amazonTag", amazon_tag)
+            social_cfg = cfg.get("socialAutoPost", {})
+            if social_cfg and (
+                not social_cfg.get("masterEnabled", True)
+                or not social_cfg.get("youtubeShorts", True)
+            ):
+                print("YouTube auto-post toggle is OFF in engine_config.json. Keeping rendered video in draft review queue.")
+                return
 
     for item in items:
         video_path = item.get("videoPath")

@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from google import genai
@@ -8,6 +9,7 @@ from google.genai import types
 
 MODEL = "gemini-4-hydrogen"
 FALLBACK_MODEL = "gemini-3.1-flash-lite"
+EXTERNAL_FALLBACK_MODEL = "gemini-2.5-flash"
 
 
 def load_json(path: str, default):
@@ -25,12 +27,20 @@ def save_json(path: str, payload):
         json.dump(payload, f, indent=2)
 
 
+def strip_json_fences(raw: str) -> str:
+    cleaned = raw.strip()
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```$", "", cleaned)
+    return cleaned.strip() or "{}"
+
+
 def call_gemini_json(client: genai.Client, system: str, prompt: str) -> dict:
     attempts = [
         (MODEL, 0),
-        (MODEL, 1.5),
-        (FALLBACK_MODEL, 1.0),
-        (FALLBACK_MODEL, 2.5),
+        (MODEL, 2.0),
+        (FALLBACK_MODEL, 1.5),
+        (EXTERNAL_FALLBACK_MODEL, 2.0),
+        (EXTERNAL_FALLBACK_MODEL, 6.0),
     ]
     last_err = None
     for model_name, delay in attempts:
@@ -45,14 +55,15 @@ def call_gemini_json(client: genai.Client, system: str, prompt: str) -> dict:
                     response_mime_type="application/json",
                 ),
             )
-            raw = (resp.text or "{}").strip()
+            raw = strip_json_fences(resp.text or "{}")
             return json.loads(raw)
         except Exception as exc:
             last_err = exc
             msg = str(exc)
-            if any(k in msg for k in ("503", "UNAVAILABLE", "429", "high demand")):
-                continue
-            raise
+            print(f"[Gemini:{model_name}] retryable warning: {msg[:180]}")
+            if any(k in msg for k in ("403", "API_KEY_INVALID", "API key not valid")):
+                raise
+            continue
     raise last_err
 
 
@@ -79,7 +90,8 @@ def run_satire_loop(client: genai.Client, topic: dict, winners: list, config: di
         json.dumps(drafts_payload.get("drafts", [])),
     )
 
-    scores = critic.get("scores") or [0]
+    raw_scores = critic.get("scores") or [0]
+    scores = [int(float(s)) for s in raw_scores] if raw_scores else [0]
     best_idx = int(critic.get("bestIndex", 0))
     max_score = max(scores)
 
@@ -95,7 +107,8 @@ def run_satire_loop(client: genai.Client, topic: dict, winners: list, config: di
             "Re-score each draft 1-10. Return JSON: {scores: [int], feedback: str, bestIndex: int}.",
             json.dumps(drafts_payload.get("drafts", [])),
         )
-        scores = critic.get("scores") or [0]
+        raw_scores = critic.get("scores") or [0]
+        scores = [int(float(s)) for s in raw_scores] if raw_scores else [0]
         best_idx = int(critic.get("bestIndex", 0))
         max_score = max(scores)
 
@@ -109,8 +122,8 @@ def run_satire_loop(client: genai.Client, topic: dict, winners: list, config: di
         "engineId": "satire-commentary",
         "score": max_score,
         "topic": topic,
-        "hook": winning["hook"],
-        "script": winning["script"],
+        "hook": winning.get("hook", ""),
+        "script": winning.get("script", ""),
         "amazonTag": config.get("affiliates", {}).get("amazonTag", ""),
     }
 
@@ -140,7 +153,7 @@ def run_trend_jack(client: genai.Client, topic: dict, config: dict) -> dict:
         "Return JSON: {selectedPost, score: int, replyFunnelHook}.",
         f"Trend: {topic['title']}\nNewsletter: {config.get('affiliates', {}).get('beehiivNewsletterUrl', '')}",
     )
-    score = int(payload.get("score", 0))
+    score = int(float(payload.get("score", 0)))
     return {
         "status": "passed" if score >= 8 else "aborted",
         "engineId": "trend-jacking",
@@ -179,7 +192,7 @@ def main():
 
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
-        raise RuntimeError("Missing GEMINI_API_KEY secret.")
+        raise RuntimeError("Missing GEMINI_API_KEY secret in repository Settings > Secrets.")
 
     client = genai.Client(api_key=api_key)
     topics = load_json("data/pending_topics.json", [])
@@ -187,28 +200,41 @@ def main():
     history = load_json("data/history.json", [])
     config = load_json("config/engine_config.json", {})
 
-    results = []
-    for topic in topics:
-        if args.engine == "vintage-comic":
-            out = run_vintage_comic(client, topic, config)
-        elif args.engine == "trend-jacking":
-            out = run_trend_jack(client, topic, config)
-        elif args.engine == "seo-directory":
-            out = run_seo_directory(client, topic, config)
-        else:
-            out = run_satire_loop(client, topic, winners, config)
+    if not topics:
+        print("No pending topics queued. Writing empty render queue.")
+        save_json("output/ready_to_render.json", [])
+        return
 
-        history.insert(0, {
-            "topicHash": topic["topicHash"],
-            "title": topic["title"],
-            "engineId": args.engine,
-            "status": out["status"],
-            "loggedAt": datetime.now(timezone.utc).isoformat(),
-        })
-        if out["status"] != "aborted":
-            results.append(out)
-        else:
-            print(f"Aborted topic '{topic['title']}' at quality gate (score {out.get('score')}/10).")
+    results = []
+    for idx, topic in enumerate(topics):
+        if idx > 0:
+            time.sleep(2.0)
+        print(f"Processing [{idx + 1}/{len(topics)}] ({args.engine}): {topic.get('title', '')[:80]}")
+        try:
+            if args.engine == "vintage-comic":
+                out = run_vintage_comic(client, topic, config)
+            elif args.engine == "trend-jacking":
+                out = run_trend_jack(client, topic, config)
+            elif args.engine == "seo-directory":
+                out = run_seo_directory(client, topic, config)
+            else:
+                out = run_satire_loop(client, topic, winners, config)
+
+            history.insert(0, {
+                "topicHash": topic["topicHash"],
+                "title": topic["title"],
+                "engineId": args.engine,
+                "status": out["status"],
+                "loggedAt": datetime.now(timezone.utc).isoformat(),
+            })
+            if out["status"] != "aborted":
+                results.append(out)
+            else:
+                print(f"Aborted topic '{topic['title']}' at quality gate (score {out.get('score')}/10).")
+        except Exception as exc:
+            print(f"Error processing topic '{topic.get('title', '')}': {exc}")
+            if idx == 0 and len(topics) == 1:
+                raise
 
     save_json("data/history.json", history[:200])
     save_json("output/ready_to_render.json", results)

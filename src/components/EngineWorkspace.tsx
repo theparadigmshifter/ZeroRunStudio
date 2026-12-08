@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  Film,
   Loader2,
   Play,
   Sparkles,
@@ -11,6 +12,7 @@ import {
 import type {
   EngineId,
   PipelineRun,
+  StudioConfig,
   StudioState,
   TrendCandidate,
 } from '../types.ts';
@@ -20,6 +22,7 @@ import {
   Engine3Preview,
   Engine4Preview,
 } from './EnginePreviews.tsx';
+import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
 
 interface EngineWorkspaceProps {
   engineId: EngineId;
@@ -39,6 +42,8 @@ interface EngineWorkspaceProps {
     criticScore: number;
     notes: string;
   }) => Promise<void>;
+  onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
+  onOpenPlaybackSuite: () => void;
 }
 
 const ENGINE_META: Record<
@@ -107,6 +112,8 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   prefillTopic,
   onRunPipeline,
   onPromoteWinner,
+  onSaveConfig,
+  onOpenPlaybackSuite,
 }) => {
   const meta = ENGINE_META[engineId];
   const engineRuns = state.runs.filter((r) => r.engineId === engineId);
@@ -353,6 +360,40 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
                 </div>
               ))}
             </div>
+          </div>
+
+          {/* Quick Social Toggles & Playback Suite Action */}
+          <div className="space-y-4">
+            {(activeRun.engineId === 'satire-commentary' ||
+              activeRun.engineId === 'vintage-comic') && (
+              <div className="flex flex-col gap-3 rounded-lg border border-slate-800 bg-[#111827] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-slate-300">
+                  Want to scrub scenes, test 16:9 vs 9:16, or export a `.webm` draft before publishing?
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenPlaybackSuite}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 whitespace-nowrap shrink-0"
+                >
+                  <Film className="h-3.5 w-3.5" />
+                  <span>Open in Video Playback Suite</span>
+                </button>
+              </div>
+            )}
+
+            <SocialAutoPostControls
+              socialAutoPost={
+                state.config.socialAutoPost ?? {
+                  masterEnabled: true,
+                  youtubeShorts: true,
+                  xTwitter: true,
+                  threads: false,
+                  tiktok: false,
+                  beehiivNewsletter: true,
+                }
+              }
+              onSaveConfig={onSaveConfig}
+            />
           </div>
 
           {/* Engine-Specific Preview */}

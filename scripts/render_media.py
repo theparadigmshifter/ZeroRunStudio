@@ -1,50 +1,109 @@
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import edge_tts
 
 CONFIG_PATH = "config/engine_config.json"
 
 
-def format_srt_ts(ticks_100ns: int) -> str:
-    ms_total = max(0, int(ticks_100ns / 10_000))
+def format_srt_ts(ms_total: int) -> str:
+    ms_total = max(0, int(ms_total))
     hours, rem = divmod(ms_total, 3_600_000)
     minutes, rem = divmod(rem, 60_000)
     seconds, ms = divmod(rem, 1_000)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d},{ms:03d}"
 
 
-async def synthesize(script: str, voice: str, rate: str, mp3_path: str, srt_path: str):
-    communicate = edge_tts.Communicate(script, voice, rate=rate)
+def build_estimated_srt(script: str, srt_path: str) -> float:
+    words = [w for w in script.split() if w.strip()]
+    cursor_ms = 0
+    step_ms = 360
     srt_lines = []
-    idx = 1
-    with open(mp3_path, "wb") as f:
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                f.write(chunk["data"])
-            elif chunk["type"] == "WordBoundary":
-                start = format_srt_ts(chunk.get("offset", 0))
-                end = format_srt_ts(chunk.get("offset", 0) + chunk.get("duration", 3500000))
-                text = (chunk.get("text") or "").strip()
-                if text:
-                    srt_lines.append(f"{idx}\n{start} --> {end}\n{text}\n")
-                    idx += 1
-
+    for idx, word in enumerate(words, start=1):
+        start = format_srt_ts(cursor_ms)
+        end = format_srt_ts(cursor_ms + step_ms)
+        srt_lines.append(f"{idx}\n{start} --> {end}\n{word}\n")
+        cursor_ms += step_ms
     with open(srt_path, "w", encoding="utf-8") as f:
         f.write("\n".join(srt_lines))
+    return max(4.0, cursor_ms / 1000.0)
 
 
-def render_vertical_mp4(mp3_path: str, srt_path: str, out_mp4: str):
-    vf = f"subtitles={srt_path}:force_style='Fontsize=18,PrimaryColour=&H00FFFFFF,Alignment=10'" if os.path.getsize(srt_path) > 0 else "null"
-    cmd = [
+async def synthesize(script: str, voice: str, rate: str, audio_path: str, srt_path: str):
+    os.makedirs(os.path.dirname(audio_path), exist_ok=True)
+    try:
+        communicate = edge_tts.Communicate(script, voice, rate=rate)
+        srt_lines = []
+        idx = 1
+        with open(audio_path, "wb") as f:
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    f.write(chunk["data"])
+                elif chunk["type"] == "WordBoundary":
+                    start_ms = int(chunk.get("offset", 0) / 10_000)
+                    dur_ms = int(chunk.get("duration", 3_500_000) / 10_000)
+                    text = (chunk.get("text") or "").strip()
+                    if text:
+                        srt_lines.append(
+                            f"{idx}\n{format_srt_ts(start_ms)} --> {format_srt_ts(start_ms + dur_ms)}\n{text}\n"
+                        )
+                        idx += 1
+
+        if os.path.exists(audio_path) and os.path.getsize(audio_path) > 1000:
+            if srt_lines:
+                with open(srt_path, "w", encoding="utf-8") as f:
+                    f.write("\n".join(srt_lines))
+            else:
+                build_estimated_srt(script, srt_path)
+            return
+    except Exception as exc:
+        print(f"edge-tts failed ({exc}); switching to local fallback TTS...")
+
+    duration_sec = build_estimated_srt(script, srt_path)
+    wav_tmp = audio_path + ".wav"
+    if shutil.which("espeak-ng"):
+        subprocess.run(["espeak-ng", "-s", "165", "-w", wav_tmp, script], check=True)
+        subprocess.run(["ffmpeg", "-y", "-i", wav_tmp, audio_path], check=True)
+        if os.path.exists(wav_tmp):
+            os.remove(wav_tmp)
+        print("Rendered fallback audio using espeak-ng.")
+    else:
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
+                "-t", f"{duration_sec:.2f}",
+                audio_path,
+            ],
+            check=True,
+        )
+        print("Rendered timed silent audio fallback (no TTS binary available).")
+
+
+def render_vertical_mp4(audio_path: str, srt_path: str, out_mp4: str):
+    has_srt = os.path.exists(srt_path) and os.path.getsize(srt_path) > 0
+    if has_srt:
+        vf_cmd = [
+            "ffmpeg", "-y",
+            "-f", "lavfi", "-i", "color=c=0x0A0E17:s=1080x1920:r=30",
+            "-i", audio_path,
+            "-vf", f"subtitles={srt_path}:force_style='Fontsize=18,PrimaryColour=&H00FFFFFF,Alignment=10'",
+            "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", out_mp4,
+        ]
+        res = subprocess.run(vf_cmd, capture_output=True, text=True)
+        if res.returncode == 0:
+            return
+        print(f"Subtitle burn-in warning; retrying clean canvas encode: {res.stderr[-200:]}")
+
+    fallback_cmd = [
         "ffmpeg", "-y",
         "-f", "lavfi", "-i", "color=c=0x0A0E17:s=1080x1920:r=30",
-        "-i", mp3_path,
-        "-vf", vf,
-        "-shortest", "-c:v", "libx264", "-c:a", "aac", out_mp4,
+        "-i", audio_path,
+        "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", out_mp4,
     ]
-    subprocess.run(cmd, check=True)
+    subprocess.run(fallback_cmd, check=True)
 
 
 async def main():

@@ -24,6 +24,122 @@ const DEFAULT_REVENUE_GOALS = {
   blendedRpmUsd: 2.4,
 };
 
+const DEFAULT_SOCIAL_AUTO_POST = {
+  masterEnabled: true,
+  youtubeShorts: true,
+  xTwitter: true,
+  threads: false,
+  tiktok: false,
+  beehiivNewsletter: true,
+};
+
+const DEFAULT_ROADMAP_ITEMS = [
+  {
+    id: 'rm-1',
+    phase: 'Phase 1 · Core $0 Engines' as const,
+    title: 'Zero-key Reddit & Hacker News Trend Scout',
+    detail: 'Live .json and Firebase API ingestion with 48-hour SHA1 topic deduplication.',
+    railOrStack: 'Express Proxy · history.json',
+    status: 'done' as const,
+  },
+  {
+    id: 'rm-2',
+    phase: 'Phase 1 · Core $0 Engines' as const,
+    title: '4 Parallel Gemini Multi-Agent Engines & Critic Gate',
+    detail: 'Satire Commentary, Vintage Comic, Trend-Jacking Bot, and SEO Directories with >= 8/10 rewrite gate.',
+    railOrStack: 'Gemini 4 Hydrogen + 3.1 Flash Lite',
+    status: 'done' as const,
+  },
+  {
+    id: 'rm-3',
+    phase: 'Phase 1 · Core $0 Engines' as const,
+    title: 'GitHub Actions Cron, Google Drive Sync & Projections',
+    detail: 'Autonomous scheduled rendering workflows, Drive ledger backups, and 12-month revenue projections.',
+    railOrStack: 'GitHub Actions · edge-tts · FFmpeg · Drive API',
+    status: 'done' as const,
+  },
+  {
+    id: 'rm-4',
+    phase: 'Phase 1 · Core $0 Engines' as const,
+    title: 'First Live YouTube Shorts OAuth Auto-Upload',
+    detail: 'Authorize YOUTUBE_TOKEN_JSON secret in GitHub repo for hands-free Shorts publishing + pinned affiliate comments.',
+    railOrStack: 'YouTube Data API v3',
+    status: 'in_progress' as const,
+  },
+  {
+    id: 'rm-5',
+    phase: 'Phase 2 · Revenue Retrieval' as const,
+    title: 'Output Chain: Automated Payout & Commission Ingestion',
+    detail: 'Pull realized payouts from YouTube AdSense, Amazon Associates, Beehiiv Boosts, and Gumroad/Printful into treasury_ledger.json.',
+    railOrStack: 'Stripe Connect · Mercury / Wise Webhooks',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-6',
+    phase: 'Phase 2 · Revenue Retrieval' as const,
+    title: 'Automated Profit Split & Live Earnings Sync',
+    detail: 'Auto-tag net realized payouts (70% Owner Reserve / 30% Growth Pool) and sync directly to the Overview goal tracker.',
+    railOrStack: 'Treasury Ledger · Overview API',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-7',
+    phase: 'Phase 3 · Funds Management' as const,
+    title: 'Input Chain: Guarded Virtual Card Budgets for Agents',
+    detail: 'Issue capped virtual cards per engine funded strictly from realized profits with hard daily/monthly ceilings.',
+    railOrStack: 'Stripe Issuing · Privacy.com · PayPal Business',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-8',
+    phase: 'Phase 3 · Funds Management' as const,
+    title: 'ROAS-Gated Campaign Boosts & Kill-Switch Freeze',
+    detail: 'Treasury Guard agent boosts only proven winners.json performers on X/TikTok/Beehiiv and freezes all cards when Kill-Switch triggers.',
+    railOrStack: 'Treasury Guard · Kill-Switch API',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-9',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Colab Mode: Virtual Writers Room & Inline Co-Authoring',
+    detail: 'Interactive split-canvas where you pitch rough hooks, vote on angles, rewrite beats alongside the Scriptwriter and Ruthless Critic, and lock human edits before rendering.',
+    railOrStack: 'Multi-Agent Co-Pilot · Diff & Beat Editor',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-10',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Live Brainstorm Table & Selectable Agent Personas',
+    detail: 'Back-and-forth roundtable with Deadpan Critic, Vintage Historian, and Hook Surgeon personas, shared scratchpad notes, and 1-click export to the Playback Suite.',
+    railOrStack: 'Gemini Session Context · winners.json',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-13',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Quality & Cost Tier Toggles (Manual & Colab Runs)',
+    detail: 'Per-run selector switching between Draft ($0 fast/lite), Standard Critic-Gated, and Flagship Cinema passes to balance generation cost vs polish before publishing.',
+    railOrStack: 'Model & Render Tier Router · Token Cap',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-11',
+    phase: 'Phase 5 · Cinema Craft & Exit Plan' as const,
+    title: 'Cinema Craft Guide: Continuity, Pacing & Awesome Video Playbook',
+    detail: 'In-app tips, tricks, and prompt templates for AI video continuity (seed/character locking), 2-second visual pattern interrupts, sound risers, and cinematic retention.',
+    railOrStack: 'Veo / Gemini Omni · FFmpeg LUTs · Retention Guide',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-12',
+    phase: 'Phase 5 · Cinema Craft & Exit Plan' as const,
+    title: 'Sales Agent & Monetized App Exit Strategy (Post-Revenue)',
+    detail: 'After revenue streams pass verified 90-day testing, deploy an autonomous Sales Agent for outbound licensing, valuation proof decks (Acquire.com/Flippa), and buyer handoff.',
+    railOrStack: 'Verified MRR Ledger · Acquire.com / Outbound Agent',
+    status: 'planned' as const,
+  },
+];
+
 const DEFAULT_CONFIG: StudioConfig = {
   killSwitchActive: false,
   dailyPostCap: 3,
@@ -40,6 +156,8 @@ const DEFAULT_CONFIG: StudioConfig = {
   voiceName: 'en-US-ChristopherNeural',
   voiceRate: '+8%',
   revenueGoals: DEFAULT_REVENUE_GOALS,
+  socialAutoPost: DEFAULT_SOCIAL_AUTO_POST,
+  roadmapItems: DEFAULT_ROADMAP_ITEMS,
 };
 
 const DEFAULT_WINNERS: WinnerEntry[] = [
@@ -103,6 +221,21 @@ export function loadStudioState(): StudioState {
             ...(parsed.config?.revenueGoals?.earningsByEngine ?? {}),
           },
         },
+        socialAutoPost: {
+          ...DEFAULT_SOCIAL_AUTO_POST,
+          ...(parsed.config?.socialAutoPost ?? {}),
+        },
+        roadmapItems: (() => {
+          const existing = Array.isArray(parsed.config?.roadmapItems)
+            ? parsed.config.roadmapItems
+            : [];
+          if (existing.length === 0) return DEFAULT_ROADMAP_ITEMS;
+          const existingIds = new Set(existing.map((item) => item.id));
+          const missingDefaults = DEFAULT_ROADMAP_ITEMS.filter(
+            (def) => !existingIds.has(def.id)
+          );
+          return [...existing, ...missingDefaults];
+        })(),
       },
       winners: Array.isArray(parsed.winners) ? parsed.winners : DEFAULT_WINNERS,
       history: Array.isArray(parsed.history) ? parsed.history : [],
@@ -142,6 +275,10 @@ export function updateStudioConfig(nextConfig: Partial<StudioConfig>): StudioSta
           ...current.config.revenueGoals.earningsByEngine,
           ...(nextConfig.revenueGoals?.earningsByEngine ?? {}),
         },
+      },
+      socialAutoPost: {
+        ...current.config.socialAutoPost,
+        ...(nextConfig.socialAutoPost ?? {}),
       },
     },
   };

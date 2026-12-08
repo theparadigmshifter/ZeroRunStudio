@@ -5,9 +5,11 @@ import {
   Compass,
   Download,
   FileSpreadsheet,
+  Film,
   Flame,
   FolderGit2,
   HardDrive,
+  Map,
   Menu,
   ShieldAlert,
   ShieldCheck,
@@ -32,10 +34,14 @@ import { EngineWorkspace } from './components/EngineWorkspace.tsx';
 import { LedgersPanel } from './components/LedgersPanel.tsx';
 import { GithubKitPanel } from './components/GithubKitPanel.tsx';
 import { GoogleDrivePanel } from './components/GoogleDrivePanel.tsx';
+import { RoadmapPanel } from './components/RoadmapPanel.tsx';
+import { VideoPlaybackSuite } from './components/VideoPlaybackSuite.tsx';
 
 type StudioView =
   | 'overview'
   | 'scout'
+  | 'playback-suite'
+  | 'roadmap'
   | 'satire-commentary'
   | 'vintage-comic'
   | 'trend-jacking'
@@ -52,6 +58,8 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'overview', label: 'Overview & Revenue', group: 'command', icon: Activity },
   { id: 'scout', label: 'Live Trend Scout', group: 'command', icon: Compass },
+  { id: 'playback-suite', label: 'Video Playback Suite', group: 'command', icon: Film },
+  { id: 'roadmap', label: 'App Roadmap', group: 'command', icon: Map },
   { id: 'satire-commentary', label: '01. Satire Commentary', group: 'engines', icon: Tv },
   { id: 'vintage-comic', label: '02. Vintage Comic', group: 'engines', icon: BookOpen },
   { id: 'trend-jacking', label: '03. Trend-Jacking Bot', group: 'engines', icon: Zap },
@@ -89,6 +97,15 @@ const DEFAULT_FALLBACK_STATE: StudioState = {
       avgViewsPerPost: 4500,
       blendedRpmUsd: 2.4,
     },
+    socialAutoPost: {
+      masterEnabled: true,
+      youtubeShorts: true,
+      xTwitter: true,
+      threads: false,
+      tiktok: false,
+      beehiivNewsletter: true,
+    },
+    roadmapItems: [],
   },
   winners: [],
   history: [],
@@ -354,6 +371,19 @@ export default function App() {
               config={state.config}
               onDispatchToEngine={handleDispatchToEngine}
             />
+          ) : activeView === 'playback-suite' ? (
+            <VideoPlaybackSuite
+              runs={state.runs}
+              config={state.config}
+              onSaveConfig={handleSaveConfig}
+              onPromoteWinner={handlePromoteWinner}
+              onGoToEngine={(eid) => setActiveView(eid)}
+            />
+          ) : activeView === 'roadmap' ? (
+            <RoadmapPanel
+              config={state.config}
+              onSaveConfig={handleSaveConfig}
+            />
           ) : activeView === 'ledgers' ? (
             <LedgersPanel
               state={state}
@@ -376,6 +406,8 @@ export default function App() {
               prefillTopic={prefillTopics[activeView] ?? null}
               onRunPipeline={handleRunPipeline}
               onPromoteWinner={handlePromoteWinner}
+              onSaveConfig={handleSaveConfig}
+              onOpenPlaybackSuite={() => setActiveView('playback-suite')}
             />
           )}
         </main>

@@ -54,9 +54,9 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install FFmpeg and Python dependencies
+      - name: Install FFmpeg, espeak-ng fallback TTS, and Python dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg
+          sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng
           pip install -r requirements.txt
 
       - name: Scout live trends and deduplicate against history.json
@@ -87,8 +87,7 @@ jobs:
           git config user.name "zerorun-bot"
           git config user.email "bot@users.noreply.github.com"
           git add data/history.json output/ || true
-          git diff --staged --quiet || git commit -m "chore: log automated pipeline run"
-          git push
+          git diff --staged --quiet || (git commit -m "chore: log automated pipeline run" && git pull --rebase origin main && git push)
 `;
 
   const weeklyTuneYml = `name: Weekly Self-Tuning Analytics Loop
@@ -223,8 +222,11 @@ from datetime import datetime, timezone
 from google import genai
 from google.genai import types
 
+import re
+
 MODEL = "gemini-4-hydrogen"
 FALLBACK_MODEL = "gemini-3.1-flash-lite"
+EXTERNAL_FALLBACK_MODEL = "gemini-2.5-flash"
 
 def load_json(path: str, default):
     if not os.path.exists(path):
@@ -233,12 +235,14 @@ def load_json(path: str, default):
         return json.load(f)
 
 def save_json(path: str, payload):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
 
 def call_gemini_json(client: genai.Client, system: str, prompt: str) -> dict:
-    attempts = [(MODEL, 0), (MODEL, 1.5), (FALLBACK_MODEL, 1.0), (FALLBACK_MODEL, 2.5)]
+    attempts = [(MODEL, 0), (MODEL, 2.0), (FALLBACK_MODEL, 1.5), (EXTERNAL_FALLBACK_MODEL, 2.0)]
     last_err = None
     for model_name, delay in attempts:
         if delay > 0:
@@ -252,12 +256,13 @@ def call_gemini_json(client: genai.Client, system: str, prompt: str) -> dict:
                     response_mime_type="application/json",
                 ),
             )
-            return json.loads((resp.text or "{}").strip())
+            cleaned = re.sub(r"^\`\`\`(?:json)?\\s*|\\s*\`\`\`$", "", (resp.text or "{}").strip(), flags=re.IGNORECASE)
+            return json.loads(cleaned or "{}")
         except Exception as exc:
             last_err = exc
-            if any(k in str(exc) for k in ("503", "UNAVAILABLE", "429", "high demand")):
-                continue
-            raise
+            if any(k in str(exc) for k in ("403", "API_KEY_INVALID")):
+                raise
+            continue
     raise last_err
 
 def run_satire_loop(client: genai.Client, topic: dict, winners: list, config: dict) -> dict:
@@ -356,32 +361,71 @@ if __name__ == "__main__":
   const renderMediaPy = `import asyncio
 import json
 import os
+import shutil
 import subprocess
 import edge_tts
 
 VOICE = "${config.voiceName}"
 RATE = "${config.voiceRate}"
 
-async def synthesize(script: str, mp3_path: str, srt_path: str):
-    communicate = edge_tts.Communicate(script, VOICE, rate=RATE)
-    submaker = edge_tts.SubMaker()
-    with open(mp3_path, "wb") as f:
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                f.write(chunk["data"])
-            elif chunk["type"] == "WordBoundary":
-                submaker.feed(chunk)
+def format_srt_ts(ms_total: int) -> str:
+    ms_total = max(0, int(ms_total))
+    hours, rem = divmod(ms_total, 3_600_000)
+    minutes, rem = divmod(rem, 60_000)
+    seconds, ms = divmod(rem, 1_000)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{ms:03d}"
+
+def build_estimated_srt(script: str, srt_path: str) -> float:
+    words = [w for w in script.split() if w.strip()]
+    cursor_ms = 0
+    step_ms = 360
+    srt_lines = []
+    for idx, word in enumerate(words, start=1):
+        srt_lines.append(f"{idx}\\n{format_srt_ts(cursor_ms)} --> {format_srt_ts(cursor_ms + step_ms)}\\n{word}\\n")
+        cursor_ms += step_ms
     with open(srt_path, "w", encoding="utf-8") as f:
-        f.write(submaker.get_srt())
+        f.write("\\n".join(srt_lines))
+    return max(4.0, cursor_ms / 1000.0)
+
+async def synthesize(script: str, mp3_path: str, srt_path: str):
+    try:
+        communicate = edge_tts.Communicate(script, VOICE, rate=RATE)
+        srt_lines = []
+        idx = 1
+        with open(mp3_path, "wb") as f:
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    f.write(chunk["data"])
+                elif chunk["type"] == "WordBoundary":
+                    start_ms = int(chunk.get("offset", 0) / 10_000)
+                    dur_ms = int(chunk.get("duration", 3_500_000) / 10_000)
+                    text = (chunk.get("text") or "").strip()
+                    if text:
+                        srt_lines.append(f"{idx}\\n{format_srt_ts(start_ms)} --> {format_srt_ts(start_ms + dur_ms)}\\n{text}\\n")
+                        idx += 1
+        if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 1000:
+            if srt_lines:
+                with open(srt_path, "w", encoding="utf-8") as f:
+                    f.write("\\n".join(srt_lines))
+            else:
+                build_estimated_srt(script, srt_path)
+            return
+    except Exception as exc:
+        print(f"edge-tts failed ({exc}); using fallback audio.")
+
+    dur = build_estimated_srt(script, srt_path)
+    if shutil.which("espeak-ng"):
+        subprocess.run(["espeak-ng", "-s", "165", "-w", mp3_path + ".wav", script], check=True)
+        subprocess.run(["ffmpeg", "-y", "-i", mp3_path + ".wav", mp3_path], check=True)
+    else:
+        subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", f"{dur:.2f}", mp3_path], check=True)
 
 def render_vertical_mp4(mp3_path: str, srt_path: str, out_mp4: str):
-    # Generates a clean 9:16 dark matte video with burned-in subtitles when no B-roll clip is provided
     cmd = [
         "ffmpeg", "-y",
         "-f", "lavfi", "-i", "color=c=0x0A0E17:s=1080x1920:r=30",
         "-i", mp3_path,
-        "-vf", f"subtitles={srt_path}:force_style='Fontsize=18,PrimaryColour=&H00FFFFFF,Alignment=10'",
-        "-shortest", "-c:v", "libx264", "-c:a", "aac", out_mp4
+        "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", out_mp4
     ]
     subprocess.run(cmd, check=True)
 
@@ -419,6 +463,13 @@ def main():
     if not token_raw or not os.path.exists("output/ready_to_render.json"):
         print("Missing YOUTUBE_TOKEN_JSON or rendered queue. Skipping upload.")
         return
+
+    if os.path.exists("config/engine_config.json"):
+        with open("config/engine_config.json", "r", encoding="utf-8") as f:
+            social_cfg = json.load(f).get("socialAutoPost", {})
+            if social_cfg and (not social_cfg.get("masterEnabled", True) or not social_cfg.get("youtubeShorts", True)):
+                print("YouTube auto-post toggle is OFF. Keeping video in draft review queue.")
+                return
 
     creds = Credentials.from_authorized_user_info(json.loads(token_raw))
     youtube = build("youtube", "v3", credentials=creds)
