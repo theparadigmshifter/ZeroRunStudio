@@ -33,6 +33,7 @@ import {
   type IdeaModelOptionId,
 } from '../lib/ideaModels.ts';
 import { FieldIdeaButton } from './FieldIdeaButton.tsx';
+import { AiRewriteButton } from './AiRewriteButton.tsx';
 
 interface RunReviewGateCardProps {
   run: PipelineRun;
@@ -168,9 +169,13 @@ export const RunReviewGateCard: React.FC<RunReviewGateCardProps> = ({
   return (
     <section className="rounded-lg border border-slate-800 bg-[#111827] p-4 sm:p-5 space-y-4">
       {/* Header + Review Actions */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+      <div
+        className={`flex flex-col gap-3 ${
+          compact ? '' : 'lg:flex-row lg:items-start lg:justify-between'
+        }`}
+      >
         <div className="space-y-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <ShieldCheck
               className={`h-4 w-4 shrink-0 ${
                 report.canPublish ? 'text-emerald-400' : 'text-amber-400'
@@ -181,7 +186,7 @@ export const RunReviewGateCard: React.FC<RunReviewGateCardProps> = ({
             </h3>
             <span className="font-mono text-xs text-slate-500">·</span>
             <span
-              className={`font-mono text-xs font-semibold ${
+              className={`font-mono text-xs font-semibold whitespace-nowrap ${
                 effectiveStatus === 'locked'
                   ? 'text-emerald-300'
                   : effectiveStatus === 'approved'
@@ -195,7 +200,7 @@ export const RunReviewGateCard: React.FC<RunReviewGateCardProps> = ({
             </span>
           </div>
 
-          <p className="font-mono text-[11px] text-slate-400 tabular-nums">
+          <p className="font-mono text-[11px] leading-relaxed text-slate-400 tabular-nums break-words">
             v{revision} · {run.editedByHuman ? 'Human-edited' : 'AI draft'} · {servedModel} ·{' '}
             {(run.qualityTier ?? 'standard').toUpperCase()} tier
             {run.syntheticVoiceLabel ? ` · ${run.syntheticVoiceLabel}` : ''}
@@ -346,18 +351,32 @@ export const RunReviewGateCard: React.FC<RunReviewGateCardProps> = ({
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-[11px] font-medium text-slate-400">Title</label>
-                <FieldIdeaButton
-                  fieldType="title"
-                  label="Generate Titles"
-                  currentValue={titleInput}
-                  context={`Topic: ${run.topicTitle}\nHook: ${hookInput}\nBody: ${bodyInput.slice(0, 600)}`}
-                  engineId={run.engineId}
-                  modelOptionId={ideaModelId}
-                  onModelChange={setIdeaModelId}
-                  onApply={(text) => setTitleInput(text)}
-                />
+                <div className="flex items-center gap-1.5">
+                  {titleInput.trim().length > 0 && (
+                    <AiRewriteButton
+                      compact
+                      currentText={titleInput}
+                      fieldLabel="Run Title"
+                      context={`Topic: ${run.topicTitle}\nHook: ${hookInput}`}
+                      engineId={run.engineId}
+                      defaultModelId={ideaModelId}
+                      onApply={(text) => setTitleInput(text)}
+                      onStateUpdate={onStateUpdate}
+                    />
+                  )}
+                  <FieldIdeaButton
+                    fieldType="title"
+                    label="Generate Titles"
+                    currentValue={titleInput}
+                    context={`Topic: ${run.topicTitle}\nHook: ${hookInput}\nBody: ${bodyInput.slice(0, 600)}`}
+                    engineId={run.engineId}
+                    modelOptionId={ideaModelId}
+                    onModelChange={setIdeaModelId}
+                    onApply={(text) => setTitleInput(text)}
+                  />
+                </div>
               </div>
               <input
                 type="text"
@@ -368,20 +387,34 @@ export const RunReviewGateCard: React.FC<RunReviewGateCardProps> = ({
               />
             </div>
             <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-[11px] font-medium text-slate-400">
                   Opening Hook / CTA
                 </label>
-                <FieldIdeaButton
-                  fieldType="hook"
-                  label="Generate Hooks"
-                  currentValue={hookInput}
-                  context={`Topic: ${run.topicTitle}\nTitle: ${titleInput}\nBody: ${bodyInput.slice(0, 600)}`}
-                  engineId={run.engineId}
-                  modelOptionId={ideaModelId}
-                  onModelChange={setIdeaModelId}
-                  onApply={(text) => setHookInput(text)}
-                />
+                <div className="flex items-center gap-1.5">
+                  {hookInput.trim().length > 0 && (
+                    <AiRewriteButton
+                      compact
+                      currentText={hookInput}
+                      fieldLabel="Opening Hook / CTA"
+                      context={`Topic: ${run.topicTitle}\nTitle: ${titleInput}`}
+                      engineId={run.engineId}
+                      defaultModelId={ideaModelId}
+                      onApply={(text) => setHookInput(text)}
+                      onStateUpdate={onStateUpdate}
+                    />
+                  )}
+                  <FieldIdeaButton
+                    fieldType="hook"
+                    label="Generate Hooks"
+                    currentValue={hookInput}
+                    context={`Topic: ${run.topicTitle}\nTitle: ${titleInput}\nBody: ${bodyInput.slice(0, 600)}`}
+                    engineId={run.engineId}
+                    modelOptionId={ideaModelId}
+                    onModelChange={setIdeaModelId}
+                    onApply={(text) => setHookInput(text)}
+                  />
+                </div>
               </div>
               <input
                 type="text"
@@ -395,11 +428,23 @@ export const RunReviewGateCard: React.FC<RunReviewGateCardProps> = ({
 
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <label className="font-medium">Script / Deliverable Body</label>
+                {bodyInput.trim().length > 0 && (
+                  <AiRewriteButton
+                    compact
+                    currentText={bodyInput}
+                    fieldLabel="Script / Deliverable Body"
+                    context={`Topic: ${run.topicTitle}\nTitle: ${titleInput}\nHook: ${hookInput}`}
+                    engineId={run.engineId}
+                    defaultModelId={ideaModelId}
+                    onApply={(text) => setBodyInput(text)}
+                    onStateUpdate={onStateUpdate}
+                  />
+                )}
                 <FieldIdeaButton
                   fieldType="body"
-                  label="Rewrite / Generate Body"
+                  label="Generate Fresh Body"
                   currentValue={bodyInput}
                   context={`Topic: ${run.topicTitle}\nTitle: ${titleInput}\nHook: ${hookInput}`}
                   engineId={run.engineId}

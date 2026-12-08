@@ -5,16 +5,20 @@ import {
   Circle,
   Plus,
   Trash2,
+  Users,
 } from 'lucide-react';
 import type { RoadmapItem, StudioConfig } from '../types.ts';
 import { FieldIdeaButton } from './FieldIdeaButton.tsx';
+import { VideoChainBlueprint } from './VideoChainBlueprint.tsx';
 
 interface RoadmapPanelProps {
   config: StudioConfig;
   onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
+  onOpenCastingRoom?: () => void;
 }
 
 const PHASES: RoadmapItem['phase'][] = [
+  'Phase 0 · Top Priority · Video Instead of Slides',
   'Phase 1 · Core $0 Engines',
   'Phase 2 · Revenue Retrieval',
   'Phase 3 · Funds Management',
@@ -38,13 +42,14 @@ const STATUS_LABEL: Record<RoadmapItem['status'], string> = {
 export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   config,
   onSaveConfig,
+  onOpenCastingRoom,
 }) => {
   const items = config.roadmapItems ?? [];
   const [filter, setFilter] = useState<'all' | RoadmapItem['status']>('all');
   const [newTitle, setNewTitle] = useState('');
   const [newDetail, setNewDetail] = useState('');
   const [newPhase, setNewPhase] = useState<RoadmapItem['phase']>(
-    'Phase 1 · Core $0 Engines'
+    'Phase 0 · Top Priority · Video Instead of Slides'
   );
   const [newRail, setNewRail] = useState('');
   const [saving, setSaving] = useState(false);
@@ -94,7 +99,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-medium text-slate-400">
-            Development Progress · Revenue Retrieval & Funds Management Milestones
+            Top Priority: Real Video Render Chain · Studio-in-a-Box & Revenue Milestones
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-100">
             Product Roadmap & To-Do Tracker
@@ -104,6 +109,9 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
           Monthly Target: ${config.revenueGoals.monthlyGoalUsd.toLocaleString()}/mo
         </span>
       </div>
+
+      {/* Top Priority Video Instead of Slides Blueprint & Cost Calculator */}
+      <VideoChainBlueprint blendedRpmUsd={config.revenueGoals.blendedRpmUsd} />
 
       {/* 4-Column Progress Summary */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -299,6 +307,16 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 pl-7 sm:pl-0">
+                      {item.id === 'rm-20' && onOpenCastingRoom && (
+                        <button
+                          type="button"
+                          onClick={onOpenCastingRoom}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap shrink-0"
+                        >
+                          <Users className="h-3.5 w-3.5" />
+                          <span>Open Interview Room</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void handleCycleStatus(item.id)}

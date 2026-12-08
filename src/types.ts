@@ -71,6 +71,7 @@ export interface SocialGateStatus {
 export interface RoadmapItem {
   id: string;
   phase:
+    | 'Phase 0 · Top Priority · Video Instead of Slides'
     | 'Phase 1 · Core $0 Engines'
     | 'Phase 2 · Revenue Retrieval'
     | 'Phase 3 · Funds Management'
@@ -138,6 +139,62 @@ export interface PreDeliveryReport {
   findings: ValidationFinding[];
 }
 
+export type AgentRoomDepartment =
+  | "Writers' Room"
+  | 'Producer & Creative Direction'
+  | 'Intelligence & Trend Scout'
+  | 'Growth & Monetization'
+  | 'Quality Control';
+
+export type HiredAgentAvatarArchetype =
+  | 'music-producer'
+  | 'noir-writer'
+  | 'tech-hacker'
+  | 'art-director'
+  | 'comedy-host'
+  | 'archive-scholar';
+
+export interface HiredAgentAvatarSpec {
+  archetype: HiredAgentAvatarArchetype;
+  accentHex: string;
+  bgHex: string;
+  skinTone: string;
+}
+
+export interface InterviewMessage {
+  id: string;
+  sender: 'director' | 'applicant';
+  text: string;
+  timestamp: string;
+}
+
+export interface RecruitApplicant {
+  id: string;
+  fullName: string;
+  firstName: string;
+  title: string;
+  department: AgentRoomDepartment;
+  specialty: string;
+  matchScore: number;
+  yearsExperience: number;
+  previousCredits: string[];
+  pitchIdea: string;
+  sampleLine: string;
+  personality: string;
+  catchphrase: string;
+  fuel: string;
+  petPeeve: string;
+  systemPromptDirective: string;
+  avatar: HiredAgentAvatarSpec;
+}
+
+export interface HiredStudioAgent extends RecruitApplicant {
+  active: boolean;
+  engines: EngineId[];
+  hiredForBrief: string;
+  hiredAt: string;
+}
+
 export interface StudioConfig {
   killSwitchActive: boolean;
   dailyPostCap: number;
@@ -152,6 +209,7 @@ export interface StudioConfig {
   aiBudget?: AiBudgetConfig;
   defaultQualityTier?: QualityTier;
   roadmapItems: RoadmapItem[];
+  hiredAgents?: HiredStudioAgent[];
 }
 
 export interface TrendCandidate {

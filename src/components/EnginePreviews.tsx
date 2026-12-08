@@ -4,12 +4,14 @@ import {
   Check,
   Copy,
   Download,
+  Edit3,
   ExternalLink,
   Eye,
   Loader2,
   Pause,
   Play,
   RotateCcw,
+  Save,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -23,9 +25,10 @@ import type {
   PipelineRun,
   StudioState,
 } from '../types.ts';
-import { updateRunContentApi } from '../lib/api.ts';
+import { patchRunArtifactApi, updateRunContentApi } from '../lib/api.ts';
 import { CreativeDirectionBanner } from './CreativeDirectionBanner.tsx';
 import { VoiceoverStudioSelector } from './VoiceoverStudioSelector.tsx';
+import { AiRewriteButton } from './AiRewriteButton.tsx';
 import type { GeminiVoiceName, VoiceoverTierId } from '../lib/voiceoverCatalog.ts';
 
 interface PromotePayload {
@@ -98,6 +101,14 @@ export const Engine1Preview: React.FC<{
   const [voTier, setVoTier] = useState<VoiceoverTierId>('gemini-flash-lite-tts');
   const [voPersona, setVoPersona] = useState<GeminiVoiceName>('Puck');
   const [studioAudioUrl, setStudioAudioUrl] = useState<string | null>(null);
+  const [editingDraftIdx, setEditingDraftIdx] = useState<number | null>(null);
+  const [draftHookEdit, setDraftHookEdit] = useState('');
+  const [draftScriptEdit, setDraftScriptEdit] = useState('');
+  const [savingDraftEdit, setSavingDraftEdit] = useState(false);
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [metaTitleEdit, setMetaTitleEdit] = useState(artifact.youtubeTitle);
+  const [metaCommentEdit, setMetaCommentEdit] = useState(artifact.pinnedComment);
+  const [savingMetaEdit, setSavingMetaEdit] = useState(false);
 
   const timerRef = useRef<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -153,8 +164,12 @@ export const Engine1Preview: React.FC<{
     setPlaying(false);
     setCurrentTime(0);
     setPromoted(false);
+    setEditingDraftIdx(null);
+    setEditingMeta(false);
+    setMetaTitleEdit(artifact.youtubeTitle);
+    setMetaCommentEdit(artifact.pinnedComment);
     stopAllAudio();
-  }, [run.id, artifact.winningDraftIndex, stopAllAudio]);
+  }, [run.id, artifact.winningDraftIndex, artifact.youtubeTitle, artifact.pinnedComment, stopAllAudio]);
 
   useEffect(() => {
     if (!playing) {
@@ -407,14 +422,17 @@ export const Engine1Preview: React.FC<{
               const isWinner = idx === artifact.winningDraftIndex;
               const isPreviewing = idx === previewDraftIdx;
               const isApplying = applyingDraftId === draft.id;
+              const isEditingThis = editingDraftIdx === idx;
               return (
                 <div
                   key={draft.id}
-                  onClick={() => handleSelectDraftForPreview(idx)}
+                  onClick={() => {
+                    if (!isEditingThis) handleSelectDraftForPreview(idx);
+                  }}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
+                    if (!isEditingThis && (e.key === 'Enter' || e.key === ' ')) {
                       e.preventDefault();
                       handleSelectDraftForPreview(idx);
                     }
@@ -442,19 +460,142 @@ export const Engine1Preview: React.FC<{
                     </span>
                   </div>
 
-                  <p className="mt-2 text-xs font-medium text-slate-400">
-                    3s Hook: <span className="text-slate-200">"{draft.hook}"</span>
-                  </p>
-                  <p className="mt-2 text-sm leading-relaxed text-slate-100">{draft.script}</p>
+                  {isEditingThis ? (
+                    <div
+                      className="mt-3 space-y-2.5 rounded-md border border-emerald-500/30 bg-[#0A0E17] p-3"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[11px] text-slate-400">3s Hook</label>
+                          <AiRewriteButton
+                            compact
+                            currentText={draftHookEdit}
+                            fieldLabel={`Draft ${idx + 1} · 3s Hook`}
+                            agentName="Bram Monotone"
+                            agentRole="Deadpan Scriptwriter"
+                            context={`Topic: ${run.topicTitle}\nAngle: ${artifact.angle}`}
+                            engineId="satire-commentary"
+                            onApply={setDraftHookEdit}
+                            onStateUpdate={onStateUpdate}
+                          />
+                        </div>
+                        <input
+                          type="text"
+                          value={draftHookEdit}
+                          onChange={(e) => setDraftHookEdit(e.target.value)}
+                          className="w-full rounded border border-slate-700 bg-[#111827] px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[11px] text-slate-400">Script Body</label>
+                          <AiRewriteButton
+                            compact
+                            currentText={draftScriptEdit}
+                            fieldLabel={`Draft ${idx + 1} · Satire Script`}
+                            agentName="Bram Monotone"
+                            agentRole="Deadpan Scriptwriter"
+                            context={`Topic: ${run.topicTitle}\nHook: ${draftHookEdit}`}
+                            engineId="satire-commentary"
+                            onApply={setDraftScriptEdit}
+                            onStateUpdate={onStateUpdate}
+                          />
+                        </div>
+                        <textarea
+                          rows={5}
+                          value={draftScriptEdit}
+                          onChange={(e) => setDraftScriptEdit(e.target.value)}
+                          className="w-full rounded border border-slate-700 bg-[#111827] p-2.5 text-xs leading-relaxed text-slate-100 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingDraftIdx(null)}
+                          className="rounded border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:text-white"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingDraftEdit}
+                          onClick={async () => {
+                            if (!onStateUpdate) return;
+                            setSavingDraftEdit(true);
+                            try {
+                              const nextDrafts = artifact.drafts.map((d, dIdx) =>
+                                dIdx === idx
+                                  ? {
+                                      ...d,
+                                      hook: draftHookEdit.trim(),
+                                      script: draftScriptEdit.trim(),
+                                      wordCount: draftScriptEdit
+                                        .trim()
+                                        .split(/\s+/)
+                                        .filter(Boolean).length,
+                                    }
+                                  : d
+                              );
+                              const updated = await patchRunArtifactApi(
+                                run.id,
+                                { drafts: nextDrafts },
+                                `Edited Writers' Room Draft ${idx + 1}.`
+                              );
+                              onStateUpdate(updated);
+                              setEditingDraftIdx(null);
+                            } finally {
+                              setSavingDraftEdit(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                        >
+                          {savingDraftEdit ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Save className="h-3 w-3" />
+                          )}
+                          <span>Save Draft</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="mt-2 text-xs font-medium text-slate-400">
+                        3s Hook: <span className="text-slate-200">"{draft.hook}"</span>
+                      </p>
+                      <p className="mt-2 text-sm leading-relaxed text-slate-100">{draft.script}</p>
+                    </>
+                  )}
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2.5">
                     <p className="flex-1 text-xs text-slate-400">
                       Critic Note: {draft.criticFeedback}
                     </p>
                     <div
-                      className="flex items-center gap-1.5 shrink-0"
+                      className="flex flex-wrap items-center gap-1.5 shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
+                      {onStateUpdate && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isEditingThis) {
+                              setEditingDraftIdx(null);
+                            } else {
+                              setDraftHookEdit(draft.hook);
+                              setDraftScriptEdit(draft.script);
+                              setEditingDraftIdx(idx);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#0A0E17] px-2 py-1 text-[11px] text-slate-200 hover:border-emerald-500/50 hover:text-emerald-300 whitespace-nowrap"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          <span>{isEditingThis ? 'Close' : 'Edit & AI'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleSelectDraftForPreview(idx)}
@@ -686,34 +827,137 @@ export const Engine1Preview: React.FC<{
               </button>
             </div>
 
-            {/* YouTube Metadata & Pinned Affiliate Hook */}
+            {/* YouTube Metadata & Pinned Affiliate Hook (Editable + AI Rewrite) */}
             <div className="space-y-3 border-t border-slate-800 pt-4 text-xs">
-              <div>
-                <span className="text-slate-400">YouTube Shorts Title</span>
-                <p className="mt-0.5 font-medium text-slate-100">{artifact.youtubeTitle}</p>
-              </div>
-              <div>
-                <span className="text-slate-400">Tags</span>
-                <p className="mt-0.5 font-mono text-slate-300">{artifact.tags.join(' · ')}</p>
-              </div>
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">
-                    Pinned Top Comment (commentThreads.insert)
-                  </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-slate-300">Packaging Metadata</span>
+                {onStateUpdate && (
                   <button
                     type="button"
-                    onClick={() => void handleCopyComment()}
-                    className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300"
+                    onClick={() => {
+                      setMetaTitleEdit(artifact.youtubeTitle);
+                      setMetaCommentEdit(artifact.pinnedComment);
+                      setEditingMeta((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] text-emerald-400 hover:text-emerald-300"
                   >
-                    {copiedComment ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    <span>{copiedComment ? 'Copied' : 'Copy'}</span>
+                    <Edit3 className="h-3 w-3" />
+                    <span>{editingMeta ? 'Cancel' : 'Edit & AI Rewrite'}</span>
                   </button>
-                </div>
-                <p className="mt-1 rounded border border-slate-800 bg-[#0A0E17] p-2.5 text-slate-200">
-                  {artifact.pinnedComment}
-                </p>
+                )}
               </div>
+
+              {editingMeta ? (
+                <div className="space-y-2.5 rounded-md border border-slate-800 bg-[#0A0E17] p-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] text-slate-400">YouTube Shorts Title</label>
+                      <AiRewriteButton
+                        compact
+                        currentText={metaTitleEdit}
+                        fieldLabel="YouTube Shorts Title"
+                        agentName="Zed Clickhook"
+                        agentRole="Metadata & Affiliate Packager"
+                        context={`Topic: ${run.topicTitle}\nAngle: ${artifact.angle}`}
+                        engineId="satire-commentary"
+                        onApply={setMetaTitleEdit}
+                        onStateUpdate={onStateUpdate}
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={metaTitleEdit}
+                      onChange={(e) => setMetaTitleEdit(e.target.value)}
+                      className="w-full rounded border border-slate-700 bg-[#111827] px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] text-slate-400">Pinned Top Comment</label>
+                      <AiRewriteButton
+                        compact
+                        currentText={metaCommentEdit}
+                        fieldLabel="Pinned Affiliate Comment"
+                        agentName="Zed Clickhook"
+                        agentRole="Metadata & Affiliate Packager"
+                        context={`Title: ${metaTitleEdit}`}
+                        engineId="satire-commentary"
+                        onApply={setMetaCommentEdit}
+                        onStateUpdate={onStateUpdate}
+                      />
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={metaCommentEdit}
+                      onChange={(e) => setMetaCommentEdit(e.target.value)}
+                      className="w-full rounded border border-slate-700 bg-[#111827] p-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={savingMetaEdit}
+                      onClick={async () => {
+                        if (!onStateUpdate) return;
+                        setSavingMetaEdit(true);
+                        try {
+                          const updated = await patchRunArtifactApi(
+                            run.id,
+                            {
+                              youtubeTitle: metaTitleEdit.trim(),
+                              pinnedComment: metaCommentEdit.trim(),
+                            },
+                            'Updated YouTube Title & Pinned Affiliate Comment.'
+                          );
+                          onStateUpdate(updated);
+                          setEditingMeta(false);
+                        } finally {
+                          setSavingMetaEdit(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      {savingMetaEdit ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Save className="h-3 w-3" />
+                      )}
+                      <span>Save Metadata</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <span className="text-slate-400">YouTube Shorts Title</span>
+                    <p className="mt-0.5 font-medium text-slate-100">{artifact.youtubeTitle}</p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Tags</span>
+                    <p className="mt-0.5 font-mono text-slate-300">{artifact.tags.join(' · ')}</p>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">
+                        Pinned Top Comment (commentThreads.insert)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyComment()}
+                        className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300"
+                      >
+                        {copiedComment ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedComment ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                    <p className="mt-1 rounded border border-slate-800 bg-[#0A0E17] p-2.5 text-slate-200">
+                      {artifact.pinnedComment}
+                    </p>
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -735,11 +979,25 @@ export const Engine1Preview: React.FC<{
 };
 
 export const Engine2Preview: React.FC<{
+  run?: PipelineRun;
   artifact: Engine2Artifact;
-}> = ({ artifact }) => {
+  onStateUpdate?: (next: StudioState) => void;
+}> = ({ run, artifact, onStateUpdate }) => {
   const [boardLook, setBoardLook] = useState<'director-noir' | 'classic-print'>('director-noir');
   const [voTier, setVoTier] = useState<VoiceoverTierId>('gemini-flash-lite-tts');
   const [voPersona, setVoPersona] = useState<GeminiVoiceName>('Charon');
+  const [editingComic, setEditingComic] = useState(false);
+  const [scriptEdit, setScriptEdit] = useState(artifact.narrationScript);
+  const [titleEdit, setTitleEdit] = useState(artifact.youtubeTitle);
+  const [ctaEdit, setCtaEdit] = useState(artifact.posterPrintCta);
+  const [savingComic, setSavingComic] = useState(false);
+
+  useEffect(() => {
+    setScriptEdit(artifact.narrationScript);
+    setTitleEdit(artifact.youtubeTitle);
+    setCtaEdit(artifact.posterPrintCta);
+    setEditingComic(false);
+  }, [run?.id, artifact.narrationScript, artifact.youtubeTitle, artifact.posterPrintCta]);
 
   const palette = artifact.creativeDirection?.palette ?? {
     bgPrimary: '#09090B',
@@ -756,7 +1014,7 @@ export const Engine2Preview: React.FC<{
         scriptPolish={artifact.scriptPolish}
       />
 
-      <div className="rounded-lg border border-slate-800 bg-[#111827] p-5">
+      <div className="rounded-lg border border-slate-800 bg-[#111827] p-5 space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <p className="text-xs text-slate-400">
@@ -764,15 +1022,127 @@ export const Engine2Preview: React.FC<{
             </p>
             <h3 className="mt-1 text-lg font-bold text-slate-100">{artifact.episodeTitle}</h3>
           </div>
-          <span className="font-mono text-xs text-emerald-400 whitespace-nowrap shrink-0">
-            6 Graphic Panels Ready
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="font-mono text-xs text-emerald-400 whitespace-nowrap">
+              6 Graphic Panels Ready
+            </span>
+            {run && onStateUpdate && (
+              <button
+                type="button"
+                onClick={() => setEditingComic((v) => !v)}
+                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#0A0E17] px-2.5 py-1 text-xs text-slate-200 hover:border-emerald-500/50 hover:text-emerald-300 whitespace-nowrap"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                <span>{editingComic ? 'Cancel' : 'Edit Script & AI'}</span>
+              </button>
+            )}
+          </div>
         </div>
-        <p className="mt-3 text-sm leading-relaxed text-slate-200">{artifact.narrationScript}</p>
-        <p className="mt-3 border-t border-slate-800 pt-3 font-mono text-xs text-slate-400">
-          YouTube Title: <span className="text-slate-200">{artifact.youtubeTitle}</span> · Tags:{' '}
-          {artifact.tags.join(', ')}
-        </p>
+
+        {editingComic && run && onStateUpdate ? (
+          <div className="space-y-3 rounded-md border border-emerald-500/30 bg-[#0A0E17] p-3.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] text-slate-400">Narration Script</label>
+                <AiRewriteButton
+                  compact
+                  currentText={scriptEdit}
+                  fieldLabel="Vintage Comic Narration"
+                  agentName="Otto Halftone"
+                  agentRole="Comic Storyboarder"
+                  context={`Episode: ${artifact.episodeTitle}`}
+                  engineId="vintage-comic"
+                  onApply={setScriptEdit}
+                  onStateUpdate={onStateUpdate}
+                />
+              </div>
+              <textarea
+                rows={5}
+                value={scriptEdit}
+                onChange={(e) => setScriptEdit(e.target.value)}
+                className="w-full rounded border border-slate-700 bg-[#111827] p-2.5 text-xs leading-relaxed text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] text-slate-400">YouTube Title</label>
+                  <AiRewriteButton
+                    compact
+                    currentText={titleEdit}
+                    fieldLabel="Comic YouTube Title"
+                    engineId="vintage-comic"
+                    onApply={setTitleEdit}
+                    onStateUpdate={onStateUpdate}
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={titleEdit}
+                  onChange={(e) => setTitleEdit(e.target.value)}
+                  className="w-full rounded border border-slate-700 bg-[#111827] px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] text-slate-400">Print-on-Demand CTA</label>
+                  <AiRewriteButton
+                    compact
+                    currentText={ctaEdit}
+                    fieldLabel="Print-on-Demand CTA"
+                    engineId="vintage-comic"
+                    onApply={setCtaEdit}
+                    onStateUpdate={onStateUpdate}
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={ctaEdit}
+                  onChange={(e) => setCtaEdit(e.target.value)}
+                  className="w-full rounded border border-slate-700 bg-[#111827] px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={savingComic}
+                onClick={async () => {
+                  setSavingComic(true);
+                  try {
+                    const updated = await patchRunArtifactApi(
+                      run.id,
+                      {
+                        narrationScript: scriptEdit.trim(),
+                        youtubeTitle: titleEdit.trim(),
+                        posterPrintCta: ctaEdit.trim(),
+                      },
+                      'Edited Vintage Comic narration & packaging.'
+                    );
+                    onStateUpdate(updated);
+                    setEditingComic(false);
+                  } finally {
+                    setSavingComic(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {savingComic ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                <span>Save Comic Copy</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <p className="text-sm leading-relaxed text-slate-200">{artifact.narrationScript}</p>
+            <p className="border-t border-slate-800 pt-3 font-mono text-xs text-slate-400">
+              YouTube Title: <span className="text-slate-200">{artifact.youtubeTitle}</span> · Tags:{' '}
+              {artifact.tags.join(', ')}
+            </p>
+          </>
+        )}
       </div>
 
       <VoiceoverStudioSelector
@@ -929,10 +1299,17 @@ export const Engine3Preview: React.FC<{
   const [promoted, setPromoted] = useState(false);
   const [copied, setCopied] = useState(false);
   const [applyingIdx, setApplyingIdx] = useState<number | null>(null);
+  const [editingPost, setEditingPost] = useState(false);
+  const [postEdit, setPostEdit] = useState(artifact.selectedPost);
+  const [funnelEdit, setFunnelEdit] = useState(artifact.replyFunnelHook);
+  const [savingPost, setSavingPost] = useState(false);
 
   useEffect(() => {
     setPromoted(false);
-  }, [run.id]);
+    setEditingPost(false);
+    setPostEdit(artifact.selectedPost);
+    setFunnelEdit(artifact.replyFunnelHook);
+  }, [run.id, artifact.selectedPost, artifact.replyFunnelHook]);
 
   const topCandidate =
     artifact.candidates.find((c) => c.verdict === 'publish') ?? artifact.candidates[0];
@@ -964,28 +1341,112 @@ export const Engine3Preview: React.FC<{
         {/* Selected X / Threads Preview */}
         <div className="space-y-4 lg:col-span-5">
           <div className="rounded-lg border border-slate-800 bg-[#111827] p-5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-slate-400">
                 Ready for {artifact.targetPlatforms.join(' & ')}
               </span>
-              <span
-                className={`font-mono text-xs font-semibold tabular-nums ${
-                  run.status === 'aborted' ? 'text-red-400' : 'text-emerald-400'
-                }`}
-              >
-                {run.status === 'aborted'
-                  ? `Held Back (${run.finalScore}/10)`
-                  : `Approved (${run.finalScore}/10)`}
-              </span>
-            </div>
-
-            <div className="mt-4 rounded-lg border border-slate-800 bg-[#0A0E17] p-4">
-              <p className="text-sm leading-relaxed text-slate-100">{artifact.selectedPost}</p>
-              <div className="mt-3 border-t border-slate-800 pt-3">
-                <p className="text-[11px] font-medium text-slate-400">Auto-Reply Funnel</p>
-                <p className="mt-1 text-xs text-emerald-300">{artifact.replyFunnelHook}</p>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`font-mono text-xs font-semibold tabular-nums ${
+                    run.status === 'aborted' ? 'text-red-400' : 'text-emerald-400'
+                  }`}
+                >
+                  {run.status === 'aborted'
+                    ? `Held Back (${run.finalScore}/10)`
+                    : `Approved (${run.finalScore}/10)`}
+                </span>
+                {onStateUpdate && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingPost((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#0A0E17] px-2 py-0.5 text-[11px] text-slate-200 hover:border-emerald-500/50 hover:text-emerald-300"
+                  >
+                    <Edit3 className="h-3 w-3" />
+                    <span>{editingPost ? 'Close' : 'Edit'}</span>
+                  </button>
+                )}
               </div>
             </div>
+
+            {editingPost && onStateUpdate ? (
+              <div className="mt-4 space-y-3 rounded-lg border border-emerald-500/35 bg-[#0A0E17] p-3.5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] text-slate-400">Selected Post</label>
+                    <AiRewriteButton
+                      compact
+                      currentText={postEdit}
+                      fieldLabel="X / Threads Post"
+                      engineId="trend-jacking"
+                      context={`Spike: ${artifact.spikeSummary}`}
+                      onApply={setPostEdit}
+                      onStateUpdate={onStateUpdate}
+                    />
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={postEdit}
+                    onChange={(e) => setPostEdit(e.target.value)}
+                    className="w-full rounded border border-slate-700 bg-[#111827] p-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] text-slate-400">Auto-Reply Funnel</label>
+                    <AiRewriteButton
+                      compact
+                      currentText={funnelEdit}
+                      fieldLabel="Auto-Reply Funnel Hook"
+                      engineId="trend-jacking"
+                      context={`Post: ${postEdit}`}
+                      onApply={setFunnelEdit}
+                      onStateUpdate={onStateUpdate}
+                    />
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={funnelEdit}
+                    onChange={(e) => setFunnelEdit(e.target.value)}
+                    className="w-full rounded border border-slate-700 bg-[#111827] p-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={savingPost}
+                    onClick={async () => {
+                      setSavingPost(true);
+                      try {
+                        const updated = await patchRunArtifactApi(
+                          run.id,
+                          {
+                            selectedPost: postEdit.trim(),
+                            replyFunnelHook: funnelEdit.trim(),
+                          },
+                          'Edited Trend-Jacking post and reply funnel.'
+                        );
+                        onStateUpdate(updated);
+                        setEditingPost(false);
+                      } finally {
+                        setSavingPost(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    {savingPost ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+                    <span>Save Post</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 rounded-lg border border-slate-800 bg-[#0A0E17] p-4">
+                <p className="text-sm leading-relaxed text-slate-100">{artifact.selectedPost}</p>
+                <div className="mt-3 border-t border-slate-800 pt-3">
+                  <p className="text-[11px] font-medium text-slate-400">Auto-Reply Funnel</p>
+                  <p className="mt-1 text-xs text-emerald-300">{artifact.replyFunnelHook}</p>
+                </div>
+              </div>
+            )}
 
             <div className="mt-4 flex flex-wrap gap-2">
               <button
@@ -1081,10 +1542,24 @@ export const Engine3Preview: React.FC<{
 };
 
 export const Engine4Preview: React.FC<{
+  run?: PipelineRun;
   artifact: Engine4Artifact;
-}> = ({ artifact }) => {
+  onStateUpdate?: (next: StudioState) => void;
+}> = ({ run, artifact, onStateUpdate }) => {
   const [viewMode, setViewMode] = useState<'rendered' | 'markdown'>('rendered');
   const [copiedMd, setCopiedMd] = useState(false);
+  const [editingSeo, setEditingSeo] = useState(false);
+  const [seoTitleEdit, setSeoTitleEdit] = useState(artifact.pageTitle);
+  const [seoMetaEdit, setSeoMetaEdit] = useState(artifact.metaDescription);
+  const [seoVerdictEdit, setSeoVerdictEdit] = useState(artifact.introVerdict);
+  const [savingSeo, setSavingSeo] = useState(false);
+
+  useEffect(() => {
+    setSeoTitleEdit(artifact.pageTitle);
+    setSeoMetaEdit(artifact.metaDescription);
+    setSeoVerdictEdit(artifact.introVerdict);
+    setEditingSeo(false);
+  }, [run?.id, artifact.pageTitle, artifact.metaDescription, artifact.introVerdict]);
 
   const handleDownloadMd = () => {
     const blob = new Blob([artifact.markdownContent], { type: 'text/markdown;charset=utf-8' });
@@ -1113,7 +1588,17 @@ export const Engine4Preview: React.FC<{
           <h3 className="mt-1 text-lg font-bold text-slate-100">{artifact.pageTitle}</h3>
           <p className="mt-1 text-xs text-slate-400">{artifact.metaDescription}</p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {run && onStateUpdate && (
+            <button
+              type="button"
+              onClick={() => setEditingSeo((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/50 hover:text-emerald-300 whitespace-nowrap shrink-0"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              <span>{editingSeo ? 'Close Edit' : 'Edit & AI'}</span>
+            </button>
+          )}
           <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0A0E17] p-1">
             <button
               type="button"
@@ -1148,6 +1633,100 @@ export const Engine4Preview: React.FC<{
           </button>
         </div>
       </div>
+
+      {editingSeo && run && onStateUpdate && (
+        <div className="rounded-lg border border-emerald-500/35 bg-[#0A0E17] p-4 space-y-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] text-slate-400">Page Title</label>
+                <AiRewriteButton
+                  compact
+                  currentText={seoTitleEdit}
+                  fieldLabel="SEO Page Title"
+                  engineId="seo-directory"
+                  onApply={setSeoTitleEdit}
+                  onStateUpdate={onStateUpdate}
+                />
+              </div>
+              <input
+                type="text"
+                value={seoTitleEdit}
+                onChange={(e) => setSeoTitleEdit(e.target.value)}
+                className="w-full rounded border border-slate-700 bg-[#111827] px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] text-slate-400">Meta Description</label>
+                <AiRewriteButton
+                  compact
+                  currentText={seoMetaEdit}
+                  fieldLabel="SEO Meta Description"
+                  engineId="seo-directory"
+                  onApply={setSeoMetaEdit}
+                  onStateUpdate={onStateUpdate}
+                />
+              </div>
+              <input
+                type="text"
+                value={seoMetaEdit}
+                onChange={(e) => setSeoMetaEdit(e.target.value)}
+                className="w-full rounded border border-slate-700 bg-[#111827] px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[11px] text-slate-400">Intro Verdict</label>
+              <AiRewriteButton
+                compact
+                currentText={seoVerdictEdit}
+                fieldLabel="SEO Intro Verdict"
+                engineId="seo-directory"
+                onApply={setSeoVerdictEdit}
+                onStateUpdate={onStateUpdate}
+              />
+            </div>
+            <textarea
+              rows={3}
+              value={seoVerdictEdit}
+              onChange={(e) => setSeoVerdictEdit(e.target.value)}
+              className="w-full rounded border border-slate-700 bg-[#111827] p-2.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={savingSeo}
+              onClick={async () => {
+                setSavingSeo(true);
+                try {
+                  const updated = await patchRunArtifactApi(
+                    run.id,
+                    {
+                      pageTitle: seoTitleEdit.trim(),
+                      metaDescription: seoMetaEdit.trim(),
+                      introVerdict: seoVerdictEdit.trim(),
+                    },
+                    'Updated SEO directory title, meta description & intro verdict.'
+                  );
+                  onStateUpdate(updated);
+                  setEditingSeo(false);
+                } finally {
+                  setSavingSeo(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+            >
+              {savingSeo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+              <span>Save SEO Copy</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {viewMode === 'rendered' ? (
         <div className="space-y-5">

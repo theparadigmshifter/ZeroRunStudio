@@ -19,6 +19,7 @@ import {
 } from '../lib/voiceoverCatalog.ts';
 import { synthesizeVoiceoverApi } from '../lib/api.ts';
 import { FieldIdeaButton } from './FieldIdeaButton.tsx';
+import { AiRewriteButton } from './AiRewriteButton.tsx';
 
 interface VoiceoverStudioSelectorProps {
   scriptText: string;
@@ -256,7 +257,7 @@ export const VoiceoverStudioSelector: React.FC<VoiceoverStudioSelectorProps> = (
 
       {/* Voice Persona & Style Direction (for Studio Gemini TTS tiers) */}
       {selectedTier !== 'browser-free' && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className={`grid grid-cols-1 gap-3 ${compact ? '' : 'sm:grid-cols-2'}`}>
           <div>
             <label className="block text-[11px] font-medium text-slate-400">
               Studio Voice Persona
@@ -273,19 +274,31 @@ export const VoiceoverStudioSelector: React.FC<VoiceoverStudioSelectorProps> = (
               ))}
             </select>
           </div>
-          <div className="space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-[11px] font-medium text-slate-400">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <label className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
                 Director Delivery Style
               </label>
-              <FieldIdeaButton
-                fieldType="vo_direction"
-                label="Generate Style"
-                currentValue={styleDirection}
-                context={`Engine: ${engineId}\nVoice Persona: ${selectedVoice}\nScript excerpt: ${scriptText.slice(0, 350)}`}
-                engineId={engineId}
-                onApply={(text) => setStyleDirection(text)}
-              />
+              <div className="flex items-center gap-1.5">
+                {styleDirection.trim().length > 0 && (
+                  <AiRewriteButton
+                    compact
+                    currentText={styleDirection}
+                    fieldLabel="VO Delivery Direction"
+                    context={`Engine: ${engineId}\nVoice Persona: ${selectedVoice}`}
+                    engineId={engineId}
+                    onApply={(text) => setStyleDirection(text)}
+                  />
+                )}
+                <FieldIdeaButton
+                  fieldType="vo_direction"
+                  label="Generate Style"
+                  currentValue={styleDirection}
+                  context={`Engine: ${engineId}\nVoice Persona: ${selectedVoice}\nScript excerpt: ${scriptText.slice(0, 350)}`}
+                  engineId={engineId}
+                  onApply={(text) => setStyleDirection(text)}
+                />
+              </div>
             </div>
             <input
               type="text"

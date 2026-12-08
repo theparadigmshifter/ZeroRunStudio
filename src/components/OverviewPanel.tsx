@@ -13,6 +13,7 @@ import type { EngineId, PipelineRun, StudioConfig, StudioState } from '../types.
 import { RevenueProjections } from './RevenueProjections.tsx';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
 import { StudioCrewRosterCard } from './StudioCrewRosterCard.tsx';
+import { VideoLibrarySection } from './VideoLibrarySection.tsx';
 import { WorkflowRunnerCard } from './WorkflowRunnerCard.tsx';
 
 interface OverviewPanelProps {
@@ -20,6 +21,8 @@ interface OverviewPanelProps {
   onSelectView: (view: string) => void;
   onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
   onStateUpdate: (nextState: StudioState) => void;
+  onPlayRun?: (runId: string) => void;
+  onOpenCastingRoom?: () => void;
 }
 
 const INFRA_LAYERS = [
@@ -120,6 +123,8 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
   onSelectView,
   onSaveConfig,
   onStateUpdate,
+  onPlayRun,
+  onOpenCastingRoom,
 }) => {
   const [draftConfig, setDraftConfig] = useState<StudioConfig>(state.config);
   const [subredditsText, setSubredditsText] = useState(state.config.subreddits.join(', '));
@@ -277,6 +282,20 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
         ))}
       </div>
 
+      {/* Homepage Video & Project Library */}
+      <VideoLibrarySection
+        runs={state.runs}
+        onPlayRun={(runId) => {
+          if (onPlayRun) {
+            onPlayRun(runId);
+          } else {
+            onSelectView('playback-suite');
+          }
+        }}
+        onOpenEngine={(engineId) => onSelectView(engineId)}
+        onStateUpdate={onStateUpdate}
+      />
+
       {/* 1-Click Automated Workflow Runner with Live Progress & Cost */}
       <WorkflowRunnerCard
         config={state.config}
@@ -334,8 +353,18 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
         </div>
       </div>
 
-      {/* Meet Your Studio Agent Crew (Interactive Funny Avatars & Personalities) */}
-      <StudioCrewRosterCard onOpenRoadmap={() => onSelectView('roadmap')} />
+      {/* Meet Your Studio Agent Crew (Core 12 + Hired Specialists) */}
+      <StudioCrewRosterCard
+        hiredAgents={state.config.hiredAgents ?? []}
+        onToggleHiredAgent={async (agentId) => {
+          const next = (state.config.hiredAgents ?? []).map((a) =>
+            a.id === agentId ? { ...a, active: !a.active } : a
+          );
+          await onSaveConfig({ hiredAgents: next });
+        }}
+        onOpenCastingRoom={onOpenCastingRoom}
+        onOpenRoadmap={() => onSelectView('roadmap')}
+      />
 
       {/* Four Parallel Revenue Engines */}
       <section className="space-y-4">

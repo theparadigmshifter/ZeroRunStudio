@@ -2,10 +2,13 @@ import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
 import type {
+  AgentRoomDepartment,
   CampaignReferenceInput,
   EngineId,
   IdeaFieldType,
+  InterviewMessage,
   QualityTier,
+  RecruitApplicant,
   ReviewStatus,
   SocialGateId,
   StudioConfig,
@@ -19,9 +22,11 @@ import {
   clearHistoryEntries,
   countRunsToday,
   loadStudioState,
+  patchRunArtifact,
   recordPipelineRun,
   removeHistoryEntry,
   removeWinnerEntry,
+  updateRunAgentStep,
   updateRunContent,
   updateRunReviewStatus,
   updateStudioConfig,
@@ -34,7 +39,10 @@ import {
 import {
   executeEnginePipeline,
   generateFieldIdeas,
+  generateRecruitApplicants,
   generateSearchIdeas,
+  interviewRecruitApplicant,
+  rewriteAgentText,
 } from './server/geminiAgents.ts';
 import { synthesizeStudioVoiceover } from './server/ttsService.ts';
 import type { GeminiVoiceName, VoiceoverTierId } from './src/lib/voiceoverCatalog.ts';
@@ -449,6 +457,128 @@ async function startServer() {
     }
   });
 
+  // Live SSE streaming engine runner with real-time per-agent progress visibility
+  app.post('/api/engines/run-stream', async (req, res) => {
+    req.setTimeout?.(0);
+    res.setTimeout?.(0);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    const keepaliveTimer = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 3500);
+
+    try {
+      const {
+        engineId,
+        topicTitle,
+        topicSnippet,
+        sourceCommunity,
+        bypassDailyCap = false,
+        qualityTier,
+        referenceInput,
+      } = (req.body ?? {}) as {
+        engineId?: EngineId;
+        topicTitle?: string;
+        topicSnippet?: string;
+        sourceCommunity?: string;
+        bypassDailyCap?: boolean;
+        qualityTier?: QualityTier;
+        referenceInput?: CampaignReferenceInput;
+      };
+
+      if (!engineId || !topicTitle) {
+        sendEvent({ type: 'error', error: 'engineId and topicTitle are required.' });
+        res.end();
+        return;
+      }
+
+      const state = loadStudioState();
+      if (state.config.killSwitchActive) {
+        sendEvent({
+          type: 'error',
+          error: 'Kill-Switch is engaged in Guardrails. Disengage it before running agents.',
+        });
+        res.end();
+        return;
+      }
+
+      const runsToday = countRunsToday(state.runs);
+      if (!bypassDailyCap && runsToday >= state.config.dailyPostCap) {
+        sendEvent({
+          type: 'error',
+          error: `Daily Quota Guard reached (${runsToday}/${state.config.dailyPostCap} published runs today). Raise the cap or enable Studio Override to test.`,
+        });
+        res.end();
+        return;
+      }
+
+      const activeCrew = (state.config.hiredAgents ?? []).filter(
+        (a) => a.active && a.engines.includes(engineId)
+      );
+
+      sendEvent({
+        type: 'progress',
+        progress: 10,
+        step: 'Initializing Studio Room & Brief',
+        detail: `Topic locked: "${topicTitle.slice(0, 76)}"${activeCrew.length > 0 ? ` · Hired crew on duty: ${activeCrew.map((a) => a.firstName).join(', ')}` : ''}`,
+      });
+
+      const run = await executeEnginePipeline({
+        engineId,
+        topicTitle,
+        topicSnippet,
+        sourceCommunity,
+        qualityTier,
+        referenceInput,
+        operation: 'engine-pipeline',
+        config: state.config,
+        winners: state.winners,
+        onStepProgress: (info) =>
+          sendEvent({
+            type: 'progress',
+            progress: info.progress,
+            step: info.step,
+            detail: info.detail,
+          }),
+      });
+
+      sendEvent({
+        type: 'progress',
+        progress: 96,
+        step: 'Assembling Video Player & Syncing Captions',
+        detail: `Critic ${run.finalScore}/10 · Director ${run.artifact.creativeDirection?.directorScore ?? 8}/10 · Preparing playback stage...`,
+      });
+
+      const updatedState = recordPipelineRun(run);
+      sendEvent({
+        type: 'complete',
+        progress: 100,
+        step: 'Production Ready for Review',
+        run,
+        state: updatedState,
+      });
+      res.end();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Pipeline execution failed.';
+      sendEvent({ type: 'error', error: message });
+      res.end();
+    } finally {
+      clearInterval(keepaliveTimer);
+    }
+  });
+
   // 1-Click Automated End-to-End Workflow Runner (SSE progress stream)
   app.post('/api/workflow/run', async (req, res) => {
     req.setTimeout?.(0);
@@ -621,6 +751,172 @@ async function startServer() {
       res.end();
     } finally {
       clearInterval(keepaliveTimer);
+    }
+  });
+
+  // Edit an individual Agent Step trace (summary + structured outputPayload) and sync to run.artifact
+  app.patch('/api/runs/:id/steps/:stepIndex', (req, res) => {
+    try {
+      const stepIndex = Number(req.params.stepIndex);
+      if (!Number.isInteger(stepIndex) || stepIndex < 0) {
+        res.status(400).json({ error: 'Invalid stepIndex parameter.' });
+        return;
+      }
+      const { summary, outputPayload } = (req.body ?? {}) as {
+        summary?: string;
+        outputPayload?: unknown;
+      };
+      const updated = updateRunAgentStep(req.params.id, stepIndex, {
+        summary,
+        outputPayload,
+      });
+      res.json(updated);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to update agent step.';
+      res.status(message.includes('not found') ? 404 : 400).json({ error: message });
+    }
+  });
+
+  // Patch fields directly on a run's structured artifact (inline Engine Preview editors)
+  app.patch('/api/runs/:id/artifact', (req, res) => {
+    try {
+      const { artifactPatch, note } = (req.body ?? {}) as {
+        artifactPatch?: Record<string, unknown>;
+        note?: string;
+      };
+      if (!artifactPatch || typeof artifactPatch !== 'object' || Array.isArray(artifactPatch)) {
+        res.status(400).json({ error: 'artifactPatch object is required.' });
+        return;
+      }
+      const updated = patchRunArtifact(req.params.id, artifactPatch, note);
+      res.json(updated);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to patch run artifact.';
+      res.status(message.includes('not found') ? 404 : 400).json({ error: message });
+    }
+  });
+
+  // AI Rewrite endpoint for any agent trace field or studio editor field
+  app.post('/api/ai/rewrite', async (req, res) => {
+    try {
+      const {
+        text,
+        fieldLabel,
+        agentName,
+        agentRole,
+        context,
+        direction,
+        engineId,
+        modelOptionId,
+      } = (req.body ?? {}) as {
+        text?: string;
+        fieldLabel?: string;
+        agentName?: string;
+        agentRole?: string;
+        context?: string;
+        direction?: string;
+        engineId?: EngineId;
+        modelOptionId?: IdeaModelOptionId;
+      };
+      if (!text || !text.trim()) {
+        res.status(400).json({ error: 'text is required for AI rewrite.' });
+        return;
+      }
+      const result = await rewriteAgentText({
+        text,
+        fieldLabel: fieldLabel || 'Studio Copy',
+        agentName,
+        agentRole,
+        context,
+        direction,
+        engineId,
+        modelOptionId,
+      });
+      res.json({ ...result, state: loadStudioState() });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'AI rewrite failed.';
+      const statusCode =
+        message.includes('GEMINI_API_KEY')
+          ? 400
+          : message.includes('Budget Ceiling') || message.includes('Token Ceiling')
+            ? 429
+            : 500;
+      res.status(statusCode).json({ error: message });
+    }
+  });
+
+  // Gamified Agent Recruitment: Post an open role and receive 3 virtual applicants
+  app.post('/api/studio/recruit', async (req, res) => {
+    try {
+      const {
+        rolePrompt,
+        department = "Writers' Room",
+        targetEngines = ['satire-commentary', 'vintage-comic'],
+        existingCrewNames = [],
+        modelOptionId,
+      } = (req.body ?? {}) as {
+        rolePrompt?: string;
+        department?: AgentRoomDepartment;
+        targetEngines?: EngineId[];
+        existingCrewNames?: string[];
+        modelOptionId?: IdeaModelOptionId;
+      };
+      if (!rolePrompt || !rolePrompt.trim()) {
+        res.status(400).json({ error: 'rolePrompt is required to call applicants.' });
+        return;
+      }
+      const result = await generateRecruitApplicants({
+        rolePrompt,
+        department,
+        targetEngines:
+          Array.isArray(targetEngines) && targetEngines.length > 0
+            ? targetEngines
+            : ['satire-commentary'],
+        existingCrewNames: Array.isArray(existingCrewNames) ? existingCrewNames : [],
+        modelOptionId,
+      });
+      res.json({ ...result, state: loadStudioState() });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Recruitment casting failed.';
+      const statusCode =
+        message.includes('GEMINI_API_KEY')
+          ? 400
+          : message.includes('Budget Ceiling') || message.includes('Token Ceiling')
+            ? 429
+            : 500;
+      res.status(statusCode).json({ error: message });
+    }
+  });
+
+  // Gamified Agent Recruitment: Live in-character Q&A interview with an applicant
+  app.post('/api/studio/recruit/interview', async (req, res) => {
+    try {
+      const { applicant, question, history, rolePrompt } = (req.body ?? {}) as {
+        applicant?: RecruitApplicant;
+        question?: string;
+        history?: InterviewMessage[];
+        rolePrompt?: string;
+      };
+      if (!applicant || !applicant.fullName || !question || !question.trim()) {
+        res.status(400).json({ error: 'applicant and question are required.' });
+        return;
+      }
+      const result = await interviewRecruitApplicant({
+        applicant,
+        question,
+        history,
+        rolePrompt,
+      });
+      res.json({ ...result, state: loadStudioState() });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Interview response failed.';
+      const statusCode =
+        message.includes('GEMINI_API_KEY')
+          ? 400
+          : message.includes('Budget Ceiling') || message.includes('Token Ceiling')
+            ? 429
+            : 500;
+      res.status(statusCode).json({ error: message });
     }
   });
 

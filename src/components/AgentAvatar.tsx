@@ -355,3 +355,192 @@ export const AgentAvatar: React.FC<AgentAvatarProps> = ({
     </span>
   );
 };
+
+interface CustomAgentAvatarProps {
+  spec: import('../types.ts').HiredAgentAvatarSpec;
+  title?: string;
+  size?: 'xs' | 'sm' | 'md' | 'lg';
+  className?: string;
+}
+
+function renderCustomArchetypeSvg(spec: import('../types.ts').HiredAgentAvatarSpec) {
+  const accent = spec.accentHex || '#10b981';
+  const bg = spec.bgHex || '#0f172a';
+  const skin = spec.skinTone || '#e5be9e';
+
+  switch (spec.archetype) {
+    case 'music-producer':
+      // Studio headphones, tinted amber shades, vinyl waveform badge, cool smirk
+      return (
+        <svg viewBox="0 0 64 64" className="h-full w-full" aria-hidden="true">
+          <rect width="64" height="64" rx="12" fill={bg} />
+          {/* Background equalizer bars */}
+          <rect x="8" y="14" width="3" height="10" rx="1" fill={accent} fillOpacity="0.35" />
+          <rect x="13" y="10" width="3" height="14" rx="1" fill={accent} fillOpacity="0.5" />
+          <rect x="50" y="12" width="3" height="12" rx="1" fill={accent} fillOpacity="0.4" />
+          {/* Hoodie */}
+          <path d="M10 64L18 46H46L54 64Z" fill="#1e293b" stroke={accent} strokeOpacity="0.5" strokeWidth="1.2" />
+          {/* Headphone band */}
+          <path d="M16 32C16 14 23 11 32 11C41 11 48 14 48 32" fill="none" stroke="#0f172a" strokeWidth="4.5" />
+          <path d="M16 32C16 14 23 11 32 11C41 11 48 14 48 32" fill="none" stroke={accent} strokeWidth="1.6" />
+          {/* Ear cups */}
+          <rect x="13" y="26" width="6" height="12" rx="3" fill="#0f172a" stroke={accent} strokeWidth="1.3" />
+          <rect x="45" y="26" width="6" height="12" rx="3" fill="#0f172a" stroke={accent} strokeWidth="1.3" />
+          {/* Face */}
+          <ellipse cx="32" cy="33" rx="12" ry="13.5" fill={skin} />
+          {/* Curly top hair */}
+          <path d="M21 24C21 16 27 14 32 14C37 14 43 16 43 24C39 20 25 20 21 24Z" fill="#1e1b4b" />
+          {/* Tinted producer shades */}
+          <rect x="21.5" y="27" width="9.5" height="6" rx="2" fill={accent} fillOpacity="0.45" stroke="#0f172a" strokeWidth="1.4" />
+          <rect x="33" y="27" width="9.5" height="6" rx="2" fill={accent} fillOpacity="0.45" stroke="#0f172a" strokeWidth="1.4" />
+          <line x1="31" y1="29.5" x2="33" y2="29.5" stroke="#0f172a" strokeWidth="1.5" />
+          {/* Smirk + mini mic */}
+          <path d="M28 39.5Q33 42.5 37 38.5" fill="none" stroke="#0f172a" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'noir-writer':
+      // Tilted press fedora, trench collar, dramatic shadow eyebrow, pencil behind ear
+      return (
+        <svg viewBox="0 0 64 64" className="h-full w-full" aria-hidden="true">
+          <rect width="64" height="64" rx="12" fill={bg} />
+          {/* Trench coat collar */}
+          <path d="M11 64L18 45H46L53 64Z" fill="#334155" />
+          <path d="M23 45L32 56L41 45" fill="#0f172a" />
+          {/* Face */}
+          <ellipse cx="32" cy="34" rx="12" ry="13" fill={skin} />
+          {/* Pencil behind ear */}
+          <line x1="42" y1="26" x2="50" y2="20" stroke="#fbbf24" strokeWidth="2.2" strokeLinecap="round" />
+          {/* Fedora */}
+          <path d="M13 24Q32 19 51 24Q32 27 13 24Z" fill="#0f172a" />
+          <path d="M20 23L23 11Q32 9 41 11L44 23Z" fill="#1e293b" />
+          <rect x="21" y="19.5" width="22" height="3" fill={accent} />
+          {/* Sharp eyes */}
+          <line x1="23" y1="29" x2="29.5" y2="30" stroke="#0f172a" strokeWidth="1.8" strokeLinecap="round" />
+          <line x1="34.5" y1="30" x2="41" y2="29" stroke="#0f172a" strokeWidth="1.8" strokeLinecap="round" />
+          <circle cx="26.5" cy="32.5" r="1.5" fill="#0f172a" />
+          <circle cx="37.5" cy="32.5" r="1.5" fill="#0f172a" />
+          {/* Dry wry line */}
+          <path d="M28 40.5L36 39.5" stroke="#0f172a" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'tech-hacker':
+      // Neon visor glasses, high-collar cyber jacket, floating code chevron
+      return (
+        <svg viewBox="0 0 64 64" className="h-full w-full" aria-hidden="true">
+          <rect width="64" height="64" rx="12" fill={bg} />
+          <path d="M9 14L13 18L9 22" fill="none" stroke={accent} strokeOpacity="0.45" strokeWidth="1.6" strokeLinecap="round" />
+          <line x1="15" y1="22" x2="20" y2="22" stroke={accent} strokeOpacity="0.45" strokeWidth="1.6" strokeLinecap="round" />
+          {/* Cyber jacket */}
+          <path d="M10 64L17 44H47L54 64Z" fill="#0f172a" stroke={accent} strokeOpacity="0.6" strokeWidth="1.3" />
+          {/* Face */}
+          <ellipse cx="32" cy="32" rx="12" ry="13" fill={skin} />
+          {/* Spiky hair */}
+          <path d="M19 27L22 14L28 19L33 11L38 19L44 15L45 27C41 21 23 21 19 27Z" fill="#0f172a" />
+          {/* Wrap-around neon visor */}
+          <rect x="19.5" y="26.5" width="25" height="7" rx="3" fill="#0f172a" stroke={accent} strokeWidth="1.7" />
+          <line x1="23" y1="30" x2="41" y2="30" stroke={accent} strokeWidth="1.5" strokeDasharray="3 2" />
+          {/* Confident grin */}
+          <path d="M27.5 39Q32 42 36.5 39" fill="none" stroke="#0f172a" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'art-director':
+      // Asymmetric scarf, oversized geometric frames, floating palette dots
+      return (
+        <svg viewBox="0 0 64 64" className="h-full w-full" aria-hidden="true">
+          <rect width="64" height="64" rx="12" fill={bg} />
+          <circle cx="51" cy="14" r="3" fill={accent} />
+          <circle cx="51" cy="22" r="2.2" fill="#f59e0b" />
+          {/* Turtleneck + scarf */}
+          <path d="M12 64L19 45H45L52 64Z" fill="#1e293b" />
+          <path d="M21 44H43L39 54H25Z" fill={accent} fillOpacity="0.8" />
+          {/* Face */}
+          <ellipse cx="32" cy="31.5" rx="11.5" ry="13" fill={skin} />
+          {/* Styled beret */}
+          <path d="M18 22C21 12 39 10 46 19C40 22 25 22 18 22Z" fill={accent} />
+          {/* Asymmetric frames (one round, one square) */}
+          <circle cx="26.5" cy="30.5" r="4.5" fill="none" stroke="#0f172a" strokeWidth="1.8" />
+          <rect x="33.5" y="26" width="9" height="9" rx="1.5" fill="none" stroke="#0f172a" strokeWidth="1.8" />
+          <circle cx="26.5" cy="30.5" r="1.4" fill="#0f172a" />
+          <circle cx="38" cy="30.5" r="1.4" fill="#0f172a" />
+          {/* Expressive smile */}
+          <path d="M28 38.5Q32 41.5 36 38.5" fill="none" stroke="#0f172a" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'comedy-host':
+      // Broadcast headset mic, big expressive grin, star sparkle, loud jacket lapel
+      return (
+        <svg viewBox="0 0 64 64" className="h-full w-full" aria-hidden="true">
+          <rect width="64" height="64" rx="12" fill={bg} />
+          <path d="M50 11L51.5 15L55.5 16.5L51.5 18L50 22L48.5 18L44.5 16.5L48.5 15Z" fill={accent} />
+          {/* Show blazer */}
+          <path d="M11 64L18 46H46L53 64Z" fill="#1e293b" />
+          <path d="M26 46L32 58L38 46" fill={accent} fillOpacity="0.85" />
+          {/* Face */}
+          <ellipse cx="32" cy="32" rx="12" ry="13.5" fill={skin} />
+          {/* Swept pompadour hair */}
+          <path d="M19 26C18 14 29 10 41 14C46 16 45 23 43 26C39 20 26 20 19 26Z" fill="#27272a" />
+          {/* Raised eyebrows & bright eyes */}
+          <path d="M23 26.5Q26.5 24 29.5 26.5" fill="none" stroke="#0f172a" strokeWidth="1.5" strokeLinecap="round" />
+          <path d="M34.5 26.5Q37.5 24 41 26.5" fill="none" stroke="#0f172a" strokeWidth="1.5" strokeLinecap="round" />
+          <circle cx="26.5" cy="30.5" r="1.7" fill="#0f172a" />
+          <circle cx="37.5" cy="30.5" r="1.7" fill="#0f172a" />
+          {/* Headset boom mic */}
+          <path d="M44 33Q43 41 35 41" fill="none" stroke="#0f172a" strokeWidth="1.6" />
+          <circle cx="34.5" cy="41" r="1.8" fill={accent} />
+          {/* Big host grin */}
+          <path d="M26.5 37.5Q32 43 37.5 37.5Z" fill="#ffffff" stroke="#0f172a" strokeWidth="1.3" />
+        </svg>
+      );
+
+    case 'archive-scholar':
+    default:
+      // Round wire spectacles, tweed bowtie, tidy side-part, magnifying lens icon
+      return (
+        <svg viewBox="0 0 64 64" className="h-full w-full" aria-hidden="true">
+          <rect width="64" height="64" rx="12" fill={bg} />
+          {/* Tweed jacket + bowtie */}
+          <path d="M12 64L19 46H45L52 64Z" fill="#334155" />
+          <polygon points="27,47 32,50 27,53" fill={accent} />
+          <polygon points="37,47 32,50 37,53" fill={accent} />
+          <circle cx="32" cy="50" r="1.6" fill="#0f172a" />
+          {/* Face */}
+          <ellipse cx="32" cy="32" rx="12" ry="13" fill={skin} />
+          {/* Scholarly side-part hair */}
+          <path d="M20 27C20 16 26 14 33 14C40 14 44 18 44 27C40 21 35 20 29 21C25 22 22 24 20 27Z" fill="#3f3f46" />
+          {/* Wire spectacles */}
+          <circle cx="26.5" cy="31" r="4.3" fill={accent} fillOpacity="0.14" stroke={accent} strokeWidth="1.5" />
+          <circle cx="37.5" cy="31" r="4.3" fill={accent} fillOpacity="0.14" stroke={accent} strokeWidth="1.5" />
+          <line x1="30.8" y1="31" x2="33.2" y2="31" stroke={accent} strokeWidth="1.4" />
+          <circle cx="26.5" cy="31" r="1.4" fill="#0f172a" />
+          <circle cx="37.5" cy="31" r="1.4" fill="#0f172a" />
+          {/* Thoughtful smile */}
+          <path d="M28.5 39Q32 41 35.5 39" fill="none" stroke="#0f172a" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+  }
+}
+
+export const CustomAgentAvatar: React.FC<CustomAgentAvatarProps> = ({
+  spec,
+  title,
+  size = 'sm',
+  className = '',
+}) => {
+  return (
+    <span
+      title={title}
+      className={`inline-flex shrink-0 overflow-hidden rounded-lg border border-slate-700/80 ${SIZE_CLASSES[size]} ${className}`}
+      style={{
+        backgroundColor: spec.bgHex || '#0f172a',
+        boxShadow: `inset 0 0 0 1px ${(spec.accentHex || '#10b981')}44`,
+      }}
+    >
+      {renderCustomArchetypeSvg(spec)}
+    </span>
+  );
+};
+

@@ -46,6 +46,62 @@ const DEFAULT_SOCIAL_AUTO_POST = {
 
 const DEFAULT_ROADMAP_ITEMS = [
   {
+    id: 'rm-v1',
+    phase: 'Phase 0 · Top Priority · Video Instead of Slides' as const,
+    title: 'Replace Static Slides with Real MP4 Motion-Graphics Render Worker (Fastest Path)',
+    detail: 'Build a programmatic Remotion + FFmpeg render pipeline turning scripts, beat cues, kinetic typography, animated comic panels, and synced ASS captions into crisp 1080x1920 / 1920x1080 MP4s at $0.00/render.',
+    railOrStack: 'Remotion (React→MP4) · FFmpeg xfade/LUT · Edge/Kokoro VO',
+    status: 'in_progress' as const,
+  },
+  {
+    id: 'rm-v2',
+    phase: 'Phase 0 · Top Priority · Video Instead of Slides' as const,
+    title: 'Hybrid AI Video Clip Generator (Animation & Realistic B-Roll Router)',
+    detail: 'Route 3-5 hero beats per video through open-source Wan 2.2 / LTX-Video / HunyuanVideo (self-hosted GPU ~$0.06-$0.18/vid) or Google Veo 3.1 Fast (~$0.40-$1.20/vid), composited seamlessly inside Remotion.',
+    railOrStack: 'Veo 3.1 Fast · Wan 2.2 · LTX-Video · Kling · Modal/RunPod',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-v3',
+    phase: 'Phase 0 · Top Priority · Video Instead of Slides' as const,
+    title: 'Automated Music Bed, SFX & Broadcast Voiceover Mixing Chain',
+    detail: 'Auto-score every render with Google Lyria 2 / ACE-Step / MusicGen instrumental beds + Kokoro-82M / Chatterbox / Gemini Flash TTS / ElevenLabs voiceovers mixed via FFmpeg sidechain ducking (-14 LUFS).',
+    railOrStack: 'Lyria 2 · ACE-Step · Kokoro-82M · Gemini TTS · FFmpeg loudnorm',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-v4',
+    phase: 'Phase 0 · Top Priority · Video Instead of Slides' as const,
+    title: '1-Click Render Queue -> Human Pre-Publish Video Approval Gate',
+    detail: 'Watch the rendered MP4 with real audio/music inside Playback Suite, make instant script/beat re-renders if needed, and click Approve & Lock before any external upload executes.',
+    railOrStack: 'MP4 Artifact Store · Pre-Delivery Gate · Revision Diff',
+    status: 'in_progress' as const,
+  },
+  {
+    id: 'rm-v5',
+    phase: 'Phase 0 · Top Priority · Video Instead of Slides' as const,
+    title: 'Automated Multi-Channel Upload & Pinned Affiliate Funnel (YT Shorts, TikTok, Reels)',
+    detail: 'Push approved MP4s directly to YouTube Shorts (Data API v3 + auto pinned comment), TikTok Content Posting API, and Meta Reels / Buffer with per-channel scheduling and Kill-Switch protection.',
+    railOrStack: 'YouTube Data API v3 · TikTok Posting API · Meta Graph / Buffer',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-21',
+    phase: 'Phase 0 · Top Priority · Video Instead of Slides' as const,
+    title: 'Next Up: Parallax Virtual Studio Office Homepage (Crew at Desks & Walking Around)',
+    detail: 'Transform the Studio homepage into a layered parallax virtual office where every core and hired agent sits at their desk, sips espresso, walks between the Writers Room and Screening Room, and shows speech bubbles of live tasks.',
+    railOrStack: 'Multi-Layer Parallax SVG/Canvas · Live Agent Status & Click-to-Inspect',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-22',
+    phase: 'Phase 0 · Top Priority · Video Instead of Slides' as const,
+    title: 'North-Star App Feel: "Playing Zelda to Make Money" Gamified Studio Loop',
+    detail: 'Design the entire studio like an adventure RPG: scout trend quests on the map, recruit quirky party members with special abilities, forge viral video artifacts, clear boss Critic Gates, and collect real revenue chests toward your monthly goal.',
+    railOrStack: 'Quest Map · Party Recruitment · XP & Revenue Chests · Audio Chimes',
+    status: 'planned' as const,
+  },
+  {
     id: 'rm-1',
     phase: 'Phase 1 · Core $0 Engines' as const,
     title: 'Zero-key Reddit & Hacker News Trend Scout',
@@ -197,6 +253,14 @@ const DEFAULT_ROADMAP_ITEMS = [
     railOrStack: 'Multimodal Gemini Brief Distiller · Studio Input Chain',
     status: 'done' as const,
   },
+  {
+    id: 'rm-20',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Gamified Agent Recruitment & Interview Room (Studio-in-a-Box)',
+    detail: 'Post an open studio role (e.g., "Writer with experience in music"), interview 3 virtual applicants with custom avatars, resumes, and live Q&A pitches, and hire specialists directly into your Writers and Producer rooms.',
+    railOrStack: 'Gemini Casting Engine · Active Crew Prompt Injection',
+    status: 'done' as const,
+  },
 ];
 
 const DEFAULT_CONFIG: StudioConfig = {
@@ -219,6 +283,7 @@ const DEFAULT_CONFIG: StudioConfig = {
   aiBudget: DEFAULT_AI_BUDGET,
   defaultQualityTier: 'standard',
   roadmapItems: DEFAULT_ROADMAP_ITEMS,
+  hiredAgents: [],
 };
 
 const DEFAULT_WINNERS: WinnerEntry[] = [
@@ -371,6 +436,9 @@ export function loadStudioState(): StudioState {
         );
         return [...existing, ...missingDefaults];
       })(),
+      hiredAgents: Array.isArray(parsed.config?.hiredAgents)
+        ? parsed.config.hiredAgents
+        : [],
     };
 
     const normalizedRuns = Array.isArray(parsed.runs)
@@ -637,6 +705,352 @@ export function updateRunContent(
         note: demoted
           ? `Human edit saved (v${nextRevision}) — status automatically returned to Needs Review.`
           : `Human edit saved (v${nextRevision}).`,
+      },
+      ...(target.reviewLog ?? []),
+    ].slice(0, 30),
+  };
+
+  const nextRuns = [...current.runs];
+  nextRuns[idx] = updatedRun;
+  return saveStudioState({ ...current, runs: nextRuns });
+}
+
+export function updateRunAgentStep(
+  runId: string,
+  stepIndex: number,
+  patch: { summary?: string; outputPayload?: unknown }
+): StudioState {
+  const current = loadStudioState();
+  const idx = current.runs.findIndex((r) => r.id === runId);
+  if (idx === -1) {
+    throw new Error('Pipeline run not found.');
+  }
+  const target = normalizePipelineRun(current.runs[idx], current.config.voiceName);
+  if (stepIndex < 0 || stepIndex >= target.agentSteps.length) {
+    throw new Error('Agent step index out of bounds.');
+  }
+
+  const existingStep = target.agentSteps[stepIndex];
+  const nextSummary =
+    patch.summary !== undefined ? patch.summary.trim() : existingStep.summary;
+  const nextPayload =
+    patch.outputPayload !== undefined ? patch.outputPayload : existingStep.outputPayload;
+
+  const nextSteps = target.agentSteps.map((s, sIdx) =>
+    sIdx === stepIndex
+      ? {
+          ...s,
+          summary: nextSummary,
+          outputPayload: nextPayload,
+        }
+      : s
+  );
+
+  // Sync edited fields back into the run's live artifact so Previews & Playback stay 100% consistent
+  let nextArtifact = target.artifact;
+  const payloadObj =
+    nextPayload && typeof nextPayload === 'object' && !Array.isArray(nextPayload)
+      ? (nextPayload as Record<string, unknown>)
+      : null;
+
+  if (nextArtifact.kind === 'satire-commentary') {
+    const updated = { ...nextArtifact };
+    if (payloadObj) {
+      if (typeof payloadObj.angle === 'string') updated.angle = payloadObj.angle;
+      if (typeof payloadObj.absurdityDetail === 'string') {
+        updated.absurdityDetail = payloadObj.absurdityDetail;
+      }
+      if (typeof payloadObj.youtubeTitle === 'string') {
+        updated.youtubeTitle = payloadObj.youtubeTitle;
+      }
+      if (typeof payloadObj.pinnedComment === 'string') {
+        updated.pinnedComment = payloadObj.pinnedComment;
+      }
+      if (Array.isArray(payloadObj.tags)) {
+        updated.tags = payloadObj.tags.map((t) => String(t).trim()).filter(Boolean);
+      }
+      if (Array.isArray(payloadObj.drafts)) {
+        const editedDrafts = payloadObj.drafts as Array<Record<string, unknown>>;
+        updated.drafts = updated.drafts.map((existingDraft, dIdx) => {
+          const match = editedDrafts[dIdx];
+          if (!match || typeof match !== 'object') return existingDraft;
+          const nextScript =
+            typeof match.script === 'string' ? match.script : existingDraft.script;
+          return {
+            ...existingDraft,
+            hook: typeof match.hook === 'string' ? match.hook : existingDraft.hook,
+            script: nextScript,
+            wordCount: nextScript.trim().split(/\s+/).filter(Boolean).length,
+            criticFeedback:
+              typeof match.criticFeedback === 'string'
+                ? match.criticFeedback
+                : existingDraft.criticFeedback,
+            criticScore:
+              typeof match.criticScore === 'number'
+                ? match.criticScore
+                : existingDraft.criticScore,
+          };
+        });
+        const winScript = updated.drafts[updated.winningDraftIndex]?.script ?? '';
+        if (winScript) {
+          updated.captionSegments = rebuildCaptionSegments(winScript, updated.ttsRate);
+        }
+      }
+      if (typeof payloadObj.polishedScript === 'string' && payloadObj.polishedScript.trim()) {
+        const winIdx = updated.winningDraftIndex;
+        updated.drafts = updated.drafts.map((d, dIdx) =>
+          dIdx === winIdx
+            ? {
+                ...d,
+                script: payloadObj.polishedScript as string,
+                wordCount: (payloadObj.polishedScript as string).trim().split(/\s+/).filter(Boolean).length,
+              }
+            : d
+        );
+        updated.captionSegments = rebuildCaptionSegments(
+          payloadObj.polishedScript as string,
+          updated.ttsRate
+        );
+      }
+      if (typeof payloadObj.stylePillar === 'string' && updated.creativeDirection) {
+        updated.creativeDirection = {
+          ...updated.creativeDirection,
+          ...(payloadObj as Partial<typeof updated.creativeDirection>),
+        };
+      }
+    } else if (Array.isArray(nextPayload)) {
+      // Agent 3 Ruthless Critic stores evaluated drafts array directly
+      const evaluated = nextPayload as Array<Record<string, unknown>>;
+      if (evaluated.length > 0 && evaluated[0] && 'script' in evaluated[0]) {
+        updated.drafts = updated.drafts.map((existingDraft, dIdx) => {
+          const match =
+            evaluated.find((e) => e.id === existingDraft.id) ?? evaluated[dIdx];
+          if (!match) return existingDraft;
+          const nextScript =
+            typeof match.script === 'string' ? match.script : existingDraft.script;
+          return {
+            ...existingDraft,
+            hook: typeof match.hook === 'string' ? match.hook : existingDraft.hook,
+            script: nextScript,
+            wordCount: nextScript.trim().split(/\s+/).filter(Boolean).length,
+            criticScore:
+              typeof match.criticScore === 'number'
+                ? match.criticScore
+                : existingDraft.criticScore,
+            criticFeedback:
+              typeof match.criticFeedback === 'string'
+                ? match.criticFeedback
+                : existingDraft.criticFeedback,
+          };
+        });
+        const winScript = updated.drafts[updated.winningDraftIndex]?.script ?? '';
+        if (winScript) {
+          updated.captionSegments = rebuildCaptionSegments(winScript, updated.ttsRate);
+        }
+      }
+    }
+    nextArtifact = updated;
+  } else if (nextArtifact.kind === 'vintage-comic') {
+    const updated = { ...nextArtifact };
+    if (payloadObj) {
+      if (typeof payloadObj.episodeTitle === 'string') updated.episodeTitle = payloadObj.episodeTitle;
+      if (typeof payloadObj.eraAndTheme === 'string') updated.eraAndTheme = payloadObj.eraAndTheme;
+      if (typeof payloadObj.narrationScript === 'string') {
+        updated.narrationScript = payloadObj.narrationScript;
+        updated.wordCount = payloadObj.narrationScript.trim().split(/\s+/).filter(Boolean).length;
+      }
+      if (typeof payloadObj.polishedScript === 'string' && payloadObj.polishedScript.trim()) {
+        updated.narrationScript = payloadObj.polishedScript;
+        updated.wordCount = payloadObj.polishedScript.trim().split(/\s+/).filter(Boolean).length;
+      }
+      if (typeof payloadObj.youtubeTitle === 'string') updated.youtubeTitle = payloadObj.youtubeTitle;
+      if (typeof payloadObj.posterPrintTitle === 'string') {
+        updated.posterPrintTitle = payloadObj.posterPrintTitle;
+      }
+      if (typeof payloadObj.posterPrintCta === 'string') {
+        updated.posterPrintCta = payloadObj.posterPrintCta;
+      }
+      if (Array.isArray(payloadObj.tags)) {
+        updated.tags = payloadObj.tags.map((t) => String(t).trim()).filter(Boolean);
+      }
+      if (Array.isArray(payloadObj.panels)) {
+        updated.panels = payloadObj.panels as typeof updated.panels;
+      }
+    } else if (Array.isArray(nextPayload)) {
+      const maybePanels = nextPayload as Array<Record<string, unknown>>;
+      if (maybePanels.length > 0 && maybePanels[0] && 'sceneDescription' in maybePanels[0]) {
+        updated.panels = maybePanels as unknown as typeof updated.panels;
+      }
+    }
+    nextArtifact = updated;
+  } else if (nextArtifact.kind === 'trend-jacking') {
+    const updated = { ...nextArtifact };
+    if (payloadObj) {
+      if (typeof payloadObj.spikeSummary === 'string') updated.spikeSummary = payloadObj.spikeSummary;
+      if (typeof payloadObj.selectedPost === 'string') updated.selectedPost = payloadObj.selectedPost;
+      if (typeof payloadObj.polishedScript === 'string' && payloadObj.polishedScript.trim()) {
+        updated.selectedPost = payloadObj.polishedScript;
+      }
+      if (typeof payloadObj.replyFunnelHook === 'string') {
+        updated.replyFunnelHook = payloadObj.replyFunnelHook;
+      }
+      if (Array.isArray(payloadObj.candidates)) {
+        updated.candidates = payloadObj.candidates as typeof updated.candidates;
+      }
+    } else if (Array.isArray(nextPayload)) {
+      const maybeCandidates = nextPayload as Array<Record<string, unknown>>;
+      if (maybeCandidates.length > 0 && maybeCandidates[0] && 'postText' in maybeCandidates[0]) {
+        updated.candidates = maybeCandidates.map((c) => ({
+          postText: String(c.postText ?? ''),
+          charCount: String(c.postText ?? '').length,
+          criticScore: Number(c.criticScore ?? 8),
+          verdict: c.verdict === 'rejected' ? 'rejected' : 'publish',
+          reason: String(c.reason ?? ''),
+        }));
+      }
+    }
+    nextArtifact = updated;
+  } else if (nextArtifact.kind === 'seo-directory') {
+    const updated = { ...nextArtifact };
+    if (payloadObj) {
+      if (typeof payloadObj.pageTitle === 'string') updated.pageTitle = payloadObj.pageTitle;
+      if (typeof payloadObj.metaDescription === 'string') {
+        updated.metaDescription = payloadObj.metaDescription;
+      }
+      if (typeof payloadObj.targetKeyword === 'string') {
+        updated.targetKeyword = payloadObj.targetKeyword;
+      }
+      if (typeof payloadObj.introVerdict === 'string') updated.introVerdict = payloadObj.introVerdict;
+      if (typeof payloadObj.polishedScript === 'string' && payloadObj.polishedScript.trim()) {
+        updated.introVerdict = payloadObj.polishedScript;
+      }
+      if (Array.isArray(payloadObj.products)) {
+        updated.products = payloadObj.products as typeof updated.products;
+      }
+      if (Array.isArray(payloadObj.faqItems)) {
+        updated.faqItems = payloadObj.faqItems as typeof updated.faqItems;
+      }
+    }
+    nextArtifact = updated;
+  }
+
+  const prevStatus = target.reviewStatus ?? 'needs_review';
+  const demoted = prevStatus === 'approved' || prevStatus === 'locked';
+  const nextStatus: ReviewStatus = demoted ? 'needs_review' : prevStatus;
+  const nextRevision = (target.revision ?? 1) + 1;
+
+  const updatedRun: PipelineRun = {
+    ...target,
+    agentSteps: nextSteps,
+    artifact: nextArtifact,
+    revision: nextRevision,
+    editedByHuman: true,
+    reviewStatus: nextStatus,
+    reviewLog: [
+      {
+        timestamp: new Date().toISOString(),
+        action: 'edited' as const,
+        fromStatus: prevStatus,
+        toStatus: nextStatus,
+        note: `Edited ${existingStep.agentName} output (v${nextRevision}).`,
+      },
+      ...(target.reviewLog ?? []),
+    ].slice(0, 30),
+  };
+
+  const nextRuns = [...current.runs];
+  nextRuns[idx] = updatedRun;
+  return saveStudioState({ ...current, runs: nextRuns });
+}
+
+export function patchRunArtifact(
+  runId: string,
+  artifactPatch: Record<string, unknown>,
+  note?: string
+): StudioState {
+  const current = loadStudioState();
+  const idx = current.runs.findIndex((r) => r.id === runId);
+  if (idx === -1) {
+    throw new Error('Pipeline run not found.');
+  }
+  const target = normalizePipelineRun(current.runs[idx], current.config.voiceName);
+  const art = target.artifact;
+  let nextArtifact = art;
+
+  if (art.kind === 'satire-commentary') {
+    const nextDrafts = Array.isArray(artifactPatch.drafts)
+      ? (artifactPatch.drafts as typeof art.drafts).map((d) => ({
+          ...d,
+          wordCount: d.script.trim().split(/\s+/).filter(Boolean).length,
+        }))
+      : art.drafts;
+    const nextWinIdx =
+      typeof artifactPatch.winningDraftIndex === 'number'
+        ? Math.max(0, Math.min(nextDrafts.length - 1, artifactPatch.winningDraftIndex))
+        : art.winningDraftIndex;
+    const winScript = nextDrafts[nextWinIdx]?.script ?? '';
+    nextArtifact = {
+      ...art,
+      ...(artifactPatch as Partial<typeof art>),
+      kind: 'satire-commentary',
+      drafts: nextDrafts,
+      winningDraftIndex: nextWinIdx,
+      captionSegments:
+        Array.isArray(artifactPatch.drafts) && winScript
+          ? rebuildCaptionSegments(winScript, art.ttsRate)
+          : art.captionSegments,
+    };
+  } else if (art.kind === 'vintage-comic') {
+    const nextScript =
+      typeof artifactPatch.narrationScript === 'string'
+        ? artifactPatch.narrationScript
+        : art.narrationScript;
+    nextArtifact = {
+      ...art,
+      ...(artifactPatch as Partial<typeof art>),
+      kind: 'vintage-comic',
+      narrationScript: nextScript,
+      wordCount: nextScript.trim().split(/\s+/).filter(Boolean).length,
+    };
+  } else if (art.kind === 'trend-jacking') {
+    const nextCandidates = Array.isArray(artifactPatch.candidates)
+      ? (artifactPatch.candidates as typeof art.candidates).map((c) => ({
+          ...c,
+          charCount: c.postText.length,
+        }))
+      : art.candidates;
+    nextArtifact = {
+      ...art,
+      ...(artifactPatch as Partial<typeof art>),
+      kind: 'trend-jacking',
+      candidates: nextCandidates,
+    };
+  } else if (art.kind === 'seo-directory') {
+    nextArtifact = {
+      ...art,
+      ...(artifactPatch as Partial<typeof art>),
+      kind: 'seo-directory',
+    };
+  }
+
+  const prevStatus = target.reviewStatus ?? 'needs_review';
+  const demoted = prevStatus === 'approved' || prevStatus === 'locked';
+  const nextStatus: ReviewStatus = demoted ? 'needs_review' : prevStatus;
+  const nextRevision = (target.revision ?? 1) + 1;
+
+  const updatedRun: PipelineRun = {
+    ...target,
+    artifact: nextArtifact,
+    revision: nextRevision,
+    editedByHuman: true,
+    reviewStatus: nextStatus,
+    reviewLog: [
+      {
+        timestamp: new Date().toISOString(),
+        action: 'edited' as const,
+        fromStatus: prevStatus,
+        toStatus: nextStatus,
+        note: (note ?? '').trim() || `Inline studio editor update saved (v${nextRevision}).`,
       },
       ...(target.reviewLog ?? []),
     ].slice(0, 30),

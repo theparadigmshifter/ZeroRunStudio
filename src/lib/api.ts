@@ -196,6 +196,98 @@ export async function runEnginePipelineApi(params: {
   return { run: json.run, state: json.state };
 }
 
+export async function runEnginePipelineStreamApi(
+  params: {
+    engineId: EngineId;
+    topicTitle: string;
+    topicSnippet?: string;
+    sourceCommunity?: string;
+    bypassDailyCap?: boolean;
+    qualityTier?: QualityTier;
+    referenceInput?: CampaignReferenceInput;
+  },
+  onProgress: (event: WorkflowProgressEvent) => void
+): Promise<{ run: PipelineRun; state: StudioState }> {
+  const resp = await fetch('/api/engines/run-stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+
+  if (!resp.ok || !resp.body) {
+    throw new Error(`Streaming pipeline failed to start (HTTP ${resp.status}).`);
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finalResult: { run: PipelineRun; state: StudioState } | null = null;
+
+  const processChunks = (chunks: string[]) => {
+    for (const chunk of chunks) {
+      const dataLines = chunk
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith('data:'))
+        .map((l) => l.slice(5).trim());
+      if (dataLines.length === 0) continue;
+
+      const parsed = JSON.parse(dataLines.join('\n')) as {
+        type: 'progress' | 'complete' | 'error';
+        progress?: number;
+        step?: string;
+        detail?: string;
+        run?: PipelineRun;
+        state?: StudioState;
+        error?: string;
+      };
+
+      if (parsed.type === 'error') {
+        throw new Error(parsed.error ?? 'Pipeline execution failed.');
+      }
+
+      if (parsed.type === 'progress') {
+        onProgress({
+          type: 'progress',
+          progress: parsed.progress ?? 0,
+          step: parsed.step ?? 'Running agent...',
+          detail: parsed.detail ?? '',
+        });
+      }
+
+      if (parsed.type === 'complete' && parsed.run && parsed.state) {
+        onProgress({
+          type: 'complete',
+          progress: 100,
+          step: parsed.step ?? 'Production Ready for Review',
+          detail: `Completed in ${(parsed.run.totalLatencyMs / 1000).toFixed(1)}s`,
+        });
+        mirrorStateLocally(parsed.state);
+        finalResult = { run: parsed.run, state: parsed.state };
+      }
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) {
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        processChunks(buffer.split(/\r?\n\r?\n/));
+      }
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split(/\r?\n\r?\n/);
+    buffer = chunks.pop() ?? '';
+    processChunks(chunks);
+  }
+
+  if (!finalResult) {
+    throw new Error('Agent stream interrupted before completion. Please try again.');
+  }
+  return finalResult;
+}
+
 export interface WorkflowProgressEvent {
   type: 'progress' | 'complete' | 'error';
   progress?: number;
@@ -465,4 +557,145 @@ export async function generateFieldIdeasApi(params: {
   }
   return json;
 }
+
+export async function updateRunAgentStepApi(
+  runId: string,
+  stepIndex: number,
+  patch: { summary?: string; outputPayload?: unknown }
+): Promise<StudioState> {
+  const resp = await fetch(
+    `/api/runs/${encodeURIComponent(runId)}/steps/${stepIndex}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }
+  );
+  const json = (await resp.json()) as StudioState & { error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Failed to save agent step edit (HTTP ${resp.status})`);
+  }
+  mirrorStateLocally(json);
+  return json;
+}
+
+export async function patchRunArtifactApi(
+  runId: string,
+  artifactPatch: Record<string, unknown>,
+  note?: string
+): Promise<StudioState> {
+  const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}/artifact`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ artifactPatch, note }),
+  });
+  const json = (await resp.json()) as StudioState & { error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Failed to save artifact edit (HTTP ${resp.status})`);
+  }
+  mirrorStateLocally(json);
+  return json;
+}
+
+export interface AiRewriteResponse {
+  rewritten: string;
+  alternatives: string[];
+  note: string;
+  modelUsed: string;
+  latencyMs: number;
+  state?: StudioState;
+}
+
+export async function aiRewriteTextApi(params: {
+  text: string;
+  fieldLabel: string;
+  agentName?: string;
+  agentRole?: string;
+  context?: string;
+  direction?: string;
+  engineId?: EngineId;
+  modelOptionId?: IdeaModelOptionId;
+}): Promise<AiRewriteResponse> {
+  const resp = await fetch('/api/ai/rewrite', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await resp.json()) as AiRewriteResponse & { error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `AI rewrite failed (HTTP ${resp.status})`);
+  }
+  if (json.state) {
+    mirrorStateLocally(json.state);
+  }
+  return json;
+}
+
+export async function recruitApplicantsApi(params: {
+  rolePrompt: string;
+  department: import('../types.ts').AgentRoomDepartment;
+  targetEngines: EngineId[];
+  existingCrewNames: string[];
+  modelOptionId?: IdeaModelOptionId;
+}): Promise<{
+  applicants: import('../types.ts').RecruitApplicant[];
+  modelUsed: string;
+  latencyMs: number;
+  state?: StudioState;
+}> {
+  const resp = await fetch('/api/studio/recruit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await resp.json()) as {
+    applicants: import('../types.ts').RecruitApplicant[];
+    modelUsed: string;
+    latencyMs: number;
+    state?: StudioState;
+    error?: string;
+  };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Casting call failed (HTTP ${resp.status})`);
+  }
+  if (json.state) {
+    mirrorStateLocally(json.state);
+  }
+  return json;
+}
+
+export async function interviewApplicantApi(params: {
+  applicant: import('../types.ts').RecruitApplicant;
+  question: string;
+  history?: import('../types.ts').InterviewMessage[];
+  rolePrompt?: string;
+}): Promise<{
+  reply: string;
+  bonusPitchLine: string;
+  modelUsed: string;
+  latencyMs: number;
+  state?: StudioState;
+}> {
+  const resp = await fetch('/api/studio/recruit/interview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await resp.json()) as {
+    reply: string;
+    bonusPitchLine: string;
+    modelUsed: string;
+    latencyMs: number;
+    state?: StudioState;
+    error?: string;
+  };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Interview response failed (HTTP ${resp.status})`);
+  }
+  if (json.state) {
+    mirrorStateLocally(json.state);
+  }
+  return json;
+}
+
 

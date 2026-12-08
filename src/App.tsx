@@ -17,6 +17,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Tv,
+  UserPlus,
   X,
   Zap,
 } from 'lucide-react';
@@ -65,11 +66,13 @@ import { GoogleDrivePanel } from './components/GoogleDrivePanel.tsx';
 import { RoadmapPanel } from './components/RoadmapPanel.tsx';
 import { VideoPlaybackSuite } from './components/VideoPlaybackSuite.tsx';
 import { SocialGatesPanel } from './components/SocialGatesPanel.tsx';
+import { AgentInterviewRoom } from './components/AgentInterviewRoom.tsx';
 
 type StudioView =
   | 'overview'
   | 'scout'
   | 'playback-suite'
+  | 'casting-room'
   | 'roadmap'
   | 'satire-commentary'
   | 'vintage-comic'
@@ -86,9 +89,10 @@ const NAV_ITEMS: Array<{
   group: 'command' | 'engines' | 'deploy';
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'overview', label: 'Overview & Revenue', group: 'command', icon: Activity },
+  { id: 'overview', label: 'Overview & Library', group: 'command', icon: Activity },
   { id: 'scout', label: 'Live Trend Scout', group: 'command', icon: Compass },
   { id: 'playback-suite', label: 'Video Playback Suite', group: 'command', icon: Film },
+  { id: 'casting-room', label: 'Casting & Crew', group: 'command', icon: UserPlus },
   { id: 'roadmap', label: 'App Roadmap', group: 'command', icon: Map },
   { id: 'satire-commentary', label: '01. Satire Commentary', group: 'engines', icon: Tv },
   { id: 'vintage-comic', label: '02. Vintage Comic', group: 'engines', icon: BookOpen },
@@ -209,6 +213,9 @@ export default function App() {
   const [prefillTopics, setPrefillTopics] = useState<
     Partial<Record<EngineId, TrendCandidate>>
   >({});
+  const [selectedPlaybackRunId, setSelectedPlaybackRunId] = useState<string | undefined>(
+    undefined
+  );
 
   // Firebase Auth & Cloud Sync state
   const [user, setUser] = useState<User | null>(null);
@@ -642,6 +649,11 @@ export default function App() {
               onSelectView={(v) => setActiveView(v as StudioView)}
               onSaveConfig={handleSaveConfig}
               onStateUpdate={handleStateUpdate}
+              onPlayRun={(runId) => {
+                setSelectedPlaybackRunId(runId);
+                setActiveView('playback-suite');
+              }}
+              onOpenCastingRoom={() => setActiveView('casting-room')}
             />
           ) : activeView === 'scout' ? (
             <TrendScoutPanel
@@ -652,6 +664,7 @@ export default function App() {
           ) : activeView === 'playback-suite' ? (
             <VideoPlaybackSuite
               runs={state.runs}
+              selectedRunId={selectedPlaybackRunId}
               config={state.config}
               socialGates={state.socialGates}
               history={state.history}
@@ -662,10 +675,18 @@ export default function App() {
               onOpenGates={() => setActiveView('social-gates')}
               onOpenGuardrails={() => setActiveView('overview')}
             />
+          ) : activeView === 'casting-room' ? (
+            <AgentInterviewRoom
+              config={state.config}
+              onSaveConfig={handleSaveConfig}
+              onStateUpdate={handleStateUpdate}
+              onOpenEngine={(eid) => setActiveView(eid)}
+            />
           ) : activeView === 'roadmap' ? (
             <RoadmapPanel
               config={state.config}
               onSaveConfig={handleSaveConfig}
+              onOpenCastingRoom={() => setActiveView('casting-room')}
             />
           ) : activeView === 'social-gates' ? (
             <SocialGatesPanel
@@ -704,6 +725,7 @@ export default function App() {
               onOpenPlaybackSuite={() => setActiveView('playback-suite')}
               onOpenGates={() => setActiveView('social-gates')}
               onOpenGuardrails={() => setActiveView('overview')}
+              onOpenCastingRoom={() => setActiveView('casting-room')}
             />
           )}
           </StudioErrorBoundary>
