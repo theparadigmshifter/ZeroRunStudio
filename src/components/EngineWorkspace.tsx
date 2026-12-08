@@ -53,6 +53,15 @@ import {
   saveReferenceChain,
   summarizeReferenceBriefForPrompt,
 } from '../lib/referenceChainStore.ts';
+import {
+  estimateProductionRunMetrics,
+  isConfigPaidWalletMode,
+  loadSavedProductionDial,
+  qualityTierFromDial,
+  saveProductionDial,
+  subscribeProductionDial,
+} from '../lib/productionDial.ts';
+import { ProductionPowerBar } from './ProductionPowerBar.tsx';
 
 interface EngineWorkspaceProps {
   engineId: EngineId;
@@ -65,6 +74,7 @@ interface EngineWorkspaceProps {
     sourceCommunity?: string;
     bypassDailyCap?: boolean;
     qualityTier?: QualityTier;
+    productionDial?: number;
     referenceInput?: CampaignReferenceInput;
   }) => Promise<PipelineRun>;
   onPromoteWinner: (params: {
@@ -121,9 +131,12 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
     prefillTopic?.community ?? 'Manual Prompt'
   );
   const [bypassDailyCap, setBypassDailyCap] = useState(true);
-  const [qualityTier, setQualityTier] = useState<QualityTier>(
-    state.config.defaultQualityTier ?? 'standard'
+  const [productionDial, setProductionDial] = useState<number>(() =>
+    loadSavedProductionDial(state.config.defaultQualityTier)
   );
+  const qualityTier: QualityTier = qualityTierFromDial(productionDial);
+  const isPaidWallet = isConfigPaidWalletMode(state.config);
+  const dialMetrics = estimateProductionRunMetrics(productionDial, isPaidWallet);
   const [ideaModelId, setIdeaModelId] = useState<IdeaModelOptionId>(DEFAULT_IDEA_MODEL_ID);
   const [referenceInput, setReferenceInput] = useState<CampaignReferenceInput>(() =>
     loadSavedReferenceChain()
@@ -149,6 +162,15 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   const handleReferenceChange = (next: CampaignReferenceInput) => {
     setReferenceInput(next);
     saveReferenceChain(next);
+  };
+
+  useEffect(() => {
+    return subscribeProductionDial((next) => setProductionDial(next));
+  }, []);
+
+  const handleDialChange = (nextDial: number) => {
+    const saved = saveProductionDial(nextDial);
+    setProductionDial(saved);
   };
 
   useEffect(() => {
@@ -209,7 +231,7 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
       {
         time: new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         step: 'Studio Room Opened',
-        detail: `Engine: ${engineId} · Tier: ${qualityTier.toUpperCase()}`,
+        detail: `Engine: ${engineId} · Craft: ${dialMetrics.stop.label} (${productionDial}/100 · ${dialMetrics.costDisplay})`,
         progress: 8,
       },
     ]);
@@ -223,6 +245,7 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
           sourceCommunity,
           bypassDailyCap,
           qualityTier,
+          productionDial,
           referenceInput: hasRefs ? referenceInput : undefined,
         },
         (evt) => {
@@ -270,6 +293,7 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
             sourceCommunity,
             bypassDailyCap,
             qualityTier,
+            productionDial,
             referenceInput: hasRefs ? referenceInput : undefined,
           });
           setSelectedRunId(created.id);
@@ -444,17 +468,6 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <select
-              value={qualityTier}
-              disabled={running}
-              onChange={(e) => setQualityTier(e.target.value as QualityTier)}
-              aria-label="Pipeline quality tier"
-              className="rounded-lg border border-slate-700 bg-[#0A0E17] px-3 py-2.5 font-mono text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
-            >
-              <option value="draft">Draft · Lite ($0.00)</option>
-              <option value="standard">Standard · Critic ($0.00)</option>
-              <option value="cinema">Cinema · Deep ($0.00 Free)</option>
-            </select>
             <button
               type="submit"
               disabled={running || !topicTitle.trim()}
@@ -474,6 +487,16 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Production Chain Quality Dial ("Make a Turd" -> "HER Golden Goose") + $0 Max / Max Wallet */}
+        <ProductionPowerBar
+          compact
+          config={state.config}
+          dial={productionDial}
+          disabled={running}
+          onDialChange={(nextDial) => handleDialChange(nextDial)}
+          onSaveConfig={onSaveConfig}
+        />
 
         {/* Optional Context Snippet + Presets */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -600,7 +623,7 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
               </div>
 
               <span className="font-mono text-xs text-slate-400 tabular-nums shrink-0">
-                {qualityTier.toUpperCase()} Tier · $0.00 Free
+                {dialMetrics.stop.label} ({productionDial}/100) · {isPaidWallet ? dialMetrics.costDisplay : '$0.00 Free'}
               </span>
             </div>
 

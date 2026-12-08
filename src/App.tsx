@@ -439,6 +439,7 @@ export default function App() {
     sourceCommunity?: string;
     bypassDailyCap?: boolean;
     qualityTier?: QualityTier;
+    productionDial?: number;
     referenceInput?: CampaignReferenceInput;
   }) => {
     const prev = stateRef.current;

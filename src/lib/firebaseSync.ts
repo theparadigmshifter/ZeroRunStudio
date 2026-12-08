@@ -405,7 +405,7 @@ function buildRoadmapMutableFields(item: RoadmapItem) {
   if (Array.isArray(item.assignedAgents)) {
     fields.assignedAgents = item.assignedAgents
       .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
-      .slice(0, 6)
+      .slice(0, 32)
       .map((s) => s.trim().slice(0, 64));
   }
   if (
@@ -699,6 +699,51 @@ export async function loadCloudStudioState(
     })
     .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
 
+  const fallbackRoadmap = fallbackState.config.roadmapItems ?? [];
+  const fallbackById = new Map(fallbackRoadmap.map((i) => [i.id, i]));
+  const needsNarrateCueCloudSync =
+    roadmapItems.length > 0 &&
+    !roadmapItems.some((i) => i.id === 'rm-v0-nc') &&
+    fallbackById.has('rm-v0-nc');
+
+  const mergedRoadmapItems: RoadmapItem[] = (() => {
+    if (roadmapItems.length === 0) return fallbackRoadmap;
+    const upgraded = roadmapItems.map((item) => {
+      if (
+        needsNarrateCueCloudSync &&
+        item.status !== 'done' &&
+        (item.id === 'rm-v1' || item.id === 'rm-v3' || item.id === 'rm-v4')
+      ) {
+        const fb = fallbackById.get(item.id);
+        if (fb) {
+          return {
+            ...item,
+            detail: fb.detail,
+            railOrStack: fb.railOrStack,
+            progressPercent: Math.max(
+              typeof item.progressPercent === 'number' ? item.progressPercent : 0,
+              fb.progressPercent ?? 0
+            ),
+            estimatedDuration: fb.estimatedDuration,
+            estimatedTokens: fb.estimatedTokens,
+            statusSummary: fb.statusSummary,
+            statusCompleted: fb.statusCompleted,
+            statusRemaining: fb.statusRemaining,
+            statusNextAction: fb.statusNextAction,
+            statusCheckedAt: fb.statusCheckedAt,
+          };
+        }
+      }
+      return item;
+    });
+    const existingIds = new Set(upgraded.map((i) => i.id));
+    const missing = fallbackRoadmap.filter((d) => !existingIds.has(d.id));
+    if (missing.length === 0) return upgraded;
+    const ncShipped = missing.filter((d) => d.id === 'rm-v0-nc');
+    const otherMissing = missing.filter((d) => d.id !== 'rm-v0-nc');
+    return [...ncShipped, ...upgraded, ...otherMissing];
+  })();
+
   const mergedConfig: StudioConfig = {
     killSwitchActive: Boolean(s.killSwitchActive),
     dailyPostCap: Number(s.dailyPostCap ?? 3),
@@ -714,7 +759,7 @@ export async function loadCloudStudioState(
     socialAutoPost:
       (s.socialAutoPost as StudioConfig['socialAutoPost']) ?? fallbackState.config.socialAutoPost,
     aiBudget: (s.aiBudget as StudioConfig['aiBudget']) ?? fallbackState.config.aiBudget,
-    roadmapItems: roadmapItems.length > 0 ? roadmapItems : fallbackState.config.roadmapItems,
+    roadmapItems: mergedRoadmapItems,
     customEngines: Array.isArray(s.customEngines)
       ? (s.customEngines as StudioConfig['customEngines'])
       : fallbackState.config.customEngines,
@@ -726,6 +771,13 @@ export async function loadCloudStudioState(
       ? (s.hiredAgents as StudioConfig['hiredAgents'])
       : fallbackState.config.hiredAgents,
   };
+
+  if (needsNarrateCueCloudSync || mergedRoadmapItems.length > roadmapItems.length) {
+    const prevCloudConfig: StudioConfig = { ...mergedConfig, roadmapItems };
+    void syncConfigToCloud(uid, prevCloudConfig, mergedConfig).catch(() => {
+      // Non-fatal background cloud roadmap migration
+    });
+  }
 
   return {
     state: {

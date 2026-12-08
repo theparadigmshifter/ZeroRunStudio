@@ -491,7 +491,7 @@ service cloud.firestore {
         (!('statusCheckedAt' in data) || (data.statusCheckedAt is string && data.statusCheckedAt.size() <= 40)) &&
         (!('estimatedDuration' in data) || (data.estimatedDuration is string && data.estimatedDuration.size() <= 40)) &&
         (!('estimatedTokens' in data) || (data.estimatedTokens is int && data.estimatedTokens >= 0 && data.estimatedTokens <= 5000000)) &&
-        (!('assignedAgents' in data) || (data.assignedAgents is list && data.assignedAgents.size() <= 6 && (data.assignedAgents.size() == 0 || (data.assignedAgents[0] is string && data.assignedAgents[0].size() <= 64)))) &&
+        (!('assignedAgents' in data) || (data.assignedAgents is list && data.assignedAgents.size() <= 32 && (data.assignedAgents.size() == 0 || (data.assignedAgents[0] is string && data.assignedAgents[0].size() <= 64)))) &&
         (!('turnaroundMode' in data) || (data.turnaroundMode is string && data.turnaroundMode in ['standard', 'turbo', 'blitz'])) &&
         (!('pausedFromStatus' in data) || (data.pausedFromStatus is string && data.pausedFromStatus in ['do_now', 'in_progress'])) &&
         (!('pausedAt' in data) || (data.pausedAt is string && data.pausedAt.size() <= 40)) &&

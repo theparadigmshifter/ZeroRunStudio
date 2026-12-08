@@ -786,6 +786,7 @@ async function startServer() {
         sourceCommunity,
         bypassDailyCap,
         qualityTier,
+        productionDial,
         referenceInput,
       } = req.body as {
         engineId?: EngineId;
@@ -794,6 +795,7 @@ async function startServer() {
         sourceCommunity?: string;
         bypassDailyCap?: boolean;
         qualityTier?: QualityTier;
+        productionDial?: number;
         referenceInput?: CampaignReferenceInput;
       };
 
@@ -826,6 +828,7 @@ async function startServer() {
         topicSnippet,
         sourceCommunity,
         qualityTier,
+        productionDial,
         referenceInput,
         operation: 'engine-pipeline',
         config: state.config,
@@ -876,6 +879,7 @@ async function startServer() {
         sourceCommunity,
         bypassDailyCap = false,
         qualityTier,
+        productionDial,
         referenceInput,
       } = (req.body ?? {}) as {
         engineId?: EngineId;
@@ -884,6 +888,7 @@ async function startServer() {
         sourceCommunity?: string;
         bypassDailyCap?: boolean;
         qualityTier?: QualityTier;
+        productionDial?: number;
         referenceInput?: CampaignReferenceInput;
       };
 
@@ -930,6 +935,7 @@ async function startServer() {
         topicSnippet,
         sourceCommunity,
         qualityTier,
+        productionDial,
         referenceInput,
         operation: 'engine-pipeline',
         config: state.config,
@@ -994,16 +1000,37 @@ async function startServer() {
       const {
         engineId = 'satire-commentary',
         qualityTier = 'standard',
+        productionDial,
         bypassDailyCap = true,
         referenceInput,
       } = (req.body ?? {}) as {
         engineId?: EngineId;
         qualityTier?: QualityTier;
+        productionDial?: number;
         bypassDailyCap?: boolean;
         referenceInput?: CampaignReferenceInput;
       };
 
       const state = loadStudioState();
+      const isPaidWallet = (state.config.aiBudget?.monthlyHardUsdCeiling ?? 0) > 0;
+      const dialVal =
+        typeof productionDial === 'number' && Number.isFinite(productionDial)
+          ? Math.max(0, Math.min(100, Math.round(productionDial)))
+          : qualityTier === 'draft'
+            ? 15
+            : qualityTier === 'cinema'
+              ? 80
+              : 50;
+      const dialLabel =
+        dialVal < 20
+          ? 'Make a Turd'
+          : dialVal < 40
+            ? 'Rough Slop'
+            : dialVal < 65
+              ? 'Solid Daily'
+              : dialVal < 85
+                ? 'Studio Grade'
+                : 'HER Golden Goose';
       const socialSummary = computeSocialConnectionSummary(state.config.socialAutoPost);
       const socialDetail =
         socialSummary.connectedCount === 0
@@ -1016,7 +1043,7 @@ async function startServer() {
         type: 'progress',
         progress: 12,
         step: 'Preflight Guardrails & Social Switches',
-        detail: `Tier: ${qualityTier.toUpperCase()} ($0.00 Free Tier) · Social Auto-Post: ${socialDetail}`,
+        detail: `Craft: ${dialLabel} (${dialVal}/100 · ${isPaidWallet ? `Paid Wallet $${state.config.aiBudget?.monthlyHardUsdCeiling}/mo` : '$0.00 Free Tier'}) · Social Auto-Post: ${socialDetail}`,
       });
 
       if (state.config.killSwitchActive) {
@@ -1099,6 +1126,7 @@ async function startServer() {
         topicSnippet: picked.snippet,
         sourceCommunity: picked.community,
         qualityTier,
+        productionDial: dialVal,
         referenceInput,
         operation: 'workflow-run',
         config: state.config,

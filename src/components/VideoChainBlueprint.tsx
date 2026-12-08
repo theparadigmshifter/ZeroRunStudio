@@ -355,7 +355,7 @@ const CHAIN_STAGES = [
 export const VideoChainBlueprint: React.FC<{
   blendedRpmUsd?: number;
 }> = ({ blendedRpmUsd = 2.4 }) => {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const [activePillar, setActivePillar] = useState<MediaPillarId>('motion-graphics');
   const [durationMultiplier, setDurationMultiplier] = useState<number>(1); // 0.67=30s, 1=45s, 2.5=2-3min
   const [videosPerMonth, setVideosPerMonth] = useState<number>(30);

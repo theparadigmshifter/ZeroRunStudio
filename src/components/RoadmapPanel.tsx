@@ -17,11 +17,13 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Rocket,
   Sparkles,
   Timer,
   Trash2,
   UserPlus,
   Users,
+  Wallet,
   Zap,
 } from 'lucide-react';
 import type { AiUsageEntry, RoadmapItem, StudioConfig, StudioState } from '../types.ts';
@@ -146,24 +148,53 @@ function parseDurationHoursRange(rawDuration: string): [number, number] | null {
   return [lowRaw * unitToHours, highRaw * unitToHours];
 }
 
+function formatHoursDuration(hours: number): string {
+  if (!Number.isFinite(hours) || hours <= 0) return '0 min';
+  if (hours < 1) {
+    const mins = Math.max(10, Math.round((hours * 60) / 5) * 5);
+    return `~${mins} min`;
+  }
+  if (hours < 8) {
+    const rounded = Math.max(0.5, Math.round(hours * 2) / 2);
+    return `~${Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)} hrs`;
+  }
+  const days = Math.max(0.5, Math.round((hours / 8) * 2) / 2);
+  return `~${Number.isInteger(days) ? String(days) : days.toFixed(1)} ${days === 1 ? 'day' : 'days'}`;
+}
+
 function computeBoostedMetrics(
   baseDuration: string,
   baseTokens: number,
   mode: TurnaroundMode,
-  delegatedCount: number
+  effectiveCrewUnits: number,
+  concurrentActiveTasks = 1
 ): {
   effectiveDuration: string;
   effectiveHours: number;
   effectiveTokens: number;
+  estimatedCalls: number;
   speedFactor: number;
   isAccelerated: boolean;
 } {
   const preset = TURNAROUND_PRESETS.find((p) => p.id === mode) ?? TURNAROUND_PRESETS[0];
-  const clampedAgents = Math.max(0, Math.min(4, delegatedCount));
-  const agentSpeedBoost = 1 + clampedAgents * 0.25;
-  const agentTokenFactor = 1 + clampedAgents * 0.18;
-  const totalSpeed = preset.speedFactor * agentSpeedBoost;
-  const effectiveTokens = Math.round(baseTokens * preset.tokenMultiplier * agentTokenFactor);
+  const clampedCrew = Math.max(0, Math.min(32, effectiveCrewUnits));
+  const tier1 = Math.min(4, clampedCrew);
+  const tier2 = Math.min(4, Math.max(0, clampedCrew - 4));
+  const tier3 = Math.max(0, clampedCrew - 8);
+  const agentSpeedBoost = 1 + tier1 * 0.25 + tier2 * 0.18 + tier3 * 0.12;
+  const agentTokenFactor = 1 + tier1 * 0.18 + tier2 * 0.14 + tier3 * 0.1;
+
+  // Multi-task coordination overhead when multiple tasks run simultaneously
+  const extraConcurrent = Math.max(0, concurrentActiveTasks - 1);
+  const concurrencySpeedPenalty = 1 / (1 + Math.min(0.25, extraConcurrent * 0.05));
+  const concurrencyTokenFactor = 1 + Math.min(0.24, extraConcurrent * 0.06);
+
+  const rawSpeed = preset.speedFactor * agentSpeedBoost * concurrencySpeedPenalty;
+  const totalSpeed = Math.max(0.75, rawSpeed);
+  const effectiveTokens = Math.round(
+    baseTokens * preset.tokenMultiplier * agentTokenFactor * concurrencyTokenFactor
+  );
+  const estimatedCalls = effectiveTokens > 0 ? Math.max(1, Math.ceil(effectiveTokens / 12000)) : 0;
   const isAccelerated = totalSpeed > 1.05;
 
   const parsedRange = parseDurationHoursRange(baseDuration);
@@ -173,11 +204,12 @@ function computeBoostedMetrics(
       ? 0
       : 4;
 
-  if (!isAccelerated || baseDuration.toLowerCase() === 'shipped') {
+  if (baseDuration.toLowerCase() === 'shipped' || (!isAccelerated && totalSpeed >= 0.99)) {
     return {
       effectiveDuration: baseDuration,
       effectiveHours: baseMidHours,
       effectiveTokens,
+      estimatedCalls,
       speedFactor: totalSpeed,
       isAccelerated: false,
     };
@@ -185,11 +217,14 @@ function computeBoostedMetrics(
 
   if (!parsedRange) {
     return {
-      effectiveDuration: `${baseDuration} (${totalSpeed.toFixed(1)}× faster)`,
+      effectiveDuration: isAccelerated
+        ? `${baseDuration} (${totalSpeed.toFixed(1)}× faster)`
+        : baseDuration,
       effectiveHours: baseMidHours / totalSpeed,
       effectiveTokens,
+      estimatedCalls,
       speedFactor: totalSpeed,
-      isAccelerated: true,
+      isAccelerated,
     };
   }
 
@@ -222,8 +257,119 @@ function computeBoostedMetrics(
     effectiveDuration: formatHoursRange(lowHours, highHours),
     effectiveHours: (lowHours + highHours) / 2,
     effectiveTokens,
+    estimatedCalls,
     speedFactor: totalSpeed,
-    isAccelerated: true,
+    isAccelerated,
+  };
+}
+
+const FREE_TIER_HYDROGEN_RPD = 20;
+const FREE_TIER_FLASH_LITE_RPD = 500;
+const FREE_TIER_MAX_DAILY_CALLS = 250;
+const FREE_TIER_MAX_DAILY_TOKENS = 1_000_000;
+const PAID_WALLET_MAX_DAILY_CALLS = 500;
+const PAID_WALLET_MAX_DAILY_TOKENS = 5_000_000;
+const PAID_WALLET_DEFAULT_USD_CEILING = 25;
+
+function getPacificDateKey(input: Date | string = new Date()): string {
+  const dt = typeof input === 'string' ? new Date(input) : input;
+  if (Number.isNaN(dt.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(dt);
+  } catch {
+    return dt.toISOString().slice(0, 10);
+  }
+}
+
+function estimatePaidQueueUsd(tokens: number): number {
+  if (!Number.isFinite(tokens) || tokens <= 0) return 0;
+  // Blended Flash paid-tier reference rate (~$0.10/1M input, ~$0.40/1M output -> ~$0.25/1M blended)
+  return (tokens * 0.25) / 1_000_000;
+}
+
+function findMaxFreeCombo(
+  baseDuration: string,
+  baseTokens: number,
+  budgetTokens: number,
+  budgetCalls: number,
+  candidateAgentIds: string[],
+  concurrentActiveTasks = 1,
+  agentShareWeight?: (agentId: string) => number
+): {
+  mode: TurnaroundMode;
+  assignedAgents: string[];
+  effectiveCrewUnits: number;
+  metrics: ReturnType<typeof computeBoostedMetrics>;
+  fits: boolean;
+} {
+  const maxAgents = Math.min(32, candidateAgentIds.length);
+  const modes: TurnaroundMode[] = ['blitz', 'turbo', 'standard'];
+
+  const cumulativeCrewUnits: number[] = [0];
+  for (let i = 0; i < maxAgents; i++) {
+    const w = agentShareWeight ? agentShareWeight(candidateAgentIds[i]) : 1;
+    cumulativeCrewUnits.push(cumulativeCrewUnits[i] + w);
+  }
+
+  let best: {
+    mode: TurnaroundMode;
+    agentCount: number;
+    effectiveCrewUnits: number;
+    metrics: ReturnType<typeof computeBoostedMetrics>;
+  } | null = null;
+
+  for (const mode of modes) {
+    for (let count = maxAgents; count >= 0; count--) {
+      const crewUnits = cumulativeCrewUnits[count];
+      const metrics = computeBoostedMetrics(
+        baseDuration,
+        baseTokens,
+        mode,
+        crewUnits,
+        concurrentActiveTasks
+      );
+      if (metrics.effectiveTokens <= budgetTokens && metrics.estimatedCalls <= budgetCalls) {
+        if (
+          !best ||
+          metrics.speedFactor > best.metrics.speedFactor + 0.001 ||
+          (Math.abs(metrics.speedFactor - best.metrics.speedFactor) <= 0.001 &&
+            metrics.effectiveTokens < best.metrics.effectiveTokens)
+        ) {
+          best = { mode, agentCount: count, effectiveCrewUnits: crewUnits, metrics };
+        }
+        break;
+      }
+    }
+  }
+
+  if (!best) {
+    const fallback = computeBoostedMetrics(
+      baseDuration,
+      baseTokens,
+      'standard',
+      0,
+      concurrentActiveTasks
+    );
+    return {
+      mode: 'standard',
+      assignedAgents: [],
+      effectiveCrewUnits: 0,
+      metrics: fallback,
+      fits: fallback.effectiveTokens <= budgetTokens && fallback.estimatedCalls <= budgetCalls,
+    };
+  }
+
+  return {
+    mode: best.mode,
+    assignedAgents: candidateAgentIds.slice(0, best.agentCount),
+    effectiveCrewUnits: best.effectiveCrewUnits,
+    metrics: best.metrics,
+    fits: true,
   };
 }
 
@@ -304,6 +450,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const [refreshAllNotice, setRefreshAllNotice] = useState<string | null>(null);
   const [refreshAllError, setRefreshAllError] = useState<string | null>(null);
   const [raisingCap, setRaisingCap] = useState(false);
+  const [supercharging, setSupercharging] = useState(false);
   const [expandedReportIds, setExpandedReportIds] = useState<Record<string, boolean>>({});
   const [expandedDelegateIds, setExpandedDelegateIds] = useState<Record<string, boolean>>({});
   const [statusErrors, setStatusErrors] = useState<Record<string, string>>({});
@@ -349,37 +496,123 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const completionPct =
     items.length > 0 ? Math.round((doneCount / items.length) * 100) : 0;
 
-  // Live daily token budget & balance calculation
-  const dailyTokenLimit = config.aiBudget?.dailyTokenLimit ?? 250000;
-  const tokensUsedToday = useMemo(() => {
-    const todayPrefix = new Date().toISOString().slice(0, 10);
-    return aiUsageLog.reduce((sum, entry) => {
-      if (entry.timestamp?.startsWith(todayPrefix)) {
-        return sum + (Number(entry.totalTokens) || 0);
-      }
-      return sum;
-    }, 0);
+  // Live daily token & Free Tier request quota calculation
+  // Live daily token & Free Tier request quota calculation (aligned to midnight Pacific Time)
+  const monthlyHardUsdCeiling = config.aiBudget?.monthlyHardUsdCeiling ?? 0;
+  const isPaidWalletMode = monthlyHardUsdCeiling > 0;
+  const dailyCallLimit = config.aiBudget?.dailyCallLimit ?? 200;
+  const dailyTokenLimit = config.aiBudget?.dailyTokenLimit ?? 500000;
+  const todayUsage = useMemo(() => {
+    const todayPt = getPacificDateKey();
+    let tokens = 0;
+    let calls = 0;
+    let hydrogenCalls = 0;
+    let flashLiteCalls = 0;
+    for (const entry of aiUsageLog) {
+      if (!entry.timestamp || getPacificDateKey(entry.timestamp) !== todayPt) continue;
+      tokens += Number(entry.totalTokens) || 0;
+      calls += 1;
+      const modelLower = (entry.model ?? '').toLowerCase();
+      if (modelLower.includes('hydrogen')) hydrogenCalls += 1;
+      else if (modelLower.includes('flash-lite')) flashLiteCalls += 1;
+    }
+    return { tokens, calls, hydrogenCalls, flashLiteCalls };
   }, [aiUsageLog]);
+
+  const tokensUsedToday = todayUsage.tokens;
+  const callsUsedToday = todayUsage.calls;
   const tokensRemainingToday = Math.max(0, dailyTokenLimit - tokensUsedToday);
+  const callsRemainingToday = Math.max(0, dailyCallLimit - callsUsedToday);
   const tokenBalancePct =
     dailyTokenLimit > 0 ? Math.round((tokensRemainingToday / dailyTokenLimit) * 100) : 100;
+  const hydrogenRemainingToday = Math.max(0, FREE_TIER_HYDROGEN_RPD - todayUsage.hydrogenCalls);
+  const flashLiteRemainingToday = Math.max(0, FREE_TIER_FLASH_LITE_RPD - todayUsage.flashLiteCalls);
 
-  const activeQueueTokens = useMemo(() => {
-    return items
-      .filter((i) => i.status === 'do_now' || i.status === 'in_progress')
-      .reduce((sum, item) => {
-        const baseTok = typeof item.estimatedTokens === 'number' ? item.estimatedTokens : 35000;
-        const { effectiveTokens } = computeBoostedMetrics(
-          item.estimatedDuration ?? '2–4 hrs',
-          baseTok,
-          item.turnaroundMode ?? 'standard',
-          item.assignedAgents?.length ?? 0
-        );
-        return sum + effectiveTokens;
-      }, 0);
+  // Live multi-task workload model: recalculates EVERY card when crew, mode, or active statuses change
+  const studioWorkload = useMemo(() => {
+    const activeItems = items.filter((i) => i.status === 'do_now' || i.status === 'in_progress');
+    const activeCount = activeItems.length;
+    const agentActiveLoad = new Map<string, number>();
+
+    for (const activeItem of activeItems) {
+      for (const agId of activeItem.assignedAgents ?? []) {
+        agentActiveLoad.set(agId, (agentActiveLoad.get(agId) ?? 0) + 1);
+      }
+    }
+
+    const byId = new Map<
+      string,
+      {
+        metrics: ReturnType<typeof computeBoostedMetrics>;
+        effectiveCrewUnits: number;
+        sharedCrewCount: number;
+        concurrentTasks: number;
+      }
+    >();
+
+    let activeTokens = 0;
+    let activeCalls = 0;
+    let activeMaxWallHours = 0;
+    let totalSharedAssignments = 0;
+
+    for (const item of items) {
+      const isDone = item.status === 'done';
+      const isActive = item.status === 'do_now' || item.status === 'in_progress';
+      const baseDuration = item.estimatedDuration ?? (isDone ? 'Shipped' : '2–4 hrs');
+      const baseTokens =
+        typeof item.estimatedTokens === 'number' ? item.estimatedTokens : isDone ? 0 : 35000;
+      const assigned = item.assignedAgents ?? [];
+
+      let effectiveCrewUnits = 0;
+      let sharedCrewCount = 0;
+      for (const agId of assigned) {
+        const currentLoad = agentActiveLoad.get(agId) ?? 0;
+        const divisor = isActive ? Math.max(1, currentLoad) : currentLoad + 1;
+        effectiveCrewUnits += 1 / divisor;
+        if ((isActive && currentLoad > 1) || (!isActive && currentLoad > 0)) {
+          sharedCrewCount += 1;
+        }
+      }
+
+      const concurrentTasks = isActive ? Math.max(1, activeCount) : Math.max(1, activeCount + 1);
+      const metrics = computeBoostedMetrics(
+        baseDuration,
+        baseTokens,
+        item.turnaroundMode ?? 'standard',
+        effectiveCrewUnits,
+        isDone ? 1 : concurrentTasks
+      );
+
+      byId.set(item.id, {
+        metrics,
+        effectiveCrewUnits,
+        sharedCrewCount,
+        concurrentTasks: isDone ? 1 : concurrentTasks,
+      });
+
+      if (isActive) {
+        activeTokens += metrics.effectiveTokens;
+        activeCalls += metrics.estimatedCalls;
+        activeMaxWallHours = Math.max(activeMaxWallHours, metrics.effectiveHours);
+        if (sharedCrewCount > 0) totalSharedAssignments += 1;
+      }
+    }
+
+    return {
+      byId,
+      agentActiveLoad,
+      activeCount,
+      activeTokens,
+      activeCalls,
+      activeMaxWallHours,
+      hasCrewContention: totalSharedAssignments > 0,
+    };
   }, [items]);
 
-  const activeQueueFitsBalance = activeQueueTokens <= tokensRemainingToday;
+  const activeQueueTokens = studioWorkload.activeTokens;
+  const activeQueueCalls = studioWorkload.activeCalls;
+  const activeQueueFitsBalance =
+    activeQueueTokens <= tokensRemainingToday && activeQueueCalls <= callsRemainingToday;
 
   const persistOrder = async (nextItems: RoadmapItem[], activeId?: string) => {
     if (activeId) setMutatingId(activeId);
@@ -473,12 +706,436 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
       const exists = current.includes(agentId);
       const nextAgents = exists
         ? current.filter((a) => a !== agentId)
-        : current.length < 4
+        : current.length < 32
           ? [...current, agentId]
           : current;
       return { ...item, assignedAgents: nextAgents };
     });
     await persistOrder(nextItems, itemId);
+  };
+
+  const handleAssignWholeTeam = async (itemId: string) => {
+    const allIds = delegatableAgents.slice(0, 32).map((a) => a.id);
+    const nextItems = items.map((item) =>
+      item.id === itemId ? { ...item, assignedAgents: allIds } : item
+    );
+    await persistOrder(nextItems, itemId);
+  };
+
+  const computeItemMaxFreePlan = (item: RoadmapItem) => {
+    const allIds = delegatableAgents.slice(0, 32).map((a) => a.id);
+    const isItemActive = item.status === 'do_now' || item.status === 'in_progress';
+    const concurrentTasks = isItemActive
+      ? Math.max(1, studioWorkload.activeCount)
+      : Math.max(1, studioWorkload.activeCount + 1);
+
+    // Count load across OTHER active tasks and recompute their exact tokens/calls without this item's contention
+    const otherActiveItems = activeStatusItems.filter((a) => a.id !== item.id);
+    const otherAgentLoad = new Map<string, number>();
+    for (const activeItem of otherActiveItems) {
+      for (const agId of activeItem.assignedAgents ?? []) {
+        otherAgentLoad.set(agId, (otherAgentLoad.get(agId) ?? 0) + 1);
+      }
+    }
+
+    let otherActiveTokens = 0;
+    let otherActiveCalls = 0;
+    for (const other of otherActiveItems) {
+      const otherAssigned = other.assignedAgents ?? [];
+      const otherEffCrew = otherAssigned.reduce(
+        (sum, agId) => sum + 1 / Math.max(1, otherAgentLoad.get(agId) ?? 1),
+        0
+      );
+      const otherMetrics = computeBoostedMetrics(
+        other.estimatedDuration ?? '2–4 hrs',
+        typeof other.estimatedTokens === 'number' ? other.estimatedTokens : 35000,
+        other.turnaroundMode ?? 'standard',
+        otherEffCrew,
+        concurrentTasks
+      );
+      otherActiveTokens += otherMetrics.effectiveTokens;
+      otherActiveCalls += otherMetrics.estimatedCalls;
+    }
+
+    const headroomTokens = Math.max(0, tokensRemainingToday - otherActiveTokens);
+    const headroomCalls = Math.max(0, callsRemainingToday - otherActiveCalls);
+
+    const orderedAgentIds = [...allIds].sort(
+      (a, b) => (otherAgentLoad.get(a) ?? 0) - (otherAgentLoad.get(b) ?? 0)
+    );
+
+    const baseDuration = item.estimatedDuration ?? '2–4 hrs';
+    const baseTokens = typeof item.estimatedTokens === 'number' ? item.estimatedTokens : 35000;
+    const best = findMaxFreeCombo(
+      baseDuration,
+      baseTokens,
+      headroomTokens,
+      headroomCalls,
+      orderedAgentIds,
+      concurrentTasks,
+      (agId) => 1 / ((otherAgentLoad.get(agId) ?? 0) + 1)
+    );
+
+    const currentMode = item.turnaroundMode ?? 'standard';
+    const currentAssigned = item.assignedAgents ?? [];
+    const hasBoostOrCrew = currentMode !== 'standard' || currentAssigned.length > 0;
+    const isMaxedActive =
+      hasBoostOrCrew &&
+      currentMode === best.mode &&
+      currentAssigned.length === best.assignedAgents.length &&
+      currentAssigned.every((id) => best.assignedAgents.includes(id));
+
+    return { best, isMaxedActive };
+  };
+
+  const handleSuperchargeItem = async (item: RoadmapItem) => {
+    const { best, isMaxedActive } = computeItemMaxFreePlan(item);
+
+    if (isMaxedActive) {
+      const nextItems = items.map((entry) =>
+        entry.id === item.id
+          ? {
+              ...entry,
+              turnaroundMode: 'standard' as const,
+              assignedAgents: [],
+            }
+          : entry
+      );
+      await persistOrder(nextItems, item.id);
+      setRefreshAllError(null);
+      setRefreshAllNotice(
+        `Turned off Max in ${isPaidWalletMode ? 'wallet' : '$0'} cap for "${item.title}" (reset to Standard speed · 0 crew).`
+      );
+      return;
+    }
+
+    const nextItems = items.map((entry) =>
+      entry.id === item.id
+        ? {
+            ...entry,
+            turnaroundMode: best.mode,
+            assignedAgents: best.assignedAgents,
+          }
+        : entry
+    );
+    await persistOrder(nextItems, item.id);
+    setRefreshAllError(null);
+    if (best.mode === 'standard' && best.assignedAgents.length === 0) {
+      setRefreshAllNotice(
+        `"${item.title}" is already at the highest boost that fits today's remaining balance.`
+      );
+      return;
+    }
+    setRefreshAllNotice(
+      `Supercharged "${item.title}" to ${best.mode === 'blitz' ? 'Blitz' : best.mode === 'turbo' ? 'Turbo' : 'Standard'} + ${best.assignedAgents.length} crew (${best.metrics.speedFactor.toFixed(1)}× speed · ~${formatCompactTokens(best.metrics.effectiveTokens)} tokens · ~${best.metrics.estimatedCalls} calls within shared cap).`
+    );
+  };
+
+  const superchargeTargets = useMemo(() => {
+    const prioritized = [
+      ...items.filter((i) => i.status === 'do_now'),
+      ...items.filter((i) => i.status === 'in_progress'),
+    ];
+    if (prioritized.length > 0) return prioritized;
+    return items.filter((i) => i.status === 'planned').slice(0, 4);
+  }, [items]);
+
+  const buildTierSuperchargePlan = (capTokens: number, capCalls: number) => {
+    const allIds = delegatableAgents.slice(0, 32).map((a) => a.id);
+    const targetCount = superchargeTargets.length;
+    const remainingBudgetTokens = Math.max(0, capTokens - tokensUsedToday);
+    const remainingBudgetCalls = Math.max(0, capCalls - callsUsedToday);
+
+    // Partition studio crew across concurrent tasks (zero crew contention when targetCount <= crew size)
+    const dedicatedSlices = new Map<string, string[]>();
+    const sliceLoad = new Map<string, number>();
+    superchargeTargets.forEach((t) => dedicatedSlices.set(t.id, []));
+    if (targetCount > 0 && allIds.length > 0) {
+      if (targetCount === 1) {
+        dedicatedSlices.set(superchargeTargets[0].id, allIds);
+        allIds.forEach((agId) => sliceLoad.set(agId, 1));
+      } else {
+        allIds.forEach((agId, idx) => {
+          const target = superchargeTargets[idx % targetCount];
+          dedicatedSlices.get(target.id)?.push(agId);
+          sliceLoad.set(agId, (sliceLoad.get(agId) ?? 0) + 1);
+        });
+        superchargeTargets.forEach((t, idx) => {
+          const slice = dedicatedSlices.get(t.id);
+          if (slice && slice.length === 0) {
+            const agId = allIds[idx % allIds.length];
+            slice.push(agId);
+            sliceLoad.set(agId, (sliceLoad.get(agId) ?? 0) + 1);
+          }
+        });
+      }
+    }
+
+    const baseCostById = new Map<string, { tokens: number; calls: number }>();
+    let reservedBaseTokens = 0;
+    let reservedBaseCalls = 0;
+    for (const target of superchargeTargets) {
+      const baseTok = typeof target.estimatedTokens === 'number' ? target.estimatedTokens : 35000;
+      const baseMetrics = computeBoostedMetrics(
+        target.estimatedDuration ?? '2–4 hrs',
+        baseTok,
+        'standard',
+        0,
+        Math.max(1, targetCount)
+      );
+      baseCostById.set(target.id, {
+        tokens: baseMetrics.effectiveTokens,
+        calls: baseMetrics.estimatedCalls,
+      });
+      reservedBaseTokens += baseMetrics.effectiveTokens;
+      reservedBaseCalls += baseMetrics.estimatedCalls;
+    }
+
+    const planById = new Map<
+      string,
+      {
+        mode: TurnaroundMode;
+        assignedAgents: string[];
+        effectiveTokens: number;
+        estimatedCalls: number;
+        speedFactor: number;
+      }
+    >();
+
+    let spentTokens = 0;
+    let spentCalls = 0;
+    let remainingBaseTokens = reservedBaseTokens;
+    let remainingBaseCalls = reservedBaseCalls;
+
+    for (const target of superchargeTargets) {
+      const baseTok = typeof target.estimatedTokens === 'number' ? target.estimatedTokens : 35000;
+      const baseReserve = baseCostById.get(target.id) ?? { tokens: baseTok, calls: 1 };
+      remainingBaseTokens = Math.max(0, remainingBaseTokens - baseReserve.tokens);
+      remainingBaseCalls = Math.max(0, remainingBaseCalls - baseReserve.calls);
+
+      const headroomTokens = Math.max(0, remainingBudgetTokens - spentTokens - remainingBaseTokens);
+      const headroomCalls = Math.max(0, remainingBudgetCalls - spentCalls - remainingBaseCalls);
+      const sliceAgents = dedicatedSlices.get(target.id) ?? [];
+
+      const best = findMaxFreeCombo(
+        target.estimatedDuration ?? '2–4 hrs',
+        baseTok,
+        headroomTokens,
+        headroomCalls,
+        sliceAgents,
+        Math.max(1, targetCount),
+        (agId) => 1 / Math.max(1, sliceLoad.get(agId) ?? 1)
+      );
+      planById.set(target.id, {
+        mode: best.mode,
+        assignedAgents: best.assignedAgents,
+        effectiveTokens: best.metrics.effectiveTokens,
+        estimatedCalls: best.metrics.estimatedCalls,
+        speedFactor: best.metrics.speedFactor,
+      });
+      spentTokens += best.metrics.effectiveTokens;
+      spentCalls += best.metrics.estimatedCalls;
+    }
+
+    return { planById, totalTokens: spentTokens, totalCalls: spentCalls };
+  };
+
+  const optimalSuperchargePlan = useMemo(
+    () => buildTierSuperchargePlan(FREE_TIER_MAX_DAILY_TOKENS, FREE_TIER_MAX_DAILY_CALLS),
+    [delegatableAgents, superchargeTargets, tokensUsedToday, callsUsedToday]
+  );
+
+  const optimalWalletPlan = useMemo(
+    () => buildTierSuperchargePlan(PAID_WALLET_MAX_DAILY_TOKENS, PAID_WALLET_MAX_DAILY_CALLS),
+    [delegatableAgents, superchargeTargets, tokensUsedToday, callsUsedToday]
+  );
+
+  const isSupercharged = useMemo(() => {
+    const budget = config.aiBudget;
+    const capMaxed =
+      (budget?.dailyCallLimit ?? 0) >= FREE_TIER_MAX_DAILY_CALLS &&
+      (budget?.dailyTokenLimit ?? 0) >= FREE_TIER_MAX_DAILY_TOKENS &&
+      (budget?.monthlyHardUsdCeiling ?? 0) === 0;
+    if (!capMaxed || superchargeTargets.length === 0) return false;
+    return superchargeTargets.every((item) => {
+      const targetPlan = optimalSuperchargePlan.planById.get(item.id);
+      if (!targetPlan) return true;
+      const assigned = item.assignedAgents ?? [];
+      return (
+        (item.turnaroundMode ?? 'standard') === targetPlan.mode &&
+        assigned.length === targetPlan.assignedAgents.length &&
+        assigned.every((id) => targetPlan.assignedAgents.includes(id))
+      );
+    });
+  }, [config.aiBudget, superchargeTargets, optimalSuperchargePlan]);
+
+  const isWalletSupercharged = useMemo(() => {
+    const budget = config.aiBudget;
+    const walletMaxed =
+      (budget?.dailyCallLimit ?? 0) >= PAID_WALLET_MAX_DAILY_CALLS &&
+      (budget?.dailyTokenLimit ?? 0) >= PAID_WALLET_MAX_DAILY_TOKENS &&
+      (budget?.monthlyHardUsdCeiling ?? 0) > 0;
+    if (!walletMaxed || superchargeTargets.length === 0) return false;
+    return superchargeTargets.every((item) => {
+      const targetPlan = optimalWalletPlan.planById.get(item.id);
+      if (!targetPlan) return true;
+      const assigned = item.assignedAgents ?? [];
+      return (
+        (item.turnaroundMode ?? 'standard') === targetPlan.mode &&
+        assigned.length === targetPlan.assignedAgents.length &&
+        assigned.every((id) => targetPlan.assignedAgents.includes(id))
+      );
+    });
+  }, [config.aiBudget, superchargeTargets, optimalWalletPlan]);
+
+  const hasAnyActiveBoost = useMemo(
+    () =>
+      superchargeTargets.some(
+        (item) =>
+          (item.turnaroundMode ?? 'standard') !== 'standard' ||
+          (item.assignedAgents?.length ?? 0) > 0
+      ),
+    [superchargeTargets]
+  );
+
+  const handleSuperchargeDev = async () => {
+    if (supercharging) return;
+    setSupercharging(true);
+    setRefreshAllError(null);
+    try {
+      const nextBudget = {
+        dailyCallLimit: FREE_TIER_MAX_DAILY_CALLS,
+        dailyTokenLimit: FREE_TIER_MAX_DAILY_TOKENS,
+        monthlyHardUsdCeiling: 0,
+      };
+      const { planById, totalTokens: spentSoFar, totalCalls: callsSoFar } = optimalSuperchargePlan;
+
+      const nextItems = items.map((item, idx) => {
+        const planned = planById.get(item.id);
+        if (!planned) return { ...item, sortOrder: idx };
+        return {
+          ...item,
+          sortOrder: idx,
+          turnaroundMode: planned.mode,
+          assignedAgents: planned.assignedAgents,
+        };
+      });
+
+      await onSaveConfig({
+        aiBudget: nextBudget,
+        roadmapItems: nextItems,
+      });
+
+      const boostedCount = planById.size;
+      const topSpeed =
+        boostedCount > 0
+          ? Math.max(...Array.from(planById.values()).map((p) => p.speedFactor))
+          : 1;
+      const pctOfCap =
+        FREE_TIER_MAX_DAILY_TOKENS > 0
+          ? Math.min(999, Math.round(((tokensUsedToday + spentSoFar) / FREE_TIER_MAX_DAILY_TOKENS) * 100))
+          : 0;
+      const splitNote =
+        boostedCount > 1 ? ` with zero-overlap crew split across ${boostedCount} active tasks` : '';
+
+      setRefreshAllNotice(
+        boostedCount > 0
+          ? `Supercharge Dev ($0 Max) active: locked $0.00 Free Tier (${FREE_TIER_MAX_DAILY_CALLS} calls / 1.0M tokens/day) and boosted ${boostedCount} ${boostedCount === 1 ? 'task' : 'tasks'}${splitNote} up to ${topSpeed.toFixed(1)}× speed (~${formatCompactTokens(spentSoFar)} tokens · ~${callsSoFar} calls · ${pctOfCap}% of daily cap).`
+          : `Supercharge Dev ($0 Max) active: locked $0.00 Free Tier (${FREE_TIER_MAX_DAILY_CALLS} calls / 1.0M tokens/day).`
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Supercharge Dev failed.';
+      setRefreshAllError(msg);
+    } finally {
+      setSupercharging(false);
+    }
+  };
+
+  const handleSuperchargeWallet = async () => {
+    if (supercharging) return;
+    setSupercharging(true);
+    setRefreshAllError(null);
+    try {
+      const targetUsdCeiling = Math.max(
+        PAID_WALLET_DEFAULT_USD_CEILING,
+        config.aiBudget?.monthlyHardUsdCeiling ?? 0
+      );
+      const nextBudget = {
+        dailyCallLimit: PAID_WALLET_MAX_DAILY_CALLS,
+        dailyTokenLimit: PAID_WALLET_MAX_DAILY_TOKENS,
+        monthlyHardUsdCeiling: targetUsdCeiling,
+      };
+      const { planById, totalTokens: spentSoFar, totalCalls: callsSoFar } = optimalWalletPlan;
+
+      const nextItems = items.map((item, idx) => {
+        const planned = planById.get(item.id);
+        if (!planned) return { ...item, sortOrder: idx };
+        return {
+          ...item,
+          sortOrder: idx,
+          turnaroundMode: planned.mode,
+          assignedAgents: planned.assignedAgents,
+        };
+      });
+
+      await onSaveConfig({
+        aiBudget: nextBudget,
+        roadmapItems: nextItems,
+      });
+
+      const boostedCount = planById.size;
+      const topSpeed =
+        boostedCount > 0
+          ? Math.max(...Array.from(planById.values()).map((p) => p.speedFactor))
+          : 1;
+      const estUsd = estimatePaidQueueUsd(spentSoFar);
+      const pctOfCap =
+        PAID_WALLET_MAX_DAILY_TOKENS > 0
+          ? Math.min(999, Math.round(((tokensUsedToday + spentSoFar) / PAID_WALLET_MAX_DAILY_TOKENS) * 100))
+          : 0;
+
+      setRefreshAllNotice(
+        boostedCount > 0
+          ? `Max Wallet active: unlocked Paid Credits ($${targetUsdCeiling}/mo ceiling · ${PAID_WALLET_MAX_DAILY_CALLS} calls / 5.0M tokens/day · primary Hydrogen + Flash routing) and maxed ${boostedCount} ${boostedCount === 1 ? 'task' : 'tasks'} up to ${topSpeed.toFixed(1)}× speed (~${formatCompactTokens(spentSoFar)} tokens · ~${callsSoFar} calls · ~$${estUsd.toFixed(2)} est. · ${pctOfCap}% of cap).`
+          : `Max Wallet active: unlocked Paid Credits ($${targetUsdCeiling}/mo ceiling · 500 calls / 5.0M tokens/day).`
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Max Wallet failed.';
+      setRefreshAllError(msg);
+    } finally {
+      setSupercharging(false);
+    }
+  };
+
+  const handleResetActiveBoosts = async (restoreFreeTier = false) => {
+    if (supercharging) return;
+    setSupercharging(true);
+    try {
+      const targetIds = new Set(superchargeTargets.map((t) => t.id));
+      const nextItems = items.map((item, idx) =>
+        targetIds.has(item.id)
+          ? { ...item, sortOrder: idx, turnaroundMode: 'standard' as const, assignedAgents: [] }
+          : { ...item, sortOrder: idx }
+      );
+      if (restoreFreeTier) {
+        await onSaveConfig({
+          aiBudget: {
+            dailyCallLimit: FREE_TIER_MAX_DAILY_CALLS,
+            dailyTokenLimit: FREE_TIER_MAX_DAILY_TOKENS,
+            monthlyHardUsdCeiling: 0,
+          },
+          roadmapItems: nextItems,
+        });
+        setRefreshAllNotice(
+          'Turned off Max Wallet: restored $0.00 Free Tier ceiling and reset active boosts to Standard speed (0 crew).'
+        );
+      } else {
+        await onSaveConfig({ roadmapItems: nextItems });
+        setRefreshAllNotice('Reset active roadmap boosts back to Standard speed (0 delegated crew).');
+      }
+    } finally {
+      setSupercharging(false);
+    }
   };
 
   const handleRequestStatus = async (item: RoadmapItem) => {
@@ -645,16 +1302,18 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     const filtered = items.filter((i) => filter === 'all' || i.status === filter);
     const enriched = filtered.map((item) => {
       const isDone = item.status === 'done';
+      const isActive = item.status === 'do_now' || item.status === 'in_progress';
       const baseDuration = item.estimatedDuration ?? (isDone ? 'Shipped' : '2–4 hrs');
       const baseTokens =
         typeof item.estimatedTokens === 'number' ? item.estimatedTokens : isDone ? 0 : 35000;
-      const metrics = computeBoostedMetrics(
-        baseDuration,
-        baseTokens,
-        item.turnaroundMode ?? 'standard',
-        item.assignedAgents?.length ?? 0
-      );
-      const fitsBalance = metrics.effectiveTokens <= tokensRemainingToday;
+      const workload = studioWorkload.byId.get(item.id);
+      const metrics =
+        workload?.metrics ??
+        computeBoostedMetrics(baseDuration, baseTokens, item.turnaroundMode ?? 'standard', 0, 1);
+      const fitsBalance = isActive
+        ? activeQueueFitsBalance
+        : activeQueueTokens + metrics.effectiveTokens <= tokensRemainingToday &&
+          activeQueueCalls + metrics.estimatedCalls <= callsRemainingToday;
       const best = computeBestNowScore(
         item,
         metrics.effectiveHours,
@@ -690,7 +1349,17 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     }
 
     return enriched;
-  }, [items, filter, sortMode, tokensRemainingToday]);
+  }, [
+    items,
+    filter,
+    sortMode,
+    studioWorkload,
+    activeQueueFitsBalance,
+    activeQueueTokens,
+    activeQueueCalls,
+    tokensRemainingToday,
+    callsRemainingToday,
+  ]);
 
   const renderRow = (
     item: RoadmapItem,
@@ -701,6 +1370,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   ) => {
     const isDoNow = item.status === 'do_now';
     const isInProgress = item.status === 'in_progress';
+    const isActiveItem = isDoNow || isInProgress;
     const isPaused = item.status === 'paused';
     const isDone = item.status === 'done';
     const isParked = item.status === 'parked';
@@ -713,13 +1383,36 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     const turnaroundMode: TurnaroundMode = item.turnaroundMode ?? 'standard';
     const assignedAgents = item.assignedAgents ?? [];
 
-    const { effectiveDuration, effectiveTokens, speedFactor, isAccelerated } =
-      computeBoostedMetrics(baseDuration, baseTokens, turnaroundMode, assignedAgents.length);
+    const itemWorkload = studioWorkload.byId.get(item.id);
+    const effectiveCrewUnits = itemWorkload?.effectiveCrewUnits ?? assignedAgents.length;
+    const sharedCrewCount = itemWorkload?.sharedCrewCount ?? 0;
+    const concurrentTasks = itemWorkload?.concurrentTasks ?? 1;
+    const { effectiveDuration, effectiveTokens, estimatedCalls, speedFactor, isAccelerated } =
+      itemWorkload?.metrics ??
+      computeBoostedMetrics(
+        baseDuration,
+        baseTokens,
+        turnaroundMode,
+        effectiveCrewUnits,
+        concurrentTasks
+      );
 
-    const fitsBalance = effectiveTokens <= tokensRemainingToday;
+    const projectedQueueTokens = isActiveItem
+      ? activeQueueTokens
+      : activeQueueTokens + effectiveTokens;
+    const projectedQueueCalls = isActiveItem
+      ? activeQueueCalls
+      : activeQueueCalls + estimatedCalls;
+    const fitsBalance =
+      projectedQueueTokens <= tokensRemainingToday && projectedQueueCalls <= callsRemainingToday;
+    const tokenOverflow = Math.max(0, projectedQueueTokens - tokensRemainingToday);
+    const callOverflow = Math.max(0, projectedQueueCalls - callsRemainingToday);
     const pctOfDailyBalance =
-      dailyTokenLimit > 0 && effectiveTokens > 0
-        ? Math.min(999, Math.round((effectiveTokens / dailyTokenLimit) * 100))
+      dailyTokenLimit > 0 && projectedQueueTokens > 0
+        ? Math.min(
+            999,
+            Math.round(((tokensUsedToday + projectedQueueTokens) / dailyTokenLimit) * 100)
+          )
         : 0;
 
     const showProgressBar =
@@ -862,23 +1555,42 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                     }`}
                   >
                     {fitsBalance
-                      ? `Fits balance (${pctOfDailyBalance}% of daily cap · $0.00 Free Tier)`
-                      : `Exceeds today's balance by +${formatCompactTokens(
-                          effectiveTokens - tokensRemainingToday
-                        )}`}
+                      ? isActiveItem && studioWorkload.activeCount > 1
+                        ? `Fits shared balance (${studioWorkload.activeCount} active: ${pctOfDailyBalance}% cap · ~${estimatedCalls} calls · ${isPaidWalletMode ? `~$${estimatePaidQueueUsd(effectiveTokens).toFixed(2)}` : '$0.00'})`
+                        : `Fits balance (${pctOfDailyBalance}% cap · ~${estimatedCalls} calls · ${isPaidWalletMode ? `~$${estimatePaidQueueUsd(effectiveTokens).toFixed(2)} Paid` : '$0.00 Free Tier'})`
+                      : tokenOverflow > 0
+                        ? `${isActiveItem && studioWorkload.activeCount > 1 ? `Shared queue (${studioWorkload.activeCount} active)` : 'Exceeds'} cap by +${formatCompactTokens(tokenOverflow)} tokens`
+                        : `Exceeds daily call cap by +${callOverflow} calls`}
                   </span>
                 )}
                 {resolvedAgentNames.length > 0 && (
                   <span className="inline-flex items-center gap-1 text-violet-300">
                     <Users className="h-3 w-3" />
-                    <span>Delegated: {resolvedAgentNames.join(', ')}</span>
+                    <span>
+                      {delegatableAgents.length > 0 &&
+                      assignedAgents.length >= delegatableAgents.length
+                        ? `Delegated: Full Studio Team (${assignedAgents.length} agents)`
+                        : resolvedAgentNames.length > 5
+                          ? `Delegated: ${resolvedAgentNames.slice(0, 4).join(', ')} +${resolvedAgentNames.length - 4} more`
+                          : `Delegated: ${resolvedAgentNames.join(', ')}`}
+                      {sharedCrewCount > 0 && (
+                        <span className="ml-1 text-amber-300/90">
+                          · {effectiveCrewUnits.toFixed(1)} eff. (split across {studioWorkload.activeCount} active)
+                        </span>
+                      )}
+                    </span>
                   </span>
                 )}
-                {turnaroundMode !== 'standard' && (
+                {(turnaroundMode !== 'standard' || assignedAgents.length > 0) && (
                   <span className="inline-flex items-center gap-1 text-cyan-300">
                     <Zap className="h-3 w-3" />
                     <span>
-                      {turnaroundMode === 'blitz' ? 'Blitz' : 'Turbo'} ({speedFactor.toFixed(1)}× speed)
+                      {turnaroundMode === 'blitz'
+                        ? 'Blitz'
+                        : turnaroundMode === 'turbo'
+                          ? 'Turbo'
+                          : 'Crew Boost'}{' '}
+                      ({speedFactor.toFixed(1)}× speed)
                     </span>
                   </span>
                 )}
@@ -926,7 +1638,8 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                           baseDuration,
                           baseTokens,
                           preset.id,
-                          assignedAgents.length
+                          effectiveCrewUnits,
+                          concurrentTasks
                         );
                         return (
                           <button
@@ -962,35 +1675,82 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
 
                   {/* Delegate to Studio Agents */}
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
-                        Delegate to Other Studio Agents ({assignedAgents.length}/4 · +25% speed / +18% tokens each)
+                        Delegate to Studio Crew ({assignedAgents.length}/{delegatableAgents.length} · up to full team parallel boost)
                       </p>
-                      {assignedAgents.length > 0 && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={async () => {
-                            const nextItems = items.map((i) =>
-                              i.id === item.id ? { ...i, assignedAgents: [] } : i
-                            );
-                            await persistOrder(nextItems, item.id);
-                          }}
-                          className="text-[11px] text-slate-400 hover:text-slate-200"
-                        >
-                          Clear crew
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(() => {
+                          const { isMaxedActive } = computeItemMaxFreePlan(item);
+                          return (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleSuperchargeItem(item)}
+                              title={
+                                isMaxedActive
+                                  ? `Click to turn off ${isPaidWalletMode ? 'Max in wallet cap' : 'Max in $0 cap'} and reset this task to Standard speed with 0 crew`
+                                  : `Auto-pick the highest speed boost & crew size that fits inside today's ${isPaidWalletMode ? 'paid wallet' : '$0.00 free'} token balance`
+                              }
+                              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors disabled:opacity-50 whitespace-nowrap ${
+                                isMaxedActive
+                                  ? isPaidWalletMode
+                                    ? 'border-amber-400/80 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                                    : 'border-cyan-400/80 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30'
+                                  : 'border-slate-700 bg-[#111827] text-slate-300 hover:border-cyan-500/60 hover:text-cyan-200'
+                              }`}
+                            >
+                              <Rocket
+                                className={`h-3 w-3 ${isMaxedActive ? (isPaidWalletMode ? 'text-amber-300' : 'text-cyan-300') : 'text-slate-400'}`}
+                              />
+                              <span>
+                                {isPaidWalletMode
+                                  ? isMaxedActive
+                                    ? 'Max in wallet cap · ON'
+                                    : 'Max in wallet cap'
+                                  : isMaxedActive
+                                    ? 'Max in $0 cap · ON'
+                                    : 'Max in $0 cap'}
+                              </span>
+                            </button>
+                          );
+                        })()}
+                        {assignedAgents.length < delegatableAgents.length && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleAssignWholeTeam(item.id)}
+                            className="inline-flex items-center gap-1 rounded border border-violet-500/50 bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-violet-200 hover:bg-violet-500/25 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <Users className="h-3 w-3" />
+                            <span>Assign whole team ({delegatableAgents.length})</span>
+                          </button>
+                        )}
+                        {assignedAgents.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              const nextItems = items.map((i) =>
+                                i.id === item.id ? { ...i, assignedAgents: [] } : i
+                              );
+                              await persistOrder(nextItems, item.id);
+                            }}
+                            className="text-[11px] text-slate-400 hover:text-slate-200 whitespace-nowrap"
+                          >
+                            Clear crew
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {delegatableAgents.map((agent) => {
                         const selected = assignedAgents.includes(agent.id);
-                        const atLimit = !selected && assignedAgents.length >= 4;
                         return (
                           <button
                             key={agent.id}
                             type="button"
-                            disabled={isBusy || atLimit}
+                            disabled={isBusy}
                             onClick={() => void handleToggleAssignedAgent(item.id, agent.id)}
                             title={`${agent.name} — ${agent.role}`}
                             className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors disabled:opacity-40 ${
@@ -1200,15 +1960,27 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                   <UserPlus className="h-3 w-3" />
                 )}
                 <span>
-                  {assignedAgents.length > 0 && turnaroundMode !== 'standard'
-                    ? `${assignedAgents.length} Crew · ${turnaroundMode === 'blitz' ? 'Blitz' : 'Turbo'}`
-                    : assignedAgents.length > 0
-                      ? `${assignedAgents.length} Delegated`
-                      : turnaroundMode !== 'standard'
-                        ? turnaroundMode === 'blitz'
-                          ? 'Blitz 2.8×'
-                          : 'Turbo 1.8×'
-                        : 'Delegate / Boost'}
+                  {(() => {
+                    const isAllHands =
+                      delegatableAgents.length > 0 &&
+                      assignedAgents.length >= delegatableAgents.length;
+                    if (isAllHands && turnaroundMode !== 'standard') {
+                      return `All Hands · ${turnaroundMode === 'blitz' ? 'Blitz' : 'Turbo'}`;
+                    }
+                    if (isAllHands) {
+                      return `All Hands (${assignedAgents.length})`;
+                    }
+                    if (assignedAgents.length > 0 && turnaroundMode !== 'standard') {
+                      return `${assignedAgents.length} Crew · ${turnaroundMode === 'blitz' ? 'Blitz' : 'Turbo'}`;
+                    }
+                    if (assignedAgents.length > 0) {
+                      return `${assignedAgents.length} Delegated`;
+                    }
+                    if (turnaroundMode !== 'standard') {
+                      return turnaroundMode === 'blitz' ? 'Blitz 2.8×' : 'Turbo 1.8×';
+                    }
+                    return 'Delegate / Boost';
+                  })()}
                 </span>
               </button>
             )}
@@ -1342,7 +2114,78 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             Product Roadmap &amp; To-Do Tracker
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={supercharging || Boolean(mutatingId)}
+            onClick={() => void (isSupercharged ? handleResetActiveBoosts(false) : handleSuperchargeDev())}
+            title={
+              isSupercharged
+                ? 'Click to turn off Supercharge Dev ($0 Max) and reset active tasks to Standard speed with 0 crew'
+                : "Lock $0.00 Free Tier (250 calls / 1.0M tokens/day), split crew cleanly across concurrent active tasks, and auto-boost each task to the fastest speed that fits within today's shared free balance"
+            }
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 ${
+              isSupercharged
+                ? 'border-emerald-400/80 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                : 'border-slate-700 bg-[#111827] text-slate-200 hover:border-cyan-400/70 hover:text-cyan-100'
+            }`}
+          >
+            {supercharging ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Rocket className={`h-3.5 w-3.5 ${isSupercharged ? 'text-emerald-300' : 'text-cyan-400'}`} />
+            )}
+            <span>
+              {supercharging
+                ? 'Updating...'
+                : isSupercharged
+                  ? 'Supercharged · $0 Max (ON)'
+                  : 'Supercharge Dev ($0 Max)'}
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={supercharging || Boolean(mutatingId)}
+            onClick={() =>
+              void (isWalletSupercharged
+                ? handleResetActiveBoosts(true)
+                : handleSuperchargeWallet())
+            }
+            title={
+              isWalletSupercharged
+                ? 'Click to turn off Max Wallet, restore $0.00 Free Tier ceiling, and reset active boosts'
+                : 'Max out API credits (500 calls / 5.0M tokens/day, $25+/mo ceiling, full Hydrogen + Flash routing) and Blitz-boost every active task'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 ${
+              isWalletSupercharged
+                ? 'border-amber-400/80 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                : 'border-slate-700 bg-[#111827] text-slate-200 hover:border-amber-400/70 hover:text-amber-200'
+            }`}
+          >
+            {supercharging ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Wallet className={`h-3.5 w-3.5 ${isWalletSupercharged ? 'text-amber-300' : 'text-amber-400'}`} />
+            )}
+            <span>
+              {supercharging
+                ? 'Updating...'
+                : isWalletSupercharged
+                  ? 'Max Wallet · Paid (ON)'
+                  : 'Max Wallet (Paid)'}
+            </span>
+          </button>
+          {hasAnyActiveBoost && (
+            <button
+              type="button"
+              disabled={supercharging || Boolean(mutatingId)}
+              onClick={() => void handleResetActiveBoosts(isWalletSupercharged)}
+              title="Reset active roadmap items back to Standard speed and 0 delegated crew"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-500 hover:text-white disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <span>Reset Boosts</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={Boolean(refreshingAll) || Boolean(checkingId) || activeStatusItems.length === 0}
@@ -1402,9 +2245,6 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         </div>
       )}
 
-      {/* Top Priority Video Instead of Slides Blueprint & Cost Calculator */}
-      <VideoChainBlueprint blendedRpmUsd={config.revenueGoals.blendedRpmUsd} />
-
       {/* 4-Column Progress & Token Balance Summary */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
@@ -1432,8 +2272,16 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         </div>
 
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
-          <p className="text-xs text-slate-400">Daily Token Balance</p>
-          <p className="mt-1.5 font-mono text-2xl font-semibold text-emerald-400 tabular-nums">
+          <p className="text-xs text-slate-400">
+            {isPaidWalletMode
+              ? `Daily Credit Cap ($${monthlyHardUsdCeiling}/mo)`
+              : 'Daily Free Balance ($0.00)'}
+          </p>
+          <p
+            className={`mt-1.5 font-mono text-2xl font-semibold tabular-nums ${
+              isPaidWalletMode ? 'text-amber-300' : 'text-emerald-400'
+            }`}
+          >
             {formatCompactTokens(tokensRemainingToday)}{' '}
             <span className="text-xs font-normal text-slate-500">
               / {formatCompactTokens(dailyTokenLimit)}
@@ -1442,17 +2290,42 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
             <div
               className={`h-full transition-all duration-300 ${
-                tokenBalancePct > 30 ? 'bg-emerald-500' : 'bg-amber-500'
+                isPaidWalletMode
+                  ? 'bg-amber-400'
+                  : tokenBalancePct > 30
+                    ? 'bg-emerald-500'
+                    : 'bg-amber-500'
               }`}
               style={{ width: `${tokenBalancePct}%` }}
             />
           </div>
+          <p className="mt-1.5 font-mono text-[10px] text-slate-400 tabular-nums">
+            {callsRemainingToday}/{dailyCallLimit} calls left
+            {isPaidWalletMode
+              ? ' · Paid tier unlocked · resets 12am PT'
+              : (
+                  <>
+                    {' · Lite '}
+                    {flashLiteRemainingToday}/500 · Hydro{' '}
+                    <span className={hydrogenRemainingToday <= 4 ? 'text-amber-400' : 'text-slate-300'}>
+                      {hydrogenRemainingToday}/20
+                    </span>
+                  </>
+                )}
+          </p>
         </div>
 
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
-          <p className="text-xs text-slate-400">Active Queue Est. Cost</p>
+          <p className="text-xs text-slate-400">
+            Active Queue Load {studioWorkload.activeCount > 1 ? `(${studioWorkload.activeCount} parallel)` : ''}
+          </p>
           <p className="mt-1.5 font-mono text-2xl font-semibold text-amber-300 tabular-nums">
-            ~{formatCompactTokens(activeQueueTokens)}
+            ~{formatCompactTokens(activeQueueTokens)}{' '}
+            {studioWorkload.activeMaxWallHours > 0 && (
+              <span className="text-xs font-normal text-cyan-300">
+                · {formatHoursDuration(studioWorkload.activeMaxWallHours)}
+              </span>
+            )}
           </p>
           <p
             className={`mt-1 text-xs ${
@@ -1462,8 +2335,12 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             {activeQueueTokens === 0
               ? 'No active queue load'
               : activeQueueFitsBalance
-                ? 'Fits today’s token balance ($0.00)'
-                : `~${Math.ceil(activeQueueTokens / Math.max(1, dailyTokenLimit))}d of daily free cap`}
+                ? isPaidWalletMode
+                  ? `Fits paid cap (~${activeQueueCalls} calls · ~$${estimatePaidQueueUsd(activeQueueTokens).toFixed(2)} est.)`
+                  : `Fits shared $0 cap (~${activeQueueCalls} calls${studioWorkload.hasCrewContention ? ' · crew split' : ''})`
+                : activeQueueTokens > tokensRemainingToday
+                  ? `Exceeds daily cap by +${formatCompactTokens(activeQueueTokens - tokensRemainingToday)}`
+                  : `Exceeds daily calls by +${activeQueueCalls - callsRemainingToday}`}
           </p>
         </div>
       </div>
@@ -1695,6 +2572,9 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
           })}
         </div>
       )}
+
+      {/* Top Priority Video Instead of Slides Blueprint & Cost Calculator */}
+      <VideoChainBlueprint blendedRpmUsd={config.revenueGoals.blendedRpmUsd} />
     </div>
   );
 };

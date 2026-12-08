@@ -45,15 +45,110 @@ const DEFAULT_SOCIAL_AUTO_POST = {
   beehiivNewsletter: false,
 };
 
+const NARRATECUE_INTEGRATED_AT = '2026-12-08T04:10:00.000Z';
+
+const NARRATECUE_ROADMAP_UPGRADES: Record<
+  string,
+  {
+    progressPercent: number;
+    estimatedDuration: string;
+    estimatedTokens: number;
+    statusSummary: string;
+    statusCompleted: string[];
+    statusRemaining: string[];
+    statusNextAction: string;
+    statusCheckedAt: string;
+  }
+> = {
+  'rm-v1': {
+    progressPercent: 70,
+    estimatedDuration: '4–6 hrs',
+    estimatedTokens: 45000,
+    statusSummary:
+      'NarrateCue FFmpeg H.264/AAC MP4 renderer with burned-in libass (.ass) captions (9:16 & 16:9) and -14 LUFS audio is live. Next step is upgrading the visual background layer to rich multi-scene motion graphics and Ken Burns panel transitions.',
+    statusCompleted: [
+      'Server-side FFmpeg H.264/AAC MP4 export (/api/runs/:id/render-mp4) in 9:16 & 16:9',
+      'Netflix & Shorts shaped subtitle engine with libass (.ass) burn-in captions',
+      'Direct Export Broadcast .mp4 action in Playback Suite & Download menu',
+    ],
+    statusRemaining: [
+      'Multi-scene animated motion-graphics compositor (Remotion or FFmpeg scene xfade)',
+      'Animated comic panel Ken Burns zooms & custom AI visual frames inside MP4 render',
+    ],
+    statusNextAction:
+      'Composite per-beat scene cards, animated panel frames, and FFmpeg xfade transitions into renderBroadcastMp4.',
+    statusCheckedAt: NARRATECUE_INTEGRATED_AT,
+  },
+  'rm-v3': {
+    progressPercent: 80,
+    estimatedDuration: '3–4 hrs',
+    estimatedTokens: 32000,
+    statusSummary:
+      'NarrateCue broadcast audio mastering chain is live: silence trim, pitch-preserving stretch, voice bus EQ/de-esser/compressor, sidechain-ducked ambient music bed, -14 LUFS loudnorm, Pronunciation Dictionary, and automated Audio QC.',
+    statusCompleted: [
+      'Two-pass EBU R128 -14 LUFS / -1 dBTP mastering (/api/audio/master)',
+      'Voice bus EQ, 80Hz highpass, de-esser, compressor & sidechain-ducked ambient bed',
+      'Automated Audio QC (clipping/clicks/dropouts/quiet + peak/RMS dB) & Pronunciation Dictionary',
+    ],
+    statusRemaining: [
+      'Swap or layer procedural ambient bed with generative music tracks (Lyria 2 / ACE-Step)',
+      'Add beat-synced SFX risers, hits, and whoosh transitions on scene cuts',
+    ],
+    statusNextAction:
+      'Connect generative instrumental music stems (Lyria 2 / ACE-Step) into the existing sidechain ducking bus.',
+    statusCheckedAt: NARRATECUE_INTEGRATED_AT,
+  },
+  'rm-v4': {
+    progressPercent: 85,
+    estimatedDuration: '2–3 hrs',
+    estimatedTokens: 24000,
+    statusSummary:
+      'Playback Suite now includes Studio VO with Pronunciation overrides, Audio QC, -14 LUFS mastering, Broadcast MP4/ZIP export, and Pre-Delivery Approval Gate. Remaining work is persisting rendered MP4 artifacts per run for instant replay.',
+    statusCompleted: [
+      'Voiceover Studio with Pronunciation Dictionary, Audio QC badge & -14 LUFS mastering',
+      '1-click Broadcast MP4 & Native Broadcast ZIP export directly in Playback Suite',
+      'Pre-Delivery Approval Gate (Approve & Lock) wired before external dispatch',
+    ],
+    statusRemaining: [
+      'Persist rendered MP4 artifact URL/cache per run for instant in-suite MP4 playback',
+      'Side-by-side revision diff when regenerating script beats after rejection',
+    ],
+    statusNextAction:
+      'Cache rendered MP4 files per run ID so approved videos play back natively in an HTML5 video element.',
+    statusCheckedAt: NARRATECUE_INTEGRATED_AT,
+  },
+};
+
 const DEFAULT_ROADMAP_ITEMS = [
+  {
+    id: 'rm-v0-nc',
+    phase: 'Phase 0 · Top Priority · Video Instead of Slides' as const,
+    title: 'NarrateCue Core Integration: -14 LUFS Broadcast Audio, QC, Pronunciation, Subtitles & MP4/ZIP',
+    detail:
+      'Ported NarrateCue modules into ZeroRun Studio: non-destructive Pronunciation Dictionary, automated Audio QC (clipping/clicks/dropouts/quiet), FFmpeg -14 LUFS voice bus mastering + sidechain-ducked ambient bed, Netflix/Shorts SRT/VTT/ASS subtitles, real H.264/AAC MP4 burn-in export, and native zero-dependency ZIP packs.',
+    railOrStack: 'FFmpeg loudnorm/libass · Audio QC · Pronunciation Dict · Native zlib ZIP',
+    status: 'done' as const,
+    progressPercent: 100,
+    statusSummary:
+      'All NarrateCue Phase 0 audio mastering, QC, pronunciation, subtitle shaping, native ZIP, and FFmpeg H.264/AAC MP4 burn-in capabilities are live and verified end-to-end.',
+    statusCompleted: [
+      'Audio QC spot-checker + Pronunciation Dictionary (non-destructive TTS overrides)',
+      'FFmpeg voice bus EQ/de-esser/compressor + sidechain-ducked bed + -14 LUFS loudnorm',
+      'Netflix/Shorts SRT/VTT/ASS subtitle engine + Native ZIP + real H.264/AAC MP4 render',
+    ],
+    statusRemaining: [],
+    statusNextAction: 'Shipped — build multi-scene motion graphics and generative music stems on top of this foundation.',
+    statusCheckedAt: NARRATECUE_INTEGRATED_AT,
+  },
   {
     id: 'rm-v1',
     phase: 'Phase 0 · Top Priority · Video Instead of Slides' as const,
     title: 'Replace Static Slides with Real MP4 Motion-Graphics Render Worker (Fastest Path)',
-    detail: 'Build a programmatic Remotion + FFmpeg render pipeline turning scripts, beat cues, kinetic typography, animated comic panels, and synced ASS captions into crisp 1080x1920 / 1920x1080 MP4s at $0.00/render.',
-    railOrStack: 'Remotion (React→MP4) · FFmpeg xfade/LUT · Edge/Kokoro VO',
+    detail:
+      'FFmpeg H.264/AAC MP4 export with burned-in libass ASS captions and -14 LUFS audio is live via NarrateCue; next upgrade is multi-scene motion graphics (Remotion / animated comic panel Ken Burns transitions) at $0.00/render.',
+    railOrStack: 'FFmpeg H.264/libass (Live) · Remotion / Multi-Scene xfade (Next)',
     status: 'in_progress' as const,
-    progressPercent: 45,
+    ...NARRATECUE_ROADMAP_UPGRADES['rm-v1'],
   },
   {
     id: 'rm-v2',
@@ -67,18 +162,21 @@ const DEFAULT_ROADMAP_ITEMS = [
     id: 'rm-v3',
     phase: 'Phase 0 · Top Priority · Video Instead of Slides' as const,
     title: 'Automated Music Bed, SFX & Broadcast Voiceover Mixing Chain',
-    detail: 'Auto-score every render with Google Lyria 2 / ACE-Step / MusicGen instrumental beds + Kokoro-82M / Chatterbox / Gemini Flash TTS / ElevenLabs voiceovers mixed via FFmpeg sidechain ducking (-14 LUFS).',
-    railOrStack: 'Lyria 2 · ACE-Step · Kokoro-82M · Gemini TTS · FFmpeg loudnorm',
-    status: 'planned' as const,
+    detail:
+      'FFmpeg voice bus EQ/de-esser/compressor, sidechain-ducked procedural ambient bed, -14 LUFS mastering, Audio QC & Pronunciation Dictionary are live; next add Lyria 2 / ACE-Step generative music stems and beat-synced SFX.',
+    railOrStack: 'FFmpeg loudnorm/sidechain (Live) · Lyria 2 · ACE-Step · Beat SFX (Next)',
+    status: 'in_progress' as const,
+    ...NARRATECUE_ROADMAP_UPGRADES['rm-v3'],
   },
   {
     id: 'rm-v4',
     phase: 'Phase 0 · Top Priority · Video Instead of Slides' as const,
     title: '1-Click Render Queue -> Human Pre-Publish Video Approval Gate',
-    detail: 'Watch the rendered MP4 with real audio/music inside Playback Suite, make instant script/beat re-renders if needed, and click Approve & Lock before any external upload executes.',
-    railOrStack: 'MP4 Artifact Store · Pre-Delivery Gate · Revision Diff',
+    detail:
+      'Playback Suite now runs Studio VO + Audio QC + -14 LUFS Mastering + Broadcast MP4/ZIP export + Pre-Delivery Gate; next persist rendered MP4s per run for instant native replay and revision diffs.',
+    railOrStack: 'Broadcast MP4/ZIP (Live) · MP4 Artifact Cache · Revision Diff (Next)',
     status: 'in_progress' as const,
-    progressPercent: 75,
+    ...NARRATECUE_ROADMAP_UPGRADES['rm-v4'],
   },
   {
     id: 'rm-v5',
@@ -320,10 +418,11 @@ const DEFAULT_ROADMAP_ESTIMATES: Record<
   string,
   { estimatedDuration: string; estimatedTokens: number; progressPercent?: number }
 > = {
-  'rm-v1': { estimatedDuration: '1–2 days', estimatedTokens: 85000, progressPercent: 45 },
+  'rm-v0-nc': { estimatedDuration: 'Shipped', estimatedTokens: 0, progressPercent: 100 },
+  'rm-v1': { estimatedDuration: '4–6 hrs', estimatedTokens: 45000, progressPercent: 70 },
   'rm-v2': { estimatedDuration: '2–3 days', estimatedTokens: 120000 },
-  'rm-v3': { estimatedDuration: '1–2 days', estimatedTokens: 75000 },
-  'rm-v4': { estimatedDuration: '3–4 hrs', estimatedTokens: 32000, progressPercent: 75 },
+  'rm-v3': { estimatedDuration: '3–4 hrs', estimatedTokens: 32000, progressPercent: 80 },
+  'rm-v4': { estimatedDuration: '2–3 hrs', estimatedTokens: 24000, progressPercent: 85 },
   'rm-v5': { estimatedDuration: '1–2 days', estimatedTokens: 90000 },
   'rm-21': { estimatedDuration: '4–6 hrs', estimatedTokens: 55000 },
   'rm-22': { estimatedDuration: '2–3 days', estimatedTokens: 110000 },
@@ -549,9 +648,32 @@ export function loadStudioState(): StudioState {
           ? parsed.config.roadmapItems
           : [];
         if (existing.length === 0) return ENRICHED_DEFAULT_ROADMAP_ITEMS;
+        const needsNarrateCueSync = !existing.some((item) => item.id === 'rm-v0-nc');
+        const defaultById = new Map(
+          ENRICHED_DEFAULT_ROADMAP_ITEMS.map((def) => [def.id, def])
+        );
         const hydrated = existing.map((item) => {
           const est = DEFAULT_ROADMAP_ESTIMATES[item.id];
           const next = { ...item };
+          if (needsNarrateCueSync) {
+            const ncUpgrade = NARRATECUE_ROADMAP_UPGRADES[item.id];
+            const def = defaultById.get(item.id);
+            if (ncUpgrade && next.status !== 'done') {
+              next.detail = def?.detail ?? next.detail;
+              next.railOrStack = def?.railOrStack ?? next.railOrStack;
+              next.progressPercent = Math.max(
+                typeof next.progressPercent === 'number' ? next.progressPercent : 0,
+                ncUpgrade.progressPercent
+              );
+              next.estimatedDuration = ncUpgrade.estimatedDuration;
+              next.estimatedTokens = ncUpgrade.estimatedTokens;
+              next.statusSummary = ncUpgrade.statusSummary;
+              next.statusCompleted = ncUpgrade.statusCompleted;
+              next.statusRemaining = ncUpgrade.statusRemaining;
+              next.statusNextAction = ncUpgrade.statusNextAction;
+              next.statusCheckedAt = ncUpgrade.statusCheckedAt;
+            }
+          }
           if (typeof next.progressPercent !== 'number') {
             if (typeof est?.progressPercent === 'number') {
               next.progressPercent = est.progressPercent;
@@ -573,7 +695,9 @@ export function loadStudioState(): StudioState {
         const missingDefaults = ENRICHED_DEFAULT_ROADMAP_ITEMS.filter(
           (def) => !existingIds.has(def.id)
         );
-        return [...hydrated, ...missingDefaults];
+        const ncShipped = missingDefaults.filter((d) => d.id === 'rm-v0-nc');
+        const otherMissing = missingDefaults.filter((d) => d.id !== 'rm-v0-nc');
+        return [...ncShipped, ...hydrated, ...otherMissing];
       })(),
       hiredAgents: Array.isArray(parsed.config?.hiredAgents)
         ? parsed.config.hiredAgents
@@ -1257,6 +1381,21 @@ export function clearAiUsageLog(): StudioState {
   return saveStudioState({ ...current, aiUsageLog: [] });
 }
 
+export function getPacificDateKey(input: Date | string = new Date()): string {
+  const dt = typeof input === 'string' ? new Date(input) : input;
+  if (Number.isNaN(dt.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(dt);
+  } catch {
+    return dt.toISOString().slice(0, 10);
+  }
+}
+
 export function getTodayAiUsageSummary(): {
   callsToday: number;
   tokensToday: number;
@@ -1264,8 +1403,10 @@ export function getTodayAiUsageSummary(): {
   estimatedPaidEquivalentUsdToday: number;
 } {
   const state = loadStudioState();
-  const todayPrefix = new Date().toISOString().slice(0, 10);
-  const todayEntries = (state.aiUsageLog ?? []).filter((e) => e.timestamp.startsWith(todayPrefix));
+  const todayPt = getPacificDateKey();
+  const todayEntries = (state.aiUsageLog ?? []).filter(
+    (e) => e.timestamp && getPacificDateKey(e.timestamp) === todayPt
+  );
   return todayEntries.reduce(
     (acc, item) => ({
       callsToday: acc.callsToday + 1,
@@ -1282,6 +1423,18 @@ export function getTodayAiUsageSummary(): {
       estimatedPaidEquivalentUsdToday: 0,
     }
   );
+}
+
+export function getTodayModelCallCounts(): Record<string, number> {
+  const state = loadStudioState();
+  const todayPt = getPacificDateKey();
+  const counts: Record<string, number> = {};
+  for (const entry of state.aiUsageLog ?? []) {
+    if (!entry.timestamp || getPacificDateKey(entry.timestamp) !== todayPt) continue;
+    const key = (entry.model || 'unknown').toLowerCase();
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return counts;
 }
 
 export function countRunsToday(runs: PipelineRun[]): number {

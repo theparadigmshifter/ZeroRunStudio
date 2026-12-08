@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -21,7 +21,16 @@ import {
   countReferenceSignals,
   loadSavedReferenceChain,
 } from '../lib/referenceChainStore.ts';
+import {
+  estimateProductionRunMetrics,
+  isConfigPaidWalletMode,
+  loadSavedProductionDial,
+  qualityTierFromDial,
+  saveProductionDial,
+  subscribeProductionDial,
+} from '../lib/productionDial.ts';
 import { AgentAvatar } from './AgentAvatar.tsx';
+import { ProductionPowerBar } from './ProductionPowerBar.tsx';
 
 interface WorkflowRunnerCardProps {
   config: StudioConfig;
@@ -30,36 +39,6 @@ interface WorkflowRunnerCardProps {
   onOpenView: (view: string) => void;
   onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
 }
-
-const QUALITY_TIERS: Array<{
-  id: QualityTier;
-  label: string;
-  costLabel: string;
-  modelNote: string;
-  description: string;
-}> = [
-  {
-    id: 'draft',
-    label: 'Draft · Fast Lite',
-    costLabel: '$0.00 / run (Free Tier)',
-    modelNote: 'Gemini 3.1 Flash Lite',
-    description: 'Fastest turnaround with low token usage for quick idea testing.',
-  },
-  {
-    id: 'standard',
-    label: 'Standard · Critic-Gated',
-    costLabel: '$0.00 / run (Free Tier)',
-    modelNote: 'Gemini 4 Hydrogen + Gate >= 8/10',
-    description: 'Full writers-room pass + Ruthless Critic rewrite gate.',
-  },
-  {
-    id: 'cinema',
-    label: 'Cinema · Deep Polish',
-    costLabel: '$0.00 Free Tier (Est. ~$0.02 on Paid)',
-    modelNote: 'Gemini 4 Medium Thinking + Rich Beats',
-    description: 'Deeper narrative detail and tighter scene transitions.',
-  },
-];
 
 export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
   config,
@@ -70,8 +49,8 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
 }) => {
   const studioEngines = getAllStudioEngines(config);
   const [engineId, setEngineId] = useState<EngineId>('satire-commentary');
-  const [qualityTier, setQualityTier] = useState<QualityTier>(
-    config.defaultQualityTier ?? 'standard'
+  const [productionDial, setProductionDial] = useState<number>(() =>
+    loadSavedProductionDial(config.defaultQualityTier)
   );
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -81,11 +60,16 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [useReferenceChain, setUseReferenceChain] = useState(true);
 
+  useEffect(() => {
+    return subscribeProductionDial((next) => setProductionDial(next));
+  }, []);
+
   const savedReference = loadSavedReferenceChain();
   const savedRefSignalCount = countReferenceSignals(savedReference);
 
-  const selectedMeta =
-    QUALITY_TIERS.find((t) => t.id === qualityTier) ?? QUALITY_TIERS[1];
+  const isPaidWallet = isConfigPaidWalletMode(config);
+  const qualityTier: QualityTier = qualityTierFromDial(productionDial);
+  const dialMetrics = estimateProductionRunMetrics(productionDial, isPaidWallet);
 
   const connectedGates = socialGates.filter((g) => g.connected);
   const connectedIds = new Set(connectedGates.map((g) => g.id));
@@ -97,9 +81,9 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
   const socialAutoActive =
     connectedGates.length > 0 && Boolean(config.socialAutoPost?.masterEnabled) && activeConnectedCount > 0;
 
-  const handleSelectTier = (tier: QualityTier) => {
-    setQualityTier(tier);
-    void onSaveConfig({ defaultQualityTier: tier });
+  const handleDialChange = (nextDial: number) => {
+    const saved = saveProductionDial(nextDial);
+    setProductionDial(saved);
   };
 
   const handleRunWorkflow = async () => {
@@ -108,7 +92,9 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
     setLastRun(null);
     setProgress(8);
     setStepLabel('Starting Autonomous Workflow');
-    setDetailLabel(`Initializing ${selectedMeta.label} (${selectedMeta.costLabel})...`);
+    setDetailLabel(
+      `Initializing ${dialMetrics.stop.label} (${productionDial}/100 · ${dialMetrics.costDisplay})...`
+    );
 
     try {
       const latestRef = loadSavedReferenceChain();
@@ -118,6 +104,7 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
         {
           engineId,
           qualityTier,
+          productionDial,
           bypassDailyCap: true,
           referenceInput: activeRef,
         },
@@ -187,39 +174,24 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
         </div>
       </div>
 
-      {/* Quality & Free-Tier Cost Toggles */}
-      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-        {QUALITY_TIERS.map((tier) => {
-          const active = qualityTier === tier.id;
-          return (
-            <button
-              key={tier.id}
-              type="button"
-              disabled={running}
-              onClick={() => handleSelectTier(tier.id)}
-              className={`rounded-md border p-3 text-left transition-colors ${
-                active
-                  ? 'border-emerald-500/50 bg-[#0A0E17]'
-                  : 'border-slate-800 bg-[#0A0E17]/60 hover:border-slate-700'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-100">{tier.label}</span>
-                <span className="font-mono text-[11px] font-semibold text-emerald-400 tabular-nums">
-                  {tier.id === 'cinema' ? '$0.00 Free' : '$0.00'}
-                </span>
-              </div>
-              <p className="mt-1 font-mono text-[11px] text-slate-400">{tier.modelNote}</p>
-              <p className="mt-1 text-[11px] text-slate-500">{tier.description}</p>
-            </button>
-          );
-        })}
-      </div>
+      {/* Supercharge ($0 Max), Max Wallet (Paid) & Make a Turd -> HER Golden Goose Slider */}
+      <ProductionPowerBar
+        config={config}
+        dial={productionDial}
+        disabled={running}
+        onDialChange={(nextDial) => handleDialChange(nextDial)}
+        onSaveConfig={onSaveConfig}
+      />
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-mono tabular-nums">
-            Selected Tier Cost: <span className="text-emerald-400 font-semibold">{selectedMeta.costLabel}</span>
+            Active Budget:{' '}
+            <span className={`font-semibold ${isPaidWallet ? 'text-amber-300' : 'text-emerald-400'}`}>
+              {isPaidWallet
+                ? `Paid Credits ($${config.aiBudget?.monthlyHardUsdCeiling}/mo cap)`
+                : '$0.00 Free Tier Lock'}
+            </span>
           </span>
           {savedRefSignalCount > 0 && (
             <label className="inline-flex items-center gap-1.5 text-[11px] text-emerald-300 cursor-pointer">

@@ -177,6 +177,7 @@ export async function runEnginePipelineApi(params: {
   sourceCommunity?: string;
   bypassDailyCap?: boolean;
   qualityTier?: QualityTier;
+  productionDial?: number;
   referenceInput?: CampaignReferenceInput;
 }): Promise<{ run: PipelineRun; state: StudioState }> {
   const resp = await fetch('/api/agents/run', {
@@ -204,6 +205,7 @@ export async function runEnginePipelineStreamApi(
     sourceCommunity?: string;
     bypassDailyCap?: boolean;
     qualityTier?: QualityTier;
+    productionDial?: number;
     referenceInput?: CampaignReferenceInput;
   },
   onProgress: (event: WorkflowProgressEvent) => void
@@ -302,6 +304,7 @@ export async function runAutomatedWorkflowStreamApi(
   params: {
     engineId: EngineId;
     qualityTier: QualityTier;
+    productionDial?: number;
     bypassDailyCap?: boolean;
     referenceInput?: CampaignReferenceInput;
   },

@@ -41,6 +41,7 @@ import {
   appendAiUsageEntry,
   DEFAULT_AI_BUDGET,
   getTodayAiUsageSummary,
+  getTodayModelCallCounts,
   loadStudioState,
 } from './stateStore.ts';
 
@@ -116,17 +117,140 @@ function isTransientError(err: unknown): boolean {
   );
 }
 
+const modelDailyQuotaUntil = new Map<string, number>();
+
+function isDailyQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const is429 = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
+  if (!is429) return false;
+  return (
+    /requests per day|free_tier_requests|GenerateRequestsPerDay|PerDay|quota exceeded for metric/i.test(
+      msg
+    ) || /retry in\s+\d+h/i.test(msg)
+  );
+}
+
+function parseRetryDelayMs(msg: string): number {
+  const hms = msg.match(/retry in\s+(?:(\d+)h)?(?:(\d+)m)?(\d+(?:\.\d+)?)?s/i);
+  if (hms) {
+    const hrs = Number(hms[1] || 0);
+    const mins = Number(hms[2] || 0);
+    const secs = Number(hms[3] || 0);
+    const totalMs = (hrs * 3600 + mins * 60 + secs) * 1000;
+    if (totalMs > 0) return Math.min(24 * 3600 * 1000, totalMs);
+  }
+  return 60 * 60 * 1000; // 1 hour fallback cooldown
+}
+
+function markModelDailyQuotaExhausted(model: string, err: unknown): void {
+  const msg = err instanceof Error ? err.message : String(err);
+  const delayMs = parseRetryDelayMs(msg);
+  modelDailyQuotaUntil.set(model, Date.now() + delayMs);
+}
+
+const FREE_TIER_HYDROGEN_SOFT_CAP = 16;
+
+function isFreeTierStrictMode(): boolean {
+  try {
+    const budget = loadStudioState().config.aiBudget ?? DEFAULT_AI_BUDGET;
+    return (budget.monthlyHardUsdCeiling ?? 0) === 0;
+  } catch {
+    return true;
+  }
+}
+
+function isModelQuotaCoolingDown(model: string): boolean {
+  const until = modelDailyQuotaUntil.get(model);
+  if (until) {
+    if (Date.now() < until) return true;
+    modelDailyQuotaUntil.delete(model);
+  }
+  // In strict $0 Free Tier mode, proactively protect gemini-4-hydrogen before Google's 20 RPD hard wall
+  if (model === MODEL_NAME && isFreeTierStrictMode()) {
+    try {
+      const counts = getTodayModelCallCounts();
+      const hydroUsed = counts[MODEL_NAME.toLowerCase()] ?? 0;
+      if (hydroUsed >= FREE_TIER_HYDROGEN_SOFT_CAP) {
+        return true;
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+  return false;
+}
+
+function prioritizeAvailableAttempts<T extends { model: string; delayMs: number }>(
+  attempts: T[]
+): T[] {
+  const available = attempts.filter((a) => !isModelQuotaCoolingDown(a.model));
+  if (available.length > 0) {
+    // Ensure the first remaining attempt starts immediately with zero unnecessary delay
+    return available.map((a, idx) => (idx === 0 ? { ...a, delayMs: 0 } : a));
+  }
+  // Every model is marked cooling down: keep one unique attempt per model (Flash Lite first)
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const a of attempts) {
+    if (!seen.has(a.model)) {
+      seen.add(a.model);
+      unique.push(unique.length === 0 ? { ...a, delayMs: 0 } : a);
+    }
+  }
+  return unique;
+}
+
 function formatGeminiError(err: unknown): Error {
   const raw = err instanceof Error ? err.message : String(err);
+  let extracted = raw;
+  let codeLabel: string | number = 'Error';
   try {
     const parsed = JSON.parse(raw) as { error?: { code?: number; message?: string; status?: string } };
     if (parsed.error?.message) {
-      return new Error(
-        `Gemini API (${parsed.error.code ?? parsed.error.status ?? 'Error'}): ${parsed.error.message}`
-      );
+      extracted = parsed.error.message;
+      codeLabel = parsed.error.code ?? parsed.error.status ?? 'Error';
     }
   } catch {
     // Not raw JSON
+  }
+
+  if (
+    extracted.includes('503') ||
+    extracted.includes('UNAVAILABLE') ||
+    /high demand/i.test(extracted)
+  ) {
+    return new Error(
+      'Gemini Flash Lite is temporarily busy (high demand). Your $0 Free Tier daily quota is intact — please retry in a few seconds.'
+    );
+  }
+
+  if (
+    extracted.includes('429') ||
+    extracted.includes('RESOURCE_EXHAUSTED') ||
+    /exceeded your current quota/i.test(extracted)
+  ) {
+    const limitMatch = extracted.match(/limit:\s*(\d+)/i);
+    const modelMatch = extracted.match(/model:\s*([a-z0-9._-]+)/i);
+    const hmsMatch = extracted.match(/Please retry in\s+(?:(\d+)h)?(?:(\d+)m)?(\d+(?:\.\d+)?)?s/i);
+    const modelStr = modelMatch?.[1] ?? 'Gemini Free Tier';
+    const limitStr = limitMatch?.[1] ? ` (${limitMatch[1]} requests/day)` : '';
+    let retryStr = '';
+    if (hmsMatch) {
+      const h = Number(hmsMatch[1] || 0);
+      const m = Number(hmsMatch[2] || 0);
+      const s = Math.round(Number(hmsMatch[3] || 0));
+      const parts = [h > 0 ? `${h}h` : '', m > 0 ? `${m}m` : '', h === 0 && s > 0 ? `${s}s` : '']
+        .filter(Boolean)
+        .join(' ');
+      if (parts) retryStr = ` Resets in ~${parts} (midnight PT).`;
+    }
+    return new Error(
+      `Free Tier daily request quota reached on ${modelStr}${limitStr}.${retryStr} Wait for reset or select a billing-enabled API key in Settings > Secrets to raise your daily quota.`
+    );
+  }
+
+  if (codeLabel !== 'Error') {
+    return new Error(`Gemini API (${codeLabel}): ${extracted}`);
   }
   return err instanceof Error ? err : new Error(raw);
 }
@@ -148,13 +272,86 @@ interface ReferenceContext {
   mustAvoid: string;
 }
 
+interface ProductionDialRuntime {
+  dial: number;
+  label: string;
+  criticBar: number;
+  skipRewriteLoop: boolean;
+  craftDirective: string;
+}
+
+function resolveProductionDialRuntime(
+  dialInput: number | undefined,
+  qualityTier: QualityTier
+): ProductionDialRuntime {
+  const dial =
+    typeof dialInput === 'number' && Number.isFinite(dialInput)
+      ? Math.max(0, Math.min(100, Math.round(dialInput)))
+      : qualityTier === 'draft'
+        ? 15
+        : qualityTier === 'cinema'
+          ? 80
+          : 50;
+
+  if (dial < 20) {
+    return {
+      dial,
+      label: 'Make a Turd',
+      criticBar: 5,
+      skipRewriteLoop: true,
+      craftDirective:
+        'PRODUCTION DIAL 0-19 ("Make a Turd" — Minimum-Viable Speed Mode): Keep responses ultra-short, punchy, and lean on output tokens. Deliver a direct single-pass draft with minimal ceremony.',
+    };
+  }
+  if (dial < 40) {
+    return {
+      dial,
+      label: 'Rough Slop',
+      criticBar: 6,
+      skipRewriteLoop: true,
+      craftDirective:
+        'PRODUCTION DIAL 20-39 ("Rough Slop" — Fast Scrappy Draft): Prioritize speed and low token burn. Write brisk, functional copy with one clear hook and lean scene cues.',
+    };
+  }
+  if (dial < 65) {
+    return {
+      dial,
+      label: 'Solid Daily',
+      criticBar: 8,
+      skipRewriteLoop: false,
+      craftDirective:
+        'PRODUCTION DIAL 40-64 ("Solid Daily" — Balanced Studio Standard): Deliver crisp rhythm, sharp hooks, and clean visual direction ready for daily publishing.',
+    };
+  }
+  if (dial < 85) {
+    return {
+      dial,
+      label: 'Studio Grade',
+      criticBar: 8,
+      skipRewriteLoop: false,
+      craftDirective:
+        'PRODUCTION DIAL 65-84 ("Studio Grade" — Elevated Polish): Push for standout phrasing, layered comedic or narrative contrast, vivid camera/lighting beats, and tight pacing with zero filler.',
+    };
+  }
+  return {
+    dial,
+    label: 'HER Golden Goose',
+    criticBar: 9,
+    skipRewriteLoop: false,
+    craftDirective:
+      'PRODUCTION DIAL 85-100 ("HER Golden Goose" — Flagship Auteur Craft): Spare no creative effort. Craft an unforgettable opening 2-second hook, surgical subtext, razor-sharp cadence, and bespoke cinema-grade visual/sound direction worthy of a breakout viral flagship.',
+  };
+}
+
 interface AgentCallContext {
   qualityTier: QualityTier;
+  productionDial?: number;
   operation: AiUsageEntry['operation'];
   engineId?: EngineId;
   engineDefinition?: RevenueEngineDefinition;
   referenceContext?: ReferenceContext | null;
   hiredCrew?: HiredStudioAgent[];
+  onCostRecorded?: (usd: number) => void;
 }
 
 function sanitizeCameraMotionCue(raw: string | undefined): string {
@@ -242,12 +439,22 @@ async function callJsonAgent<T>(
 ): Promise<{ data: T; latencyMs: number; model: string }> {
   assertDailyAiBudget();
   const start = Date.now();
-  const effectiveThinking =
-    ctx.qualityTier === 'cinema' && thinkingLevel === ThinkingLevel.LOW
-      ? ThinkingLevel.MEDIUM
-      : thinkingLevel;
+  const freeStrict = isFreeTierStrictMode();
+  const dialRuntime = resolveProductionDialRuntime(ctx.productionDial, ctx.qualityTier);
+  let effectiveThinking = thinkingLevel;
+  if (!freeStrict && dialRuntime.dial >= 85) {
+    // Paid Wallet + HER Golden Goose: elevate thinking depth across every agent pass
+    effectiveThinking =
+      thinkingLevel === ThinkingLevel.LOW
+        ? ThinkingLevel.MEDIUM
+        : thinkingLevel === ThinkingLevel.MEDIUM
+          ? ThinkingLevel.HIGH
+          : thinkingLevel;
+  } else if (ctx.qualityTier === 'cinema' && thinkingLevel === ThinkingLevel.LOW) {
+    effectiveThinking = ThinkingLevel.MEDIUM;
+  }
 
-  let enrichedSystemInstruction = systemInstruction;
+  let enrichedSystemInstruction = `${systemInstruction}\n\n--- PRODUCTION CRAFT TARGET ---\n${dialRuntime.craftDirective}`;
   const refCtx = ctx.referenceContext;
   if (refCtx && !options?.skipReferenceInjection) {
     const isVisualAgent =
@@ -306,22 +513,26 @@ async function callJsonAgent<T>(
       : prompt;
 
   const attempts: Array<{ model: string; delayMs: number; useThinking: boolean }> =
-    ctx.qualityTier === 'draft'
+    ctx.qualityTier === 'draft' || dialRuntime.dial < 40 || freeStrict
       ? [
           { model: FALLBACK_MODEL, delayMs: 0, useThinking: false },
-          { model: MODEL_NAME, delayMs: 400, useThinking: false },
           { model: FALLBACK_MODEL, delayMs: 1200, useThinking: false },
+          { model: FALLBACK_MODEL, delayMs: 2600, useThinking: false },
+          { model: MODEL_NAME, delayMs: 400, useThinking: false },
         ]
       : [
           { model: MODEL_NAME, delayMs: 0, useThinking: true },
-          { model: FALLBACK_MODEL, delayMs: 400, useThinking: false },
-          { model: MODEL_NAME, delayMs: 1200, useThinking: false },
+          { model: FALLBACK_MODEL, delayMs: 600, useThinking: false },
           { model: FALLBACK_MODEL, delayMs: 1800, useThinking: false },
+          { model: MODEL_NAME, delayMs: 1200, useThinking: false },
         ];
 
+  const plannedAttempts = prioritizeAvailableAttempts(attempts);
+  const exhaustedInCall = new Set<string>();
   let lastError: unknown;
-  let lastAttemptedModel = attempts[0].model;
-  for (const attempt of attempts) {
+  let lastAttemptedModel = plannedAttempts[0].model;
+  for (const attempt of plannedAttempts) {
+    if (exhaustedInCall.has(attempt.model)) continue;
     lastAttemptedModel = attempt.model;
     if (attempt.delayMs > 0) {
       await sleep(attempt.delayMs);
@@ -349,6 +560,10 @@ async function callJsonAgent<T>(
       const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(raw.length / 4);
       const totalTokens = usage?.totalTokenCount ?? inputTokens + outputTokens;
 
+      const paidEquiv = estimatePaidEquivalentUsd(inputTokens, outputTokens);
+      const actualCostUsd = freeStrict ? 0 : paidEquiv;
+      ctx.onCostRecorded?.(actualCostUsd);
+
       try {
         appendAiUsageEntry({
           operation: ctx.operation,
@@ -359,8 +574,8 @@ async function callJsonAgent<T>(
           outputTokens,
           totalTokens,
           latencyMs,
-          actualCostUsd: 0,
-          estimatedPaidEquivalentUsd: estimatePaidEquivalentUsd(inputTokens, outputTokens),
+          actualCostUsd,
+          estimatedPaidEquivalentUsd: paidEquiv,
           status: 'ok',
         });
       } catch {
@@ -370,6 +585,11 @@ async function callJsonAgent<T>(
       return { data: parsed, latencyMs, model: attempt.model };
     } catch (err) {
       lastError = err;
+      if (isDailyQuotaError(err)) {
+        markModelDailyQuotaExhausted(attempt.model, err);
+        exhaustedInCall.add(attempt.model);
+        continue;
+      }
       if (!isTransientError(err)) {
         const formatted = formatGeminiError(err);
         try {
@@ -1026,10 +1246,15 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
     };
   };
 
+  const dialRuntime = resolveProductionDialRuntime(ctx.productionDial, ctx.qualityTier);
+  const criticBar = dialRuntime.criticBar;
+
   onStepProgress?.({
     progress: 72,
     step: 'Agent 3 · Ruthless Critic Scoring Gate',
-    detail: 'Grading 3 script drafts against >= 8/10 quality threshold...',
+    detail: dialRuntime.skipRewriteLoop
+      ? `Quick single-pass check (${dialRuntime.label} ${dialRuntime.dial}/100 · no rewrite loop)...`
+      : `Grading 3 script drafts against >= ${criticBar}/10 (${dialRuntime.label} ${dialRuntime.dial}/100)...`,
   });
 
   const initialDrafts =
@@ -1046,28 +1271,32 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
   let allDrafts = [...pass1Critic.mapped];
   let bestDraft: SatireDraft = pass1Critic.mapped[pass1Critic.bestIdx] ?? pass1Critic.mapped[0];
   let finalScore = pass1Critic.maxScore;
-  let runStatus: 'passed' | 'rewritten' | 'aborted' = finalScore >= 8 ? 'passed' : 'aborted';
+  const passedPass1 = dialRuntime.skipRewriteLoop || finalScore >= criticBar;
+  let runStatus: 'passed' | 'rewritten' | 'aborted' = passedPass1 ? 'passed' : 'aborted';
 
   steps.push({
     agentName: 'Agent 3 · Ruthless Critic (Pass 1)',
-    role: 'Scores comedic sting 1–10; enforces >= 8 quality gate',
+    role: dialRuntime.skipRewriteLoop
+      ? `Fast single-pass grade (${dialRuntime.label} mode)`
+      : `Scores comedic sting 1–10; enforces >= ${criticBar} quality gate`,
     model: pass1Critic.model,
     latencyMs: pass1Critic.latencyMs,
-    status: finalScore >= 8 ? 'completed' : 'rewrite_triggered',
-    summary:
-      finalScore >= 8
-        ? `Passed quality gate with ${finalScore}/10`
-        : `Max score ${finalScore}/10 (< 8) — triggering mandatory rewrite loop`,
+    status: passedPass1 ? 'completed' : 'rewrite_triggered',
+    summary: passedPass1
+      ? dialRuntime.skipRewriteLoop
+        ? `Fast-tracked pass 1 at ${finalScore}/10 (${dialRuntime.label})`
+        : `Passed >= ${criticBar}/10 gate with ${finalScore}/10`
+      : `Max score ${finalScore}/10 (< ${criticBar}) — triggering mandatory rewrite loop`,
     outputPayload: pass1Critic.mapped,
   });
 
-  // Mandatory Rewrite Loop if maxScore < 8
-  if (finalScore < 8) {
+  // Mandatory Rewrite Loop if maxScore < criticBar (skipped in fast Make a Turd / Rough Slop modes)
+  if (!dialRuntime.skipRewriteLoop && finalScore < criticBar) {
     const rewriteRes = await callJsonAgent<{ drafts: Array<{ hook: string; script: string }> }>(
       ai,
       ctx,
       'You are Agent 2 (Deadpan Scriptwriter) executing a mandatory Critic Rewrite. Fix every weakness identified by the Ruthless Critic, tighten the hook to 3 seconds, and cut every bland phrase.',
-      `Original Topic: ${topicTitle}\nAngle: ${angleRes.data.angle}\nCritic Rejection Notes: ${pass1Critic.rewriteInstruction}\nWeak Drafts:\n${pass1Critic.mapped
+      `Original Topic: ${topicTitle}\nAngle: ${angleRes.data.angle}\nTarget Score: >= ${criticBar}/10 (${dialRuntime.label})\nCritic Rejection Notes: ${pass1Critic.rewriteInstruction}\nWeak Drafts:\n${pass1Critic.mapped
         .map((d) => `- (${d.criticScore}/10) ${d.script} | Critique: ${d.criticFeedback}`)
         .join('\n')}\n\nProduce 3 sharper, deadpan rewrites under 115 words each.`,
       writerSchema,
@@ -1080,7 +1309,7 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
       model: rewriteRes.model,
       latencyMs: rewriteRes.latencyMs,
       status: 'completed',
-      summary: 'Completed mandatory rewrite pass with tighter comedic sting',
+      summary: `Completed mandatory rewrite pass aiming for >= ${criticBar}/10`,
       outputPayload: rewriteRes.data,
     });
 
@@ -1099,7 +1328,7 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
       runStatus = 'rewritten';
       steps.push({
         agentName: 'Agent 3 · Ruthless Critic (Pass 2)',
-        role: 'Re-evaluates rewritten scripts against >= 8 threshold',
+        role: `Re-evaluates rewritten scripts against >= ${criticBar} threshold`,
         model: pass2Critic.model,
         latencyMs: pass2Critic.latencyMs,
         status: 'completed',
@@ -1996,6 +2225,7 @@ export async function executeEnginePipeline(params: {
   topicSnippet?: string;
   sourceCommunity?: string;
   qualityTier?: QualityTier;
+  productionDial?: number;
   operation?: AiUsageEntry['operation'];
   referenceInput?: CampaignReferenceInput;
   config: StudioConfig;
@@ -2010,8 +2240,9 @@ export async function executeEnginePipeline(params: {
   const sourceCommunity = (params.sourceCommunity ?? 'Manual Input').trim();
   const topicHash = computeTopicHash(topicTitle);
   const tier: QualityTier = params.qualityTier ?? params.config.defaultQualityTier ?? 'standard';
+  const dialRuntime = resolveProductionDialRuntime(params.productionDial, tier);
   const releaseLock = acquireDuplicateGuard(
-    `${params.operation ?? 'engine-pipeline'}:${params.engineId}:${topicHash}:${tier}`
+    `${params.operation ?? 'engine-pipeline'}:${params.engineId}:${topicHash}:${tier}:${dialRuntime.dial}`
   );
 
   const engineDef = resolveStudioEngine(params.engineId, params.config);
@@ -2021,13 +2252,19 @@ export async function executeEnginePipeline(params: {
     (agent) => agent.active && agent.engines.includes(params.engineId)
   );
 
+  let accumulatedCostUsd = 0;
+
   const ctx: AgentCallContext = {
     qualityTier: tier,
+    productionDial: dialRuntime.dial,
     operation: params.operation ?? 'engine-pipeline',
     engineId: params.engineId,
     engineDefinition: engineDef,
     referenceContext: null,
     hiredCrew: activeHiredCrew,
+    onCostRecorded: (usd) => {
+      accumulatedCostUsd += usd;
+    },
   };
 
   let result:
@@ -2127,7 +2364,7 @@ export async function executeEnginePipeline(params: {
       timestamp: createdAt,
       action: 'generated',
       toStatus: result.status === 'aborted' ? 'draft' : 'needs_review',
-      note: `Multi-agent pipeline completed (Critic ${result.finalScore}/10 · Director ${director?.directorScore ?? 8}/10 · ${tier.toUpperCase()} tier).`,
+      note: `Multi-agent pipeline completed (Critic ${result.finalScore}/10 · Director ${director?.directorScore ?? 8}/10 · ${dialRuntime.label} ${dialRuntime.dial}/100).`,
     },
   ];
 
@@ -2159,7 +2396,7 @@ export async function executeEnginePipeline(params: {
     finalScore: result.finalScore,
     totalLatencyMs: Date.now() - startedAt,
     qualityTier: tier,
-    estimatedCostUsd: 0,
+    estimatedCostUsd: Number(accumulatedCostUsd.toFixed(4)),
     reviewStatus: initialReviewStatus,
     revision: 1,
     editedByHuman: false,
@@ -2832,13 +3069,17 @@ Answer the Studio Owner's interview question in character — funny, sharp, conc
     required: ['reply', 'bonusPitchLine'],
   };
 
-  const attempts = [
+  const attempts = prioritizeAvailableAttempts([
     { model: FALLBACK_MODEL, delayMs: 0 },
-    { model: MODEL_NAME, delayMs: 350 },
-  ];
+    { model: FALLBACK_MODEL, delayMs: 1200 },
+    { model: FALLBACK_MODEL, delayMs: 2600 },
+    { model: MODEL_NAME, delayMs: 400 },
+  ]);
+  const exhaustedInCall = new Set<string>();
 
   let lastError: unknown;
   for (const attempt of attempts) {
+    if (exhaustedInCall.has(attempt.model)) continue;
     if (attempt.delayMs > 0) await sleep(attempt.delayMs);
     try {
       const response = await ai.models.generateContent({
@@ -2882,6 +3123,11 @@ Answer the Studio Owner's interview question in character — funny, sharp, conc
       };
     } catch (err) {
       lastError = err;
+      if (isDailyQuotaError(err)) {
+        markModelDailyQuotaExhausted(attempt.model, err);
+        exhaustedInCall.add(attempt.model);
+        continue;
+      }
       if (!isTransientError(err)) throw formatGeminiError(err);
     }
   }
@@ -2921,7 +3167,10 @@ function collectStudioWorkspaceSnapshot(): string {
   return [
     `Components (${safeList('src/components').length}): ${safeList('src/components').join(', ')}`,
     `Client Libs: ${safeList('src/lib').join(', ')}`,
+    `NarrateCue Shared Media Libs (src/lib/narratecue): ${safeList('src/lib/narratecue').join(', ')}`,
     `Server Modules: ${safeList('server').join(', ')}`,
+    `NarrateCue Server Broadcast Modules (server/narratecue): ${safeList('server/narratecue').join(', ')}`,
+    `Live Broadcast Media Endpoints: POST /api/audio/qc (peak/RMS/LUFS + clipping/clicks/dropouts/quiet), POST /api/audio/master (trimSilence + atempo stretch + 80Hz HPF/EQ/de-esser/compressor + sidechain-ducked ambient music bed + two-pass -14 LUFS loudnorm), POST /api/runs/:id/export-zip (native zlib PKZIP with Netflix/Shorts SRT, VTT, ASS, script, JSON, WAV), POST /api/runs/:id/render-mp4 (real local FFmpeg H.264/AAC MP4 with burned-in libass ASS captions in 9:16 & 16:9).`,
     `Workflows: ${safeList('.github/workflows').join(', ') || 'none'}`,
     `Dependencies: ${deps.join(', ')}`,
     `Firebase Configured: ${firebaseConfigured}`,
@@ -3021,14 +3270,17 @@ Rules:
     ],
   };
 
-  const attempts = [
-    { model: MODEL_NAME, delayMs: 0 },
-    { model: FALLBACK_MODEL, delayMs: 500 },
-    { model: MODEL_NAME, delayMs: 1100 },
-  ];
+  const attempts = prioritizeAvailableAttempts([
+    { model: FALLBACK_MODEL, delayMs: 0 },
+    { model: FALLBACK_MODEL, delayMs: 1200 },
+    { model: FALLBACK_MODEL, delayMs: 2600 },
+    { model: MODEL_NAME, delayMs: 400 },
+  ]);
+  const exhaustedInCall = new Set<string>();
 
   let lastError: unknown;
   for (const attempt of attempts) {
+    if (exhaustedInCall.has(attempt.model)) continue;
     if (attempt.delayMs > 0) await sleep(attempt.delayMs);
     try {
       const response = await ai.models.generateContent({
@@ -3105,6 +3357,11 @@ Rules:
       };
     } catch (err) {
       lastError = err;
+      if (isDailyQuotaError(err)) {
+        markModelDailyQuotaExhausted(attempt.model, err);
+        exhaustedInCall.add(attempt.model);
+        continue;
+      }
       if (!isTransientError(err)) throw formatGeminiError(err);
     }
   }
@@ -3194,14 +3451,17 @@ Rules:
     required: ['reports'],
   };
 
-  const attempts = [
-    { model: MODEL_NAME, delayMs: 0 },
-    { model: FALLBACK_MODEL, delayMs: 500 },
-    { model: MODEL_NAME, delayMs: 1100 },
-  ];
+  const attempts = prioritizeAvailableAttempts([
+    { model: FALLBACK_MODEL, delayMs: 0 },
+    { model: FALLBACK_MODEL, delayMs: 1200 },
+    { model: FALLBACK_MODEL, delayMs: 2600 },
+    { model: MODEL_NAME, delayMs: 400 },
+  ]);
+  const exhaustedInCall = new Set<string>();
 
   let lastError: unknown;
   for (const attempt of attempts) {
+    if (exhaustedInCall.has(attempt.model)) continue;
     if (attempt.delayMs > 0) await sleep(attempt.delayMs);
     try {
       const response = await ai.models.generateContent({
@@ -3286,6 +3546,11 @@ Rules:
       return { reports, modelUsed: attempt.model, latencyMs };
     } catch (err) {
       lastError = err;
+      if (isDailyQuotaError(err)) {
+        markModelDailyQuotaExhausted(attempt.model, err);
+        exhaustedInCall.add(attempt.model);
+        continue;
+      }
       if (!isTransientError(err)) throw formatGeminiError(err);
     }
   }
