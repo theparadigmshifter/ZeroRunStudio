@@ -1,0 +1,21 @@
+{
+  "killSwitchActive": false,
+  "dailyPostCap": 3,
+  "cronJitterMinutes": 18,
+  "cronIntervalHours": 6,
+  "subreddits": [
+    "GTA6",
+    "gaming",
+    "nvidia",
+    "todayilearned"
+  ],
+  "affiliates": {
+    "amazonTag": "zerorun-20",
+    "humblePartnerUrl": "https://www.humblebundle.com/?partner=zerorun",
+    "beehiivNewsletterUrl": "https://zerorun-dispatch.beehiiv.com/subscribe",
+    "printfulStoreUrl": "https://zerorun-prints.gumroad.com",
+    "startupWaitlistUrl": "https://yourstartup.example.com/waitlist"
+  },
+  "voiceName": "en-US-ChristopherNeural",
+  "voiceRate": "+8%"
+}

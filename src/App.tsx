@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   Flame,
   FolderGit2,
+  HardDrive,
   Menu,
   ShieldAlert,
   ShieldCheck,
@@ -30,6 +31,7 @@ import { TrendScoutPanel } from './components/TrendScoutPanel.tsx';
 import { EngineWorkspace } from './components/EngineWorkspace.tsx';
 import { LedgersPanel } from './components/LedgersPanel.tsx';
 import { GithubKitPanel } from './components/GithubKitPanel.tsx';
+import { GoogleDrivePanel } from './components/GoogleDrivePanel.tsx';
 
 type StudioView =
   | 'overview'
@@ -39,6 +41,7 @@ type StudioView =
   | 'trend-jacking'
   | 'seo-directory'
   | 'ledgers'
+  | 'google-drive'
   | 'github-kit';
 
 const NAV_ITEMS: Array<{
@@ -54,6 +57,7 @@ const NAV_ITEMS: Array<{
   { id: 'trend-jacking', label: '03. Trend-Jacking Bot', group: 'engines', icon: Zap },
   { id: 'seo-directory', label: '04. SEO Directories', group: 'engines', icon: FileSpreadsheet },
   { id: 'ledgers', label: 'Winners & History', group: 'deploy', icon: Flame },
+  { id: 'google-drive', label: 'Google Drive', group: 'deploy', icon: HardDrive },
   { id: 'github-kit', label: 'GitHub Actions Kit', group: 'deploy', icon: FolderGit2 },
 ];
 
@@ -115,6 +119,27 @@ export default function App() {
     setPrefillTopics((prev) => ({ ...prev, [engineId]: topic }));
     setActiveView(engineId);
     setMobileMenuOpen(false);
+  };
+
+  const handleDispatchDriveNote = (
+    engineId: EngineId,
+    title: string,
+    snippet: string
+  ) => {
+    const candidate: TrendCandidate = {
+      id: `drive-${Date.now()}`,
+      source: 'reddit',
+      community: 'Google Drive',
+      title,
+      url: '',
+      score: 0,
+      comments: 0,
+      snippet,
+      topicHash: `drive-${Date.now().toString(36)}`,
+      isDuplicate: false,
+      fetchedAt: new Date().toISOString(),
+    };
+    handleDispatchToEngine(engineId, candidate);
   };
 
   const handleRunPipeline = async (params: {
@@ -324,6 +349,11 @@ export default function App() {
               onDeleteWinner={handleDeleteWinner}
               onDeleteHistory={handleDeleteHistory}
               onClearHistory={handleClearHistory}
+            />
+          ) : activeView === 'google-drive' ? (
+            <GoogleDrivePanel
+              state={state}
+              onDispatchDriveNote={handleDispatchDriveNote}
             />
           ) : activeView === 'github-kit' ? (
             <GithubKitPanel state={state} />
