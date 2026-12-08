@@ -18,18 +18,24 @@ import {
 import type {
   CaptionSegment,
   ComicPanel,
+  CreativeDirection,
   Engine1Artifact,
   Engine2Artifact,
   EngineId,
   HistoryEntry,
   PipelineRun,
+  SceneVisualCue,
   SocialGateStatus,
   StudioConfig,
   StudioState,
+  VisualStylePillar,
 } from '../types.ts';
 import { getEffectiveReviewStatus } from '../lib/deliveryValidation.ts';
+import type { GeminiVoiceName, VoiceoverTierId } from '../lib/voiceoverCatalog.ts';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
 import { RunReviewGateCard } from './RunReviewGateCard.tsx';
+import { CreativeDirectionBanner } from './CreativeDirectionBanner.tsx';
+import { VoiceoverStudioSelector } from './VoiceoverStudioSelector.tsx';
 
 interface VideoPlaybackSuiteProps {
   runs: PipelineRun[];
@@ -51,6 +57,53 @@ interface VideoPlaybackSuiteProps {
   onOpenGuardrails?: () => void;
   embedded?: boolean;
 }
+
+type StyleOverride = 'director' | VisualStylePillar;
+
+const STYLE_PRESETS: Record<
+  VisualStylePillar,
+  {
+    label: string;
+    bgPrimary: string;
+    bgSecondary: string;
+    accentPrimary: string;
+    accentSecondary: string;
+    inkText: string;
+  }
+> = {
+  'anime-noir': {
+    label: 'Anime Noir',
+    bgPrimary: '#06070E',
+    bgSecondary: '#121325',
+    accentPrimary: '#FF2A5F',
+    accentSecondary: '#38BDF8',
+    inkText: '#F8FAFC',
+  },
+  'cyberpunk-brutalist': {
+    label: 'Cyberpunk Brutalist',
+    bgPrimary: '#05090E',
+    bgSecondary: '#0E1624',
+    accentPrimary: '#00F0B5',
+    accentSecondary: '#F59E0B',
+    inkText: '#F1F5F9',
+  },
+  'scifi-futurist': {
+    label: 'Sci-Fi Futurist',
+    bgPrimary: '#040814',
+    bgSecondary: '#0D1B33',
+    accentPrimary: '#38BDF8',
+    accentSecondary: '#A855F7',
+    inkText: '#F8FAFC',
+  },
+  'dark-noir-manga': {
+    label: 'Dark Noir Manga',
+    bgPrimary: '#09090B',
+    bgSecondary: '#18181B',
+    accentPrimary: '#E11D48',
+    accentSecondary: '#FBBF24',
+    inkText: '#FAFAF9',
+  },
+};
 
 function buildCaptionsFromText(text: string): CaptionSegment[] {
   const words = text.trim().split(/\s+/).filter(Boolean);
@@ -97,15 +150,228 @@ function wrapLines(
   return lines;
 }
 
-const COMIC_COLORS: Record<
-  ComicPanel['halftonePalette'],
-  { paper: string; banner: string; accent: string; ink: string }
-> = {
-  'sepia-crimson': { paper: '#F3E8D2', banner: '#450A0A', accent: '#991B1B', ink: '#1C1917' },
-  'slate-ochre': { paper: '#F5EFE0', banner: '#78350F', accent: '#B45309', ink: '#0F172A' },
-  'cobalt-cream': { paper: '#F4F1EA', banner: '#0F172A', accent: '#1D4ED8', ink: '#090D16' },
-  'charcoal-amber': { paper: '#EFEAE1', banner: '#1C1917', accent: '#D97706', ink: '#18181B' },
-};
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return `rgba(255,42,95,${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function formatCameraMotionCue(raw: string | undefined): string {
+  const cleaned = (raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return 'SLOW PUSH-IN';
+  if (/ffmpeg|-vf|zoompan|scale=|crop=|min\(zoom/i.test(cleaned)) {
+    if (/zoom.*in|zoom\+|min\(zoom/i.test(cleaned)) return 'SLOW ZOOM IN';
+    if (/zoom.*out|zoom-/i.test(cleaned)) return 'SLOW PULL-OUT';
+    if (/pan|x=|iw\//i.test(cleaned)) return 'PAN ACROSS FRAME';
+    return 'KEN BURNS PUSH-IN';
+  }
+  return cleaned.length > 26 ? `${cleaned.slice(0, 24).trim().toUpperCase()}…` : cleaned.toUpperCase();
+}
+
+function pickBestVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  for (const pref of ['Google US English', 'Microsoft Christopher', 'Daniel', 'Samantha']) {
+    const hit = voices.find((v) => v.name.includes(pref));
+    if (hit) return hit;
+  }
+  return voices.find((v) => v.lang.startsWith('en')) ?? voices[0] ?? null;
+}
+
+/**
+ * Procedural Anime / Cyberpunk / Dark Noir / Brutalist / Futurist Visual Layer Renderer
+ */
+function paintAtmosphericBackdrop(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  timeSec: number,
+  motif: SceneVisualCue['motif'],
+  palette: CreativeDirection['palette']
+) {
+  // Base obsidian cinema gradient
+  const bgGrad = ctx.createLinearGradient(0, 0, w * 0.35, h);
+  bgGrad.addColorStop(0, palette.bgPrimary);
+  bgGrad.addColorStop(0.52, palette.bgSecondary);
+  bgGrad.addColorStop(1, palette.bgPrimary);
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Volumetric atmospheric rim light
+  const glowX = w * (0.72 + Math.sin(timeSec * 0.6) * 0.08);
+  const glowY = h * 0.24;
+  const rad = ctx.createRadialGradient(glowX, glowY, 12, glowX, glowY, Math.max(w, h) * 0.62);
+  rad.addColorStop(0, hexToRgba(palette.accentPrimary, 0.28));
+  rad.addColorStop(0.45, hexToRgba(palette.accentSecondary, 0.1));
+  rad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.save();
+  if (motif === 'skyline-rain') {
+    // Neo-Tokyo brutalist skyline silhouettes
+    ctx.fillStyle = 'rgba(2, 4, 10, 0.72)';
+    const cols = 14;
+    const colW = w / cols;
+    for (let i = 0; i < cols; i++) {
+      const seedH = ((i * 53 + 19) % 100) / 100;
+      const bH = h * (0.18 + seedH * 0.28);
+      const bx = i * colW;
+      ctx.fillRect(bx - 1, h - bH, colW + 2, bH);
+      // Sparse glowing spire windows
+      if (i % 3 === 1) {
+        ctx.fillStyle = hexToRgba(palette.accentPrimary, 0.55);
+        ctx.fillRect(bx + colW * 0.25, h - bH + 14, colW * 0.45, 3);
+        ctx.fillStyle = 'rgba(2, 4, 10, 0.72)';
+      }
+    }
+    // Animated noir diagonal rain streaks
+    ctx.strokeStyle = hexToRgba(palette.accentSecondary, 0.28);
+    ctx.lineWidth = 1.25;
+    for (let i = 0; i < 42; i++) {
+      const rx = ((i * 73 + timeSec * 190) % (w + 160)) - 80;
+      const ry = ((i * 117 + timeSec * 460) % (h + 160)) - 80;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 14, ry + 34);
+      ctx.stroke();
+    }
+  } else if (motif === 'speed-lines') {
+    // Anime / Manga kinetic radial speed lines
+    const cx = w * 0.5;
+    const cy = h * 0.44;
+    for (let i = 0; i < 48; i++) {
+      const angle = (i / 48) * Math.PI * 2 + Math.sin(timeSec * 3) * 0.03;
+      const innerR = Math.min(w, h) * (0.24 + ((i * 17) % 10) * 0.015);
+      const outerR = Math.max(w, h) * 0.85;
+      ctx.strokeStyle =
+        i % 5 === 0
+          ? hexToRgba(palette.accentPrimary, 0.36)
+          : hexToRgba(palette.inkText, 0.14);
+      ctx.lineWidth = i % 5 === 0 ? 2.4 : 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(angle) * innerR, cy + Math.sin(angle) * innerR);
+      ctx.lineTo(cx + Math.cos(angle) * outerR, cy + Math.sin(angle) * outerR);
+      ctx.stroke();
+    }
+  } else if (motif === 'noir-venetian') {
+    // High-contrast dark noir Venetian blind light slashes
+    ctx.fillStyle = hexToRgba(palette.inkText, 0.055);
+    const shift = (timeSec * 12) % 48;
+    for (let y = -h * 0.3; y < h * 1.2; y += 48) {
+      ctx.beginPath();
+      ctx.moveTo(0, y + shift);
+      ctx.lineTo(w, y - 90 + shift);
+      ctx.lineTo(w, y - 66 + shift);
+      ctx.lineTo(0, y + 24 + shift);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (motif === 'hud-reticle') {
+    // Sci-Fi Futurist tactical HUD rings & crosshairs
+    const cx = w * 0.5;
+    const cy = h * 0.42;
+    const r1 = Math.min(w, h) * 0.28;
+    const r2 = Math.min(w, h) * 0.36;
+    ctx.strokeStyle = hexToRgba(palette.accentSecondary, 0.28);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r1, timeSec * 0.8, timeSec * 0.8 + Math.PI * 1.3);
+    ctx.stroke();
+
+    ctx.strokeStyle = hexToRgba(palette.accentPrimary, 0.34);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r2, -timeSec * 0.5, -timeSec * 0.5 + Math.PI * 0.75);
+    ctx.stroke();
+
+    // Crosshair lines
+    ctx.strokeStyle = hexToRgba(palette.accentSecondary, 0.14);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, cy);
+    ctx.lineTo(w, cy);
+    ctx.moveTo(cx, 0);
+    ctx.lineTo(cx, h);
+    ctx.stroke();
+  } else if (motif === 'halftone-slash') {
+    // Dark-Noir Manga bold diagonal slash + halftone dot screen
+    ctx.fillStyle = hexToRgba(palette.accentPrimary, 0.16);
+    ctx.beginPath();
+    ctx.moveTo(w * 0.65, 0);
+    ctx.lineTo(w, 0);
+    ctx.lineTo(w * 0.32, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = hexToRgba(palette.inkText, 0.08);
+    for (let x = 18; x < w; x += 22) {
+      for (let y = 18; y < h; y += 22) {
+        const radius = 1.2 + ((x + y) % 3) * 0.6;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else {
+    // Brutalist Swiss / Perspective Monolith Grid
+    const horizonY = h * 0.64;
+    ctx.strokeStyle = hexToRgba(palette.accentSecondary, 0.2);
+    ctx.lineWidth = 1;
+    for (let i = -8; i <= 8; i++) {
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5 + i * 26, horizonY);
+      ctx.lineTo(w * 0.5 + i * 150, h);
+      ctx.stroke();
+    }
+    for (let row = 0; row < 8; row++) {
+      const t = ((row + (timeSec * 1.4) % 1) / 8);
+      const y = horizonY + Math.pow(t, 1.8) * (h - horizonY);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+    // Monolithic brutalist slab silhouette
+    ctx.fillStyle = hexToRgba(palette.accentPrimary, 0.12);
+    ctx.fillRect(w * 0.08, h * 0.14, 10, h * 0.5);
+    ctx.fillRect(w * 0.92 - 10, h * 0.18, 10, h * 0.42);
+  }
+  ctx.restore();
+
+  // Subtle CRT/Cinema micro-scanlines
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+  for (let y = 0; y < h; y += 4) {
+    ctx.fillRect(0, y, w, 1);
+  }
+
+  // Brutalist corner registration brackets
+  const pad = 20;
+  const brk = 18;
+  ctx.strokeStyle = hexToRgba(palette.accentPrimary, 0.72);
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  // TL
+  ctx.moveTo(pad, pad + brk);
+  ctx.lineTo(pad, pad);
+  ctx.lineTo(pad + brk, pad);
+  // TR
+  ctx.moveTo(w - pad - brk, pad);
+  ctx.lineTo(w - pad, pad);
+  ctx.lineTo(w - pad, pad + brk);
+  // BL
+  ctx.moveTo(pad, h - pad - brk);
+  ctx.lineTo(pad, h - pad);
+  ctx.lineTo(pad + brk, h - pad);
+  // BR
+  ctx.moveTo(w - pad - brk, h - pad);
+  ctx.lineTo(w - pad, h - pad);
+  ctx.lineTo(w - pad, h - pad - brk);
+  ctx.stroke();
+}
 
 export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
   runs,
@@ -141,6 +407,7 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
     selectedRunId ?? videoRuns[0]?.id ?? ''
   );
   const [aspect, setAspect] = useState<'9:16' | '16:9'>('9:16');
+  const [styleOverride, setStyleOverride] = useState<StyleOverride>('director');
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [speed, setSpeed] = useState<number>(1.0);
@@ -150,7 +417,14 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
   const [exportError, setExportError] = useState<string | null>(null);
   const [promoted, setPromoted] = useState(false);
 
+  // Studio Voiceover Tier & Synthesized WAV state
+  const [voTier, setVoTier] = useState<VoiceoverTierId>('gemini-flash-lite-tts');
+  const [voPersona, setVoPersona] = useState<GeminiVoiceName>('Charon');
+  const [studioAudioUrl, setStudioAudioUrl] = useState<string | null>(null);
+  const [studioAudioLabel, setStudioAudioLabel] = useState<string>('Browser Free Preview');
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const studioAudioElRef = useRef<HTMLAudioElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastFrameTsRef = useRef<number | null>(null);
 
@@ -176,8 +450,16 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
         segments: [] as CaptionSegment[],
         panels: [] as ComicPanel[],
         duration: 10,
+        creativeDirection: undefined as CreativeDirection | undefined,
+        emphasisWords: new Set<string>(),
       };
     }
+    const emphasisSet = new Set(
+      (activeRun.artifact.scriptPolish?.emphasisWords ?? []).map((w) =>
+        w.toLowerCase().replace(/[^a-z0-9]/g, '')
+      )
+    );
+
     if (activeRun.artifact.kind === 'satire-commentary') {
       const art = activeRun.artifact as Engine1Artifact;
       const draft = art.drafts[art.winningDraftIndex] ?? art.drafts[0];
@@ -194,6 +476,8 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
         segments,
         panels: [] as ComicPanel[],
         duration: Math.max(5, duration),
+        creativeDirection: art.creativeDirection,
+        emphasisWords: emphasisSet,
       };
     }
 
@@ -208,19 +492,109 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
       segments,
       panels: art.panels ?? [],
       duration: Math.max(12, duration),
+      creativeDirection: art.creativeDirection,
+      emphasisWords: emphasisSet,
     };
   }, [activeRun]);
+
+  const resolvedPalette = useMemo((): CreativeDirection['palette'] => {
+    if (styleOverride !== 'director') {
+      const p = STYLE_PRESETS[styleOverride];
+      return {
+        bgPrimary: p.bgPrimary,
+        bgSecondary: p.bgSecondary,
+        accentPrimary: p.accentPrimary,
+        accentSecondary: p.accentSecondary,
+        inkText: p.inkText,
+      };
+    }
+    if (timelineData.creativeDirection?.palette) {
+      return timelineData.creativeDirection.palette;
+    }
+    const fallbackKey: VisualStylePillar =
+      activeRun?.engineId === 'vintage-comic' ? 'dark-noir-manga' : 'anime-noir';
+    const p = STYLE_PRESETS[fallbackKey];
+    return {
+      bgPrimary: p.bgPrimary,
+      bgSecondary: p.bgSecondary,
+      accentPrimary: p.accentPrimary,
+      accentSecondary: p.accentSecondary,
+      inkText: p.inkText,
+    };
+  }, [styleOverride, timelineData.creativeDirection, activeRun?.engineId]);
+
+  const resolvedBeats = useMemo((): SceneVisualCue[] => {
+    if (timelineData.creativeDirection?.sceneBeats?.length) {
+      return timelineData.creativeDirection.sceneBeats;
+    }
+    return [
+      {
+        beatLabel: '01 · COLD OPEN',
+        startPct: 0,
+        shotType: 'Low-angle neo-noir push-in',
+        lighting: 'Hard rim key light + rain',
+        motif: 'skyline-rain',
+        focalCaption: timelineData.hook.slice(0, 36).toUpperCase() || 'COLD OPEN',
+      },
+      {
+        beatLabel: '02 · ESCALATION',
+        startPct: 0.28,
+        shotType: 'Brutalist grid wide shot',
+        lighting: 'High-contrast cyan/crimson split',
+        motif: 'monolith-grid',
+        focalCaption: 'SYSTEM OVERLOAD',
+      },
+      {
+        beatLabel: '03 · IMPACT TURN',
+        startPct: 0.6,
+        shotType: 'Anime radial whip-pan',
+        lighting: '24fps strobe accent flare',
+        motif: 'speed-lines',
+        focalCaption: 'REALITY CHECK',
+      },
+      {
+        beatLabel: '04 · SIGN-OFF',
+        startPct: 0.84,
+        shotType: 'Futurist HUD lock-on',
+        lighting: 'Deep noir chiaroscuro',
+        motif: 'hud-reticle',
+        focalCaption: 'ZERORUN DISPATCH',
+      },
+    ];
+  }, [timelineData.creativeDirection?.sceneBeats, timelineData.hook]);
 
   const stopSpeech = useCallback(() => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+    if (studioAudioElRef.current) {
+      studioAudioElRef.current.pause();
+    }
   }, []);
 
   const triggerSpeechFromTime = useCallback(
     (timeSec: number, rateVal: number) => {
+      if (!voiceEnabled) return;
+
+      // Prefer real 24kHz Gemini Studio WAV when generated
+      if (studioAudioUrl && studioAudioElRef.current) {
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
+        const el = studioAudioElRef.current;
+        el.playbackRate = Math.min(2, Math.max(0.5, rateVal));
+        const dur =
+          Number.isFinite(el.duration) && el.duration > 0
+            ? el.duration
+            : timelineData.duration;
+        el.currentTime = Math.min(dur, (timeSec / Math.max(1, timelineData.duration)) * dur);
+        void el.play().catch(() => {
+          // Ignore browser autoplay gate
+        });
+        return;
+      }
+
       if (
-        !voiceEnabled ||
         typeof window === 'undefined' ||
         !('speechSynthesis' in window) ||
         !timelineData.segments.length
@@ -234,10 +608,12 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
         .join(' ');
       if (!remainingWords) return;
       const utter = new SpeechSynthesisUtterance(remainingWords);
+      const voice = pickBestVoice();
+      if (voice) utter.voice = voice;
       utter.rate = Math.min(2, Math.max(0.6, rateVal));
       window.speechSynthesis.speak(utter);
     },
-    [timelineData.segments, voiceEnabled]
+    [studioAudioUrl, timelineData.duration, timelineData.segments, voiceEnabled]
   );
 
   useEffect(() => {
@@ -252,7 +628,7 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
     return () => stopSpeech();
   }, [stopSpeech]);
 
-  // Frame painter for the HTML5 playback canvas
+  // Frame painter for the Unified Anime / Sci-Fi / Cyberpunk / Dark Noir / Brutalist Canvas Engine
   const drawFrame = useCallback(
     (timeSec: number) => {
       const canvas = canvasRef.current;
@@ -266,8 +642,45 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
 
       ctx.clearRect(0, 0, w, h);
 
+      let activeBeat = resolvedBeats[0];
+      for (const b of resolvedBeats) {
+        if (pct >= b.startPct) activeBeat = b;
+      }
+
       const activeSegIdx = timelineData.segments.findIndex(
         (seg) => timeSec >= seg.startSec && timeSec <= seg.endSec
+      );
+
+      // Paint unified atmospheric backdrop
+      paintAtmosphericBackdrop(
+        ctx,
+        w,
+        h,
+        timeSec,
+        activeBeat?.motif ?? 'skyline-rain',
+        resolvedPalette
+      );
+
+      // Top HUD Telemetry Strip
+      ctx.fillStyle = resolvedPalette.accentSecondary;
+      ctx.font = 'bold 13px "JetBrains Mono", monospace';
+      ctx.fillText(
+        `${activeBeat?.beatLabel ?? '01 · SCENE'}  //  ${(
+          timelineData.creativeDirection?.aestheticLabel ??
+          STYLE_PRESETS[styleOverride === 'director' ? 'anime-noir' : styleOverride].label
+        )
+          .slice(0, 32)
+          .toUpperCase()}`,
+        36,
+        50
+      );
+
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+      ctx.font = '500 12px "JetBrains Mono", monospace';
+      ctx.fillText(
+        `${activeRun.sourceCommunity} · ${studioAudioUrl ? studioAudioLabel : config.voiceName}`,
+        36,
+        72
       );
 
       if (activeRun.artifact.kind === 'vintage-comic' && timelineData.panels.length > 0) {
@@ -277,165 +690,180 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
           Math.floor(timeSec / Math.max(0.5, panelDuration))
         );
         const panel = timelineData.panels[panelIdx];
-        const palette =
-          COMIC_COLORS[panel.halftonePalette] ?? COMIC_COLORS['sepia-crimson'];
-
-        // Paper background
-        ctx.fillStyle = palette.paper;
-        ctx.fillRect(0, 0, w, h);
-
-        // Halftone subtle grid
-        ctx.fillStyle = 'rgba(20, 20, 20, 0.06)';
-        for (let x = 16; x < w; x += 20) {
-          for (let y = 16; y < h; y += 20) {
-            ctx.beginPath();
-            ctx.arc(x, y, 2, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-
-        // Subtle Ken Burns zoom frame border
         const panelProgress = (timeSec % panelDuration) / Math.max(0.5, panelDuration);
-        const inset = 22 - panelProgress * 6;
-        ctx.strokeStyle = palette.ink;
-        ctx.lineWidth = 4;
-        ctx.strokeRect(inset, inset, w - inset * 2, h - inset * 2);
+        const zoomOffset = panelProgress * 8;
 
-        // Panel banner
-        ctx.fillStyle = palette.banner;
-        ctx.fillRect(36, 42, w - 72, 68);
-        ctx.fillStyle = '#FEF3C7';
-        ctx.font = 'bold 18px "JetBrains Mono", monospace';
+        // Dark Noir Manga / Graphic Novel Panel Frame
+        const panelTop = 96;
+        const panelH = aspect === '9:16' ? 430 : 210;
+        ctx.save();
+        ctx.fillStyle = 'rgba(7, 9, 15, 0.82)';
+        ctx.fillRect(36 - zoomOffset * 0.3, panelTop, w - 72 + zoomOffset * 0.6, panelH);
+        ctx.strokeStyle = resolvedPalette.accentPrimary;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(36 - zoomOffset * 0.3, panelTop, w - 72 + zoomOffset * 0.6, panelH);
+
+        // Brutalist Banner inside Panel
+        ctx.fillStyle = resolvedPalette.accentPrimary;
+        ctx.fillRect(36, panelTop, w - 72, 46);
+        ctx.fillStyle = '#05070D';
+        ctx.font = 'bold 15px "JetBrains Mono", monospace';
         ctx.fillText(
-          `PANEL 0${panel.panelNumber} · ${panel.cameraMotion.toUpperCase()}`,
+          `PANEL 0${panel.panelNumber} · ${formatCameraMotionCue(panel.cameraMotion)}`,
           52,
-          68
+          panelTop + 29,
+          w - 104
         );
-        ctx.font = '600 17px "DM Sans", sans-serif';
-        ctx.fillText(panel.narrationBanner.slice(0, 56), 52, 95);
 
-        // Scene illustration card
-        ctx.fillStyle = 'rgba(255,255,255,0.65)';
-        ctx.fillRect(36, 132, w - 72, aspect === '9:16' ? 380 : 185);
-        ctx.strokeStyle = palette.ink;
-        ctx.lineWidth = 2;
-        ctx.strokeRect(36, 132, w - 72, aspect === '9:16' ? 380 : 185);
-
-        ctx.fillStyle = palette.ink;
-        ctx.font = '500 22px "DM Sans", sans-serif';
-        const sceneLines = wrapLines(ctx, panel.sceneDescription, w - 120);
-        sceneLines.slice(0, aspect === '9:16' ? 9 : 4).forEach((line, idx) => {
-          ctx.fillText(line, 58, 178 + idx * 32);
+        // Narration Banner
+        ctx.fillStyle = resolvedPalette.accentSecondary;
+        ctx.font = '700 17px "DM Sans", sans-serif';
+        const bannerLines = wrapLines(ctx, panel.narrationBanner.toUpperCase(), w - 112);
+        bannerLines.slice(0, 2).forEach((line, idx) => {
+          ctx.fillText(line, 52, panelTop + 76 + idx * 24);
         });
 
-        // Speech bubble
-        const bubbleY = aspect === '9:16' ? 540 : 335;
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(36, bubbleY, w - 72, 135);
-        ctx.strokeStyle = palette.ink;
-        ctx.lineWidth = 3;
-        ctx.strokeRect(36, bubbleY, w - 72, 135);
+        // Scene Art Direction Description
+        ctx.fillStyle = resolvedPalette.inkText;
+        ctx.font = '500 20px "DM Sans", sans-serif';
+        const sceneLines = wrapLines(ctx, panel.sceneDescription, w - 112);
+        sceneLines.slice(0, aspect === '9:16' ? 8 : 3).forEach((line, idx) => {
+          ctx.fillText(line, 52, panelTop + 132 + idx * 30);
+        });
+        ctx.restore();
 
-        ctx.fillStyle = palette.accent;
-        ctx.font = 'bold 14px "JetBrains Mono", monospace';
-        ctx.fillText(panel.speaker.toUpperCase(), 54, bubbleY + 28);
+        // Dark Noir Graphic Speech Box
+        const bubbleY = aspect === '9:16' ? 548 : 322;
+        ctx.fillStyle = 'rgba(9, 11, 18, 0.94)';
+        ctx.fillRect(36, bubbleY, w - 72, 118);
+        ctx.strokeStyle = resolvedPalette.accentSecondary;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(36, bubbleY, w - 72, 118);
 
-        ctx.fillStyle = '#090D16';
-        ctx.font = 'bold 21px "DM Sans", sans-serif';
+        ctx.fillStyle = resolvedPalette.accentPrimary;
+        ctx.font = 'bold 13px "JetBrains Mono", monospace';
+        ctx.fillText(`// ${panel.speaker.toUpperCase()}`, 54, bubbleY + 26);
+
+        ctx.fillStyle = resolvedPalette.inkText;
+        ctx.font = 'bold 20px "DM Sans", sans-serif';
         const quoteLines = wrapLines(ctx, `"${panel.speechBubble}"`, w - 110);
         quoteLines.slice(0, 3).forEach((line, idx) => {
-          ctx.fillText(line, 54, bubbleY + 60 + idx * 28);
+          ctx.fillText(line, 54, bubbleY + 56 + idx * 26);
         });
       } else {
-        // Engine 1: Satire Dark Mission-Control Cinema Frame
-        const grad = ctx.createLinearGradient(0, 0, 0, h);
-        grad.addColorStop(0, '#070A11');
-        grad.addColorStop(0.55, '#0B1220');
-        grad.addColorStop(1, '#070A11');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, w, h);
-
-        // Top studio context
-        ctx.fillStyle = '#94A3B8';
-        ctx.font = '600 15px "JetBrains Mono", monospace';
-        ctx.fillText(
-          `${activeRun.sourceCommunity} · ${config.voiceName}`,
-          36,
-          48
-        );
-
-        // Animated audio bars
-        const barCount = 24;
+        // Engine 1: Anime / Cyberpunk / Dark Noir Brutalist Cinema Composition
+        // Reactive Audio Spectrum Bar
+        const barCount = 30;
         const barAreaW = w - 72;
         const barStep = barAreaW / barCount;
         for (let b = 0; b < barCount; b++) {
-          const amp = playing
-            ? 8 + Math.abs(Math.sin(timeSec * 7 + b * 0.7)) * 24
-            : 6 + (b % 4) * 4;
+          const wave = playing
+            ? 8 + Math.abs(Math.sin(timeSec * 8.5 + b * 0.55)) * 28
+            : 5 + ((b * 7) % 14);
           ctx.fillStyle =
-            b / barCount <= pct ? 'rgba(16, 185, 129, 0.75)' : 'rgba(51, 65, 85, 0.6)';
-          ctx.fillRect(36 + b * barStep, 76 + (32 - amp) / 2, barStep * 0.55, amp);
+            b / barCount <= pct
+              ? resolvedPalette.accentPrimary
+              : hexToRgba(resolvedPalette.accentSecondary, 0.35);
+          ctx.fillRect(36 + b * barStep, 92 + (32 - wave) / 2, barStep * 0.52, wave);
         }
 
-        // Topic headline banner
-        ctx.fillStyle = 'rgba(17, 24, 39, 0.85)';
-        ctx.fillRect(36, 134, w - 72, 110);
-        ctx.strokeStyle = 'rgba(51, 65, 85, 0.8)';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(36, 134, w - 72, 110);
+        // Brutalist Graphic Callout Block
+        const cardY = 148;
+        const cardH = aspect === '9:16' ? 176 : 124;
+        ctx.fillStyle = 'rgba(6, 9, 16, 0.84)';
+        ctx.fillRect(36, cardY, w - 72, cardH);
+        ctx.strokeStyle = hexToRgba(resolvedPalette.accentPrimary, 0.7);
+        ctx.lineWidth = 2;
+        ctx.strokeRect(36, cardY, w - 72, cardH);
 
-        ctx.fillStyle = '#34D399';
-        ctx.font = '600 13px "JetBrains Mono", monospace';
-        ctx.fillText('HOOK & TOPIC FOCUS', 54, 162);
+        // High-impact Brutalist Focal Callout Header
+        ctx.fillStyle = resolvedPalette.accentPrimary;
+        ctx.font = 'bold 13px "JetBrains Mono", monospace';
+        ctx.fillText(
+          `${activeBeat?.focalCaption ?? 'SIGNAL OVER NOISE'}`,
+          54,
+          cardY + 28
+        );
 
-        ctx.fillStyle = '#E2E8F0';
-        ctx.font = '600 20px "DM Sans", sans-serif';
+        // Hook Display Copy
+        ctx.fillStyle = resolvedPalette.inkText;
+        ctx.font = '700 22px "Bricolage Grotesque", "DM Sans", sans-serif';
         const hookLines = wrapLines(ctx, timelineData.hook, w - 108);
-        hookLines.slice(0, 2).forEach((line, idx) => {
-          ctx.fillText(line, 54, 194 + idx * 28);
+        hookLines.slice(0, aspect === '9:16' ? 3 : 2).forEach((line, idx) => {
+          ctx.fillText(line, 54, cardY + 62 + idx * 30);
         });
+
+        // Shot & Lighting Camera Note
+        if (activeBeat) {
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+          ctx.font = '500 12px "JetBrains Mono", monospace';
+          ctx.fillText(
+            `SHOT: ${activeBeat.shotType.slice(0, 44)}`,
+            54,
+            cardY + cardH - 16
+          );
+        }
       }
 
-      // Kinetic Caption Overlay (for both Engine 1 & optionally Engine 2)
+      // Beat-Synced Kinetic Caption Stage with Chromatic Accent Pop
       if (showCaptions) {
         const capY =
           activeRun.artifact.kind === 'vintage-comic'
-            ? h - 105
+            ? h - 102
             : aspect === '9:16'
-              ? h * 0.56
-              : h * 0.66;
+              ? h * 0.62
+              : h * 0.72;
 
-        ctx.fillStyle = 'rgba(7, 10, 17, 0.82)';
-        ctx.fillRect(36, capY - 48, w - 72, 92);
+        ctx.fillStyle = 'rgba(5, 7, 13, 0.88)';
+        ctx.fillRect(32, capY - 52, w - 64, 102);
+        ctx.strokeStyle = hexToRgba(resolvedPalette.accentSecondary, 0.45);
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(32, capY - 52, w - 64, 102);
 
         if (activeSegIdx >= 0) {
           const start = Math.max(0, activeSegIdx - 2);
           const windowSegs = timelineData.segments.slice(start, activeSegIdx + 3);
-          ctx.font = 'bold 34px "Bricolage Grotesque", sans-serif';
+          ctx.font = '800 34px "Bricolage Grotesque", sans-serif';
           const totalWordsWidth = windowSegs.reduce(
             (acc, s) => acc + ctx.measureText(`${s.word} `).width,
             0
           );
-          let cursorX = Math.max(52, (w - totalWordsWidth) / 2);
+          let cursorX = Math.max(48, (w - totalWordsWidth) / 2);
           windowSegs.forEach((seg, offset) => {
             const isCurrent = start + offset === activeSegIdx;
-            ctx.fillStyle = isCurrent ? '#34D399' : '#F1F5F9';
-            ctx.fillText(seg.word, cursorX, capY + 8);
+            const clean = seg.word.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const isEmphasis = timelineData.emphasisWords.has(clean);
+            const wordW = ctx.measureText(seg.word).width;
+
+            if (isCurrent) {
+              // Subtle anime/cyberpunk chromatic shadow offset
+              ctx.fillStyle = hexToRgba(resolvedPalette.accentSecondary, 0.55);
+              ctx.fillText(seg.word, cursorX + 2, capY + 11);
+              ctx.fillStyle = resolvedPalette.accentPrimary;
+              ctx.fillText(seg.word, cursorX, capY + 9);
+              // Underline kinetic accent bar
+              ctx.fillRect(cursorX, capY + 20, wordW, 4);
+            } else {
+              ctx.fillStyle = isEmphasis
+                ? resolvedPalette.accentSecondary
+                : resolvedPalette.inkText;
+              ctx.fillText(seg.word, cursorX, capY + 9);
+            }
             cursorX += ctx.measureText(`${seg.word} `).width;
           });
         } else {
           ctx.fillStyle = '#CBD5E1';
-          ctx.font = '600 22px "DM Sans", sans-serif';
+          ctx.font = '600 20px "DM Sans", sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('Press Play to preview kinetic captions', w / 2, capY + 6);
+          ctx.fillText('Press Play Suite to preview kinetic captions & voiceover', w / 2, capY + 6);
           ctx.textAlign = 'left';
         }
       }
 
-      // Footer timeline scrub indicator inside canvas
+      // Footer Cinema Timeline Progress Bar
       ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
       ctx.fillRect(0, h - 8, w, 8);
-      ctx.fillStyle = '#10B981';
+      ctx.fillStyle = resolvedPalette.accentPrimary;
       ctx.fillRect(0, h - 8, w * pct, 8);
     },
     [
@@ -443,8 +871,15 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
       aspect,
       config.voiceName,
       playing,
+      resolvedBeats,
+      resolvedPalette,
       showCaptions,
+      studioAudioLabel,
+      studioAudioUrl,
+      styleOverride,
+      timelineData.creativeDirection?.aestheticLabel,
       timelineData.duration,
+      timelineData.emphasisWords,
       timelineData.hook,
       timelineData.panels,
       timelineData.segments,
@@ -456,7 +891,7 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
     drawFrame(currentTime);
   }, [currentTime, drawFrame]);
 
-  // Animation playback loop
+  // Animation playback loop (syncs to Studio WAV audio when active!)
   useEffect(() => {
     if (!playing) {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -465,7 +900,18 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
     }
 
     const tick = (ts: number) => {
-      if (lastFrameTsRef.current !== null) {
+      if (
+        voiceEnabled &&
+        studioAudioUrl &&
+        studioAudioElRef.current &&
+        !studioAudioElRef.current.paused
+      ) {
+        const el = studioAudioElRef.current;
+        const dur =
+          Number.isFinite(el.duration) && el.duration > 0 ? el.duration : timelineData.duration;
+        const syncedSec = (el.currentTime / dur) * timelineData.duration;
+        setCurrentTime(Math.min(timelineData.duration, syncedSec));
+      } else if (lastFrameTsRef.current !== null) {
         const deltaSec = ((ts - lastFrameTsRef.current) / 1000) * speed;
         setCurrentTime((prev) => {
           const next = prev + deltaSec;
@@ -486,7 +932,7 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       lastFrameTsRef.current = null;
     };
-  }, [playing, speed, timelineData.duration, stopSpeech]);
+  }, [playing, speed, studioAudioUrl, timelineData.duration, stopSpeech, voiceEnabled]);
 
   const togglePlay = () => {
     if (!activeRun) return;
@@ -590,13 +1036,11 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
         timeSec: Number((idx * slice).toFixed(2)),
       }));
     }
-    return [
-      { label: '01 Hook', timeSec: 0 },
-      { label: '02 Body', timeSec: Number((timelineData.duration * 0.25).toFixed(2)) },
-      { label: '03 Turn', timeSec: Number((timelineData.duration * 0.6).toFixed(2)) },
-      { label: '04 CTA', timeSec: Number((timelineData.duration * 0.85).toFixed(2)) },
-    ];
-  }, [activeRun, timelineData.duration, timelineData.panels]);
+    return resolvedBeats.map((b) => ({
+      label: b.beatLabel,
+      timeSec: Number((b.startPct * timelineData.duration).toFixed(2)),
+    }));
+  }, [activeRun, resolvedBeats, timelineData.duration, timelineData.panels]);
 
   if (videoRuns.length === 0) {
     return (
@@ -643,11 +1087,23 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Hidden synchronized Studio WAV player */}
+      {studioAudioUrl && (
+        <audio
+          ref={studioAudioElRef}
+          src={studioAudioUrl}
+          onEnded={() => {
+            setPlaying(false);
+            setCurrentTime(timelineData.duration);
+          }}
+        />
+      )}
+
       {!embedded && (
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-xs font-medium text-slate-400">
-              Canvas Preview · Synchronized Voiceover · Pre-Publish Approval
+              Anime / Noir / Brutalist Canvas Engine · Gemini 3.8 Studio VO · Pre-Publish Gate
             </p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-100">
               Video Playback Suite
@@ -668,42 +1124,69 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
         </div>
       )}
 
-      {/* Playback Stage + Script & Social Controls */}
+      {activeRun && (
+        <CreativeDirectionBanner
+          creativeDirection={activeRun.artifact.creativeDirection}
+          scriptPolish={activeRun.artifact.scriptPolish}
+          compact
+        />
+      )}
+
+      {/* Playback Stage + Studio VO + Review Gate */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Left: Cinema Canvas Stage */}
         <div className="space-y-4 rounded-lg border border-slate-800 bg-[#111827] p-5 xl:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-mono text-xs text-slate-400 tabular-nums">
               {activeRun?.sourceCommunity} · Critic {activeRun?.finalScore}/10
+              {activeRun?.artifact.creativeDirection
+                ? ` · Director ${activeRun.artifact.creativeDirection.directorScore}/10`
+                : ''}
             </span>
 
-            <div className="flex items-center gap-1 rounded-md border border-slate-800 bg-[#0A0E17] p-1">
-              {(['9:16', '16:9'] as const).map((ratio) => (
-                <button
-                  key={ratio}
-                  type="button"
-                  onClick={() => setAspect(ratio)}
-                  className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-mono text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    aspect === ratio
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-400 hover:text-slate-100'
-                  }`}
-                >
-                  <Maximize2 className="h-3 w-3" />
-                  <span>{ratio}</span>
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Visual Aesthetic Pillar Selector */}
+              <select
+                value={styleOverride}
+                onChange={(e) => setStyleOverride(e.target.value as StyleOverride)}
+                className="rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1 font-mono text-[11px] text-slate-200 focus:border-emerald-500 focus:outline-none"
+                aria-label="Visual aesthetic look"
+              >
+                <option value="director">Director Cut (Auto)</option>
+                <option value="anime-noir">Anime Noir</option>
+                <option value="cyberpunk-brutalist">Cyberpunk Brutalist</option>
+                <option value="scifi-futurist">Sci-Fi Futurist</option>
+                <option value="dark-noir-manga">Dark Noir Manga</option>
+              </select>
+
+              <div className="flex items-center gap-1 rounded-md border border-slate-800 bg-[#0A0E17] p-1">
+                {(['9:16', '16:9'] as const).map((ratio) => (
+                  <button
+                    key={ratio}
+                    type="button"
+                    onClick={() => setAspect(ratio)}
+                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-mono text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      aspect === ratio
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                    <span>{ratio}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
           {/* Canvas Frame */}
-          <div className="flex justify-center rounded-lg border border-slate-800 bg-[#070A11] p-3">
+          <div className="flex justify-center rounded-lg border border-slate-800 bg-[#05070D] p-3">
             <canvas
               ref={canvasRef}
               width={aspect === '9:16' ? 540 : 960}
               height={aspect === '9:16' ? 960 : 540}
               className={`rounded border border-slate-800/80 ${
-                aspect === '9:16' ? 'max-h-[460px] w-auto' : 'w-full max-w-[680px] h-auto'
+                aspect === '9:16' ? 'max-h-[480px] w-auto' : 'w-full max-w-[680px] h-auto'
               }`}
             />
           </div>
@@ -816,7 +1299,7 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
                 }`}
               >
                 {voiceEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-                <span>{voiceEnabled ? 'Voice On' : 'Muted'}</span>
+                <span>{voiceEnabled ? (studioAudioUrl ? 'WAV On' : 'Voice On') : 'Muted'}</span>
               </button>
 
               <button
@@ -874,8 +1357,25 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
           </div>
         </div>
 
-        {/* Right: Review Gate + Social Publishing Switches + Inspection */}
+        {/* Right: Studio Voiceover Selector + Review Gate + Social Publishing + Inspection */}
         <div className="space-y-4 xl:col-span-5">
+          {activeRun && (
+            <VoiceoverStudioSelector
+              scriptText={timelineData.scriptText}
+              engineId={activeRun.engineId}
+              scriptPolish={activeRun.artifact.scriptPolish}
+              selectedTier={voTier}
+              selectedVoice={voPersona}
+              onTierChange={setVoTier}
+              onVoiceChange={setVoPersona}
+              onStudioAudioReady={(url, label) => {
+                setStudioAudioUrl(url);
+                setStudioAudioLabel(label);
+              }}
+              compact
+            />
+          )}
+
           {activeRun && onStateUpdate && (
             <RunReviewGateCard
               run={activeRun}

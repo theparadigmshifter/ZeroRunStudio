@@ -93,7 +93,15 @@ export function evaluatePreDeliveryReport(params: {
     });
   }
 
-  // 2. Human Accountability Sign-Off Gate (Block)
+  // 2. Approval Sign-Off Gate (Human Approval or Creative Director Auto-Mode Approval)
+  const directorApprovedAuto =
+    reviewStatus === 'approved' &&
+    !run.editedByHuman &&
+    Boolean(run.artifact.creativeDirection?.autoModeApproved) &&
+    Boolean(
+      run.reviewLog?.some((l) => l.note.includes('Creative Director Auto-Mode Approved'))
+    );
+
   if (reviewStatus === 'approved' || reviewStatus === 'locked') {
     findings.push({
       id: 'human-approval',
@@ -101,10 +109,15 @@ export function evaluatePreDeliveryReport(params: {
       title:
         reviewStatus === 'locked'
           ? `Locked for delivery (v${run.revision ?? 1})`
-          : `Human approved (v${run.revision ?? 1})`,
+          : directorApprovedAuto
+            ? `Creative Director approved (Auto Mode · ${run.artifact.creativeDirection?.directorScore ?? run.finalScore}/10)`
+            : `Human approved (v${run.revision ?? 1})`,
       detail: run.editedByHuman
         ? 'Human edits reviewed and signed off before publishing.'
-        : 'AI draft explicitly reviewed and approved by a human.',
+        : directorApprovedAuto
+          ? run.artifact.creativeDirection?.approvalVerdict ||
+            'Approved automatically by the Creative Director sub-agent in Auto Mode.'
+          : 'AI draft explicitly reviewed and approved by a human.',
     });
   } else {
     findings.push({
@@ -113,9 +126,9 @@ export function evaluatePreDeliveryReport(params: {
       title:
         reviewStatus === 'draft'
           ? 'Run is still in Draft status'
-          : 'Human approval required before publishing',
+          : 'Approval required before publishing',
       detail:
-        'AI drafts do not publish automatically. Review the copy and click Approve or Lock first.',
+        'Review the copy and click Approve or Lock first (or run Auto Mode for Creative Director sign-off).',
       targetAction: 'approve_run',
       actionLabel: 'Review & Approve',
     });

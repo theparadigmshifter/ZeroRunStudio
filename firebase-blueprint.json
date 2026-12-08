@@ -1,0 +1,515 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Root workspace anchor document for an authenticated ZeroRun Studio creator. Contains no sensitive PII.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["creator"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "StudioSettings": {
+      "title": "StudioSettings",
+      "description": "User studio guardrails, affiliate endpoints, revenue assumptions, social toggles, and AI budget caps.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "killSwitchActive": {
+          "type": "boolean"
+        },
+        "dailyPostCap": {
+          "type": "integer"
+        },
+        "cronJitterMinutes": {
+          "type": "integer"
+        },
+        "cronIntervalHours": {
+          "type": "integer"
+        },
+        "subreddits": {
+          "type": "array",
+          "description": "Up to 20 tracked subreddit names."
+        },
+        "voiceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "voiceRate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "defaultQualityTier": {
+          "type": "string",
+          "enum": ["draft", "standard", "cinema"]
+        },
+        "affiliates": {
+          "type": "object"
+        },
+        "revenueGoals": {
+          "type": "object"
+        },
+        "socialAutoPost": {
+          "type": "object"
+        },
+        "aiBudget": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "killSwitchActive",
+        "dailyPostCap",
+        "cronJitterMinutes",
+        "cronIntervalHours",
+        "subreddits",
+        "voiceName",
+        "voiceRate",
+        "defaultQualityTier",
+        "affiliates",
+        "revenueGoals",
+        "socialAutoPost",
+        "aiBudget",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WinnerEntry": {
+      "title": "WinnerEntry",
+      "description": "Promoted few-shot winning hook synced across sessions.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "engineId": {
+          "type": "string",
+          "enum": ["satire-commentary", "vintage-comic", "trend-jacking", "seo-directory"]
+        },
+        "hook": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "scriptSnippet": {
+          "type": "string",
+          "maxLength": 2500
+        },
+        "criticScore": {
+          "type": "integer"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "addedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "engineId",
+        "hook",
+        "scriptSnippet",
+        "criticScore",
+        "notes",
+        "addedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PipelineRun": {
+      "title": "PipelineRun",
+      "description": "Generated multi-agent studio run with human review lifecycle and provenance.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "engineId": {
+          "type": "string",
+          "enum": ["satire-commentary", "vintage-comic", "trend-jacking", "seo-directory"]
+        },
+        "topicTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "sourceCommunity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "topicHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["passed", "rewritten", "aborted"]
+        },
+        "finalScore": {
+          "type": "integer"
+        },
+        "totalLatencyMs": {
+          "type": "integer"
+        },
+        "qualityTier": {
+          "type": "string",
+          "enum": ["draft", "standard", "cinema"]
+        },
+        "estimatedCostUsd": {
+          "type": "number"
+        },
+        "reviewStatus": {
+          "type": "string",
+          "enum": ["draft", "needs_review", "approved", "locked"]
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "editedByHuman": {
+          "type": "boolean"
+        },
+        "syntheticVoiceLabel": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "reviewLog": {
+          "type": "array"
+        },
+        "agentSteps": {
+          "type": "array"
+        },
+        "artifact": {
+          "type": "object"
+        },
+        "runCreatedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "engineId",
+        "topicTitle",
+        "sourceCommunity",
+        "topicHash",
+        "status",
+        "finalScore",
+        "totalLatencyMs",
+        "qualityTier",
+        "estimatedCostUsd",
+        "reviewStatus",
+        "revision",
+        "editedByHuman",
+        "reviewLog",
+        "agentSteps",
+        "artifact",
+        "runCreatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HistoryEntry": {
+      "title": "HistoryEntry",
+      "description": "48-hour topic deduplication record keyed by topicHash.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topicHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "engineId": {
+          "type": "string",
+          "enum": ["satire-commentary", "vintage-comic", "trend-jacking", "seo-directory"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["passed", "rewritten", "aborted"]
+        },
+        "loggedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "topicHash",
+        "title",
+        "engineId",
+        "status",
+        "loggedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AiUsageEntry": {
+      "title": "AiUsageEntry",
+      "description": "Centralized AI usage & token budget record for Gemini API calls.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operation": {
+          "type": "string",
+          "enum": ["engine-pipeline", "workflow-run", "search-ideas"]
+        },
+        "engineId": {
+          "type": "string",
+          "enum": ["satire-commentary", "vintage-comic", "trend-jacking", "seo-directory"]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "qualityTier": {
+          "type": "string",
+          "enum": ["draft", "standard", "cinema"]
+        },
+        "inputTokens": {
+          "type": "integer"
+        },
+        "outputTokens": {
+          "type": "integer"
+        },
+        "totalTokens": {
+          "type": "integer"
+        },
+        "latencyMs": {
+          "type": "integer"
+        },
+        "actualCostUsd": {
+          "type": "number"
+        },
+        "estimatedPaidEquivalentUsd": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ok", "error"]
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "loggedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "operation",
+        "model",
+        "qualityTier",
+        "inputTokens",
+        "outputTokens",
+        "totalTokens",
+        "latencyMs",
+        "actualCostUsd",
+        "estimatedPaidEquivalentUsd",
+        "status",
+        "loggedAt",
+        "createdAt"
+      ]
+    },
+    "RoadmapItem": {
+      "title": "RoadmapItem",
+      "description": "App roadmap milestone or custom user to-do item.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "phase": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "railOrStack": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": ["done", "in_progress", "planned"]
+        },
+        "isCustom": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "phase",
+        "title",
+        "detail",
+        "railOrStack",
+        "status",
+        "isCustom",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Root owner workspace profile document. Owner-only read/write."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/StudioSettings"
+      },
+      "description": "Studio configuration document (settingId='main') guarded by parent UserProfile."
+    },
+    "/users/{userId}/winners/{winnerId}": {
+      "schema": {
+        "$ref": "#/entities/WinnerEntry"
+      },
+      "description": "Few-shot winning hooks subcollection."
+    },
+    "/users/{userId}/runs/{runId}": {
+      "schema": {
+        "$ref": "#/entities/PipelineRun"
+      },
+      "description": "Generated multi-agent runs with human review status and edit provenance."
+    },
+    "/users/{userId}/history/{topicHash}": {
+      "schema": {
+        "$ref": "#/entities/HistoryEntry"
+      },
+      "description": "48-hour topic deduplication ledger."
+    },
+    "/users/{userId}/aiUsage/{usageId}": {
+      "schema": {
+        "$ref": "#/entities/AiUsageEntry"
+      },
+      "description": "Centralized AI usage & token budget entries (append/delete only)."
+    },
+    "/users/{userId}/roadmapItems/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/RoadmapItem"
+      },
+      "description": "Roadmap milestones and custom to-dos."
+    }
+  }
+}

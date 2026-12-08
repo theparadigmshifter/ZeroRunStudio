@@ -6,9 +6,11 @@ import {
   Link2,
   Loader2,
   Lock,
+  Mail,
   Plug,
   Send,
   Unplug,
+  UserPlus,
 } from 'lucide-react';
 import type {
   HistoryEntry,
@@ -25,6 +27,7 @@ import {
   updateRunReviewStatusApi,
 } from '../lib/api.ts';
 import { evaluatePreDeliveryReport, getEffectiveReviewStatus } from '../lib/deliveryValidation.ts';
+import { SocialAccountsGmailManager } from './SocialAccountsGmailManager.tsx';
 
 interface SocialGatesPanelProps {
   gates: SocialGateStatus[];
@@ -41,6 +44,7 @@ export const SocialGatesPanel: React.FC<SocialGatesPanelProps> = ({
   history,
   onStateUpdate,
 }) => {
+  const [activeTab, setActiveTab] = useState<'accounts' | 'gmail' | 'gates'>('accounts');
   const [expandedGateId, setExpandedGateId] = useState<SocialGateId | null>(null);
   const [formValues, setFormValues] = useState<Record<string, Record<string, string>>>({});
   const [busyGateId, setBusyGateId] = useState<SocialGateId | null>(null);
@@ -334,10 +338,10 @@ export const SocialGatesPanel: React.FC<SocialGatesPanelProps> = ({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-medium text-slate-400">
-            Server-Verified Credentials · Direct Social APIs · Popular Creator CMS Bridges
+            Interactive Account Creator · Gmail Alias & Verification Manager · Verified API Gates
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-100">
-            Social & Creator CMS Gates
+            Social Accounts, Gmail Inbox & CMS Gates
           </h1>
         </div>
 
@@ -349,20 +353,72 @@ export const SocialGatesPanel: React.FC<SocialGatesPanelProps> = ({
         </div>
       </div>
 
-      {connectedGates.length === 0 && (
-        <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-950/20 p-4 text-xs text-amber-200">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-          <div>
-            <p className="font-semibold text-amber-100">
-              No Social Channels or Creator CMS Connected
-            </p>
-            <p className="mt-0.5 text-amber-300/90">
-              Social Auto-Post remains paused in Draft-Only mode until at least one API gate or
-              Creator CMS (Buffer, Metricool, Ghost, WordPress, or Webhook bridge) passes live verification below.
-            </p>
-          </div>
-        </div>
-      )}
+      {/* 3-Tab Switcher */}
+      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-[#111827] p-1">
+        <button
+          type="button"
+          onClick={() => setActiveTab('accounts')}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            activeTab === 'accounts'
+              ? 'bg-emerald-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+          }`}
+        >
+          <UserPlus className="h-3.5 w-3.5" />
+          <span>Account Launcher</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('gmail')}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            activeTab === 'gmail'
+              ? 'bg-emerald-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+          }`}
+        >
+          <Mail className="h-3.5 w-3.5" />
+          <span>Gmail Account Inbox</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('gates')}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            activeTab === 'gates'
+              ? 'bg-emerald-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+          }`}
+        >
+          <Plug className="h-3.5 w-3.5" />
+          <span>API & CMS Gates ({connectedGates.length}/{gates.length})</span>
+        </button>
+      </div>
+
+      {(activeTab === 'accounts' || activeTab === 'gmail') ? (
+        <SocialAccountsGmailManager
+          mode={activeTab}
+          gates={gates}
+          onLinkGate={(gateId) => {
+            setActiveTab('gates');
+            setExpandedGateId(gateId);
+          }}
+          onOpenGmailTab={() => setActiveTab('gmail')}
+        />
+      ) : (
+        <div className="space-y-6">
+          {connectedGates.length === 0 && (
+            <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-950/20 p-4 text-xs text-amber-200">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <div>
+                <p className="font-semibold text-amber-100">
+                  No Social Channels or Creator CMS Connected
+                </p>
+                <p className="mt-0.5 text-amber-300/90">
+                  Social Auto-Post remains paused in Draft-Only mode until at least one API gate or
+                  Creator CMS (Buffer, Metricool, Ghost, WordPress, or Webhook bridge) passes live verification below.
+                </p>
+              </div>
+            </div>
+          )}
 
       {runs.length > 0 && connectedGates.length > 0 && selectedRun && selectedRunReport && (
         <div className="space-y-2.5 rounded-lg border border-slate-800 bg-[#111827] p-4">
@@ -452,6 +508,8 @@ export const SocialGatesPanel: React.FC<SocialGatesPanelProps> = ({
         </div>
         <div className="space-y-3">{directGates.map(renderGateCard)}</div>
       </section>
+        </div>
+      )}
     </div>
   );
 };

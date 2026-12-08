@@ -17,6 +17,13 @@ import type {
   TrendCandidate,
 } from '../types.ts';
 import { generateSearchIdeasApi, scoutTrendsApi } from '../lib/api.ts';
+import { AgentAvatar } from './AgentAvatar.tsx';
+import {
+  ENGINE_DISPATCH_BUTTONS,
+  EngineImageIdeasDrawer,
+  FeedPreviewThumb,
+  ImageIdeasToggleButton,
+} from './TrendVisualPreviews.tsx';
 
 interface TrendScoutPanelProps {
   config: StudioConfig;
@@ -64,6 +71,7 @@ export const TrendScoutPanel: React.FC<TrendScoutPanelProps> = ({
   const [ideaError, setIdeaError] = useState<string | null>(null);
   const [ideas, setIdeas] = useState<GeneratedSearchIdea[]>([]);
   const [trackedNotice, setTrackedNotice] = useState<string | null>(null);
+  const [expandedImageIdeaId, setExpandedImageIdeaId] = useState<string | null>(null);
 
   const runScout = async (
     nextSource: 'reddit' | 'hackernews' | 'search' = source,
@@ -176,13 +184,16 @@ export const TrendScoutPanel: React.FC<TrendScoutPanelProps> = ({
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-xs font-medium text-slate-400">
-            Zero-Key Live Discovery · Global Search · Semantic 48-Hour Deduplication
-          </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-100">
-            Live Trend Scout & Topic Finder
-          </h1>
+        <div className="flex items-start gap-3">
+          <AgentAvatar agentId="angle-extractor" size="md" />
+          <div>
+            <p className="text-xs font-medium text-slate-400">
+              Pip Wiretap · Zero-Key Live Discovery · Visual Concept Previews · 48h Dedup
+            </p>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-100">
+              Live Trend Scout & Topic Finder
+            </h1>
+          </div>
         </div>
         <button
           type="button"
@@ -510,71 +521,92 @@ export const TrendScoutPanel: React.FC<TrendScoutPanelProps> = ({
           </div>
         ) : (
           <div className="divide-y divide-slate-800/80">
-            {filteredItems.map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-slate-800/30 lg:flex-row lg:items-center lg:justify-between"
-              >
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="truncate text-sm font-medium text-slate-100 hover:text-emerald-400 transition-colors"
-                    >
-                      {item.title}
-                    </a>
-                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-400 tabular-nums">
-                    <span>{item.community}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{item.score.toLocaleString()} pts</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{item.comments.toLocaleString()} comments</span>
-                    <span aria-hidden="true">·</span>
-                    <span>hash {item.topicHash}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className={item.isDuplicate ? 'text-amber-400' : 'text-emerald-400'}>
-                      {item.isDuplicate ? 'Duplicate (<48h)' : 'Fresh'}
-                    </span>
-                  </div>
-                </div>
+            {filteredItems.map((item) => {
+              const ideasOpen = expandedImageIdeaId === item.id;
+              return (
+                <div key={item.id} className="transition-colors hover:bg-slate-800/20">
+                  <div className="flex flex-col gap-3.5 px-4 py-3.5 xl:flex-row xl:items-center xl:justify-between">
+                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                      <FeedPreviewThumb item={item} />
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onDispatchToEngine('satire-commentary', item)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Send className="h-3 w-3" />
-                    <span>Engine 1 (Satire)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDispatchToEngine('vintage-comic', item)}
-                    className="rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    Engine 2
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDispatchToEngine('trend-jacking', item)}
-                    className="rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    Engine 3
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDispatchToEngine('seo-directory', item)}
-                    className="rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    Engine 4
-                  </button>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="truncate text-sm font-medium text-slate-100 hover:text-emerald-400 transition-colors"
+                          >
+                            {item.title}
+                          </a>
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-400 tabular-nums">
+                          <span>{item.community}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{item.score.toLocaleString()} pts</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{item.comments.toLocaleString()} comments</span>
+                          <span aria-hidden="true">·</span>
+                          <span>hash {item.topicHash}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className={item.isDuplicate ? 'text-amber-400' : 'text-emerald-400'}>
+                            {item.isDuplicate ? 'Duplicate (<48h)' : 'Fresh'}
+                          </span>
+                        </div>
+                        {item.snippet && (
+                          <p className="line-clamp-1 text-xs text-slate-500">{item.snippet}</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-start gap-2 shrink-0">
+                      <div className="flex flex-col items-center gap-1">
+                        <ImageIdeasToggleButton
+                          open={ideasOpen}
+                          onToggle={() =>
+                            setExpandedImageIdeaId((prev) => (prev === item.id ? null : item.id))
+                          }
+                        />
+                        <span className="font-mono text-[10px] text-slate-500 tabular-nums whitespace-nowrap">
+                          4 visual previews
+                        </span>
+                      </div>
+
+                      {ENGINE_DISPATCH_BUTTONS.map((eng) => (
+                        <div key={eng.id} className="flex flex-col items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onDispatchToEngine(eng.id, item)}
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                              eng.id === 'satire-commentary'
+                                ? 'border-slate-700 bg-[#0A0E17] text-slate-100 hover:border-emerald-500/60 hover:text-emerald-300'
+                                : 'border-slate-700 bg-[#0A0E17] text-slate-300 hover:border-emerald-500/50 hover:text-slate-100'
+                            }`}
+                          >
+                            {eng.id === 'satire-commentary' && <Send className="h-3 w-3" />}
+                            <span>{eng.buttonLabel}</span>
+                          </button>
+                          <span
+                            className="font-mono text-[10px] text-emerald-400/90 tabular-nums whitespace-nowrap"
+                            title={`${eng.costLine} (${eng.paidNote})`}
+                          >
+                            {eng.costLine} · <span className="text-slate-500">{eng.paidNote}</span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {ideasOpen && (
+                    <EngineImageIdeasDrawer
+                      item={item}
+                      onDispatchToEngine={onDispatchToEngine}
+                    />
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

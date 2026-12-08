@@ -1,0 +1,897 @@
+import type { User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase.ts';
+import type {
+  AiUsageEntry,
+  EngineArtifact,
+  EngineId,
+  HistoryEntry,
+  PipelineRun,
+  QualityTier,
+  ReviewLogEntry,
+  ReviewStatus,
+  RoadmapItem,
+  StudioConfig,
+  StudioState,
+  WinnerEntry,
+} from '../types.ts';
+
+const VALID_ENGINE_IDS = new Set<EngineId>([
+  'satire-commentary',
+  'vintage-comic',
+  'trend-jacking',
+  'seo-directory',
+]);
+const VALID_TIERS = new Set<QualityTier>(['draft', 'standard', 'cinema']);
+const VALID_OUTCOMES = new Set<PipelineRun['status']>(['passed', 'rewritten', 'aborted']);
+const VALID_REVIEW_STATUSES = new Set<ReviewStatus>(['draft', 'needs_review', 'approved', 'locked']);
+const VALID_SCENARIOS = new Set<'conservative' | 'base' | 'breakout'>([
+  'conservative',
+  'base',
+  'breakout',
+]);
+const VALID_ROADMAP_STATUSES = new Set<RoadmapItem['status']>(['done', 'in_progress', 'planned']);
+
+export function sanitizeId(raw: string, maxLen = 128): string {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, maxLen);
+  return cleaned.length > 0 ? cleaned : `id_${Date.now().toString(36)}`;
+}
+
+function clampInt(val: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof val === 'number' && Number.isFinite(val) ? Math.round(val) : fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function clampNum(val: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function safeStr(val: unknown, maxLen: number, fallback = ''): string {
+  const s = typeof val === 'string' ? val : fallback;
+  return s.slice(0, maxLen);
+}
+
+function nonEmptyStr(val: unknown, maxLen: number, fallback: string): string {
+  const s = typeof val === 'string' && val.trim().length > 0 ? val.trim() : fallback;
+  return s.slice(0, maxLen);
+}
+
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function validEngineId(val: unknown): EngineId {
+  return typeof val === 'string' && VALID_ENGINE_IDS.has(val as EngineId)
+    ? (val as EngineId)
+    : 'satire-commentary';
+}
+
+function validTier(val: unknown): QualityTier {
+  return typeof val === 'string' && VALID_TIERS.has(val as QualityTier)
+    ? (val as QualityTier)
+    : 'standard';
+}
+
+function validOutcome(val: unknown): PipelineRun['status'] {
+  return typeof val === 'string' && VALID_OUTCOMES.has(val as PipelineRun['status'])
+    ? (val as PipelineRun['status'])
+    : 'passed';
+}
+
+function validReviewStatus(val: unknown): ReviewStatus {
+  return typeof val === 'string' && VALID_REVIEW_STATUSES.has(val as ReviewStatus)
+    ? (val as ReviewStatus)
+    : 'draft';
+}
+
+function buildSettingsFields(config: StudioConfig) {
+  const subreddits = (Array.isArray(config.subreddits) ? config.subreddits : [])
+    .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+    .slice(0, 20)
+    .map((s) => s.trim().slice(0, 60));
+
+  const scenario = VALID_SCENARIOS.has(config.revenueGoals?.projectionScenario)
+    ? config.revenueGoals.projectionScenario
+    : 'base';
+
+  return {
+    killSwitchActive: Boolean(config.killSwitchActive),
+    dailyPostCap: clampInt(config.dailyPostCap, 1, 20, 3),
+    cronJitterMinutes: clampInt(config.cronJitterMinutes, 0, 60, 18),
+    cronIntervalHours: clampInt(config.cronIntervalHours, 1, 48, 6),
+    subreddits,
+    voiceName: nonEmptyStr(config.voiceName, 80, 'en-US-ChristopherNeural'),
+    voiceRate: nonEmptyStr(config.voiceRate, 16, '+8%'),
+    defaultQualityTier: validTier(config.defaultQualityTier),
+    affiliates: {
+      amazonTag: safeStr(config.affiliates?.amazonTag, 80, 'zerorun-20'),
+      humblePartnerUrl: safeStr(config.affiliates?.humblePartnerUrl, 300),
+      beehiivNewsletterUrl: safeStr(config.affiliates?.beehiivNewsletterUrl, 300),
+      printfulStoreUrl: safeStr(config.affiliates?.printfulStoreUrl, 300),
+      startupWaitlistUrl: safeStr(config.affiliates?.startupWaitlistUrl, 300),
+    },
+    revenueGoals: {
+      monthlyGoalUsd: clampNum(config.revenueGoals?.monthlyGoalUsd, 0, 10000000, 1500),
+      projectionScenario: scenario,
+      avgViewsPerPost: clampNum(config.revenueGoals?.avgViewsPerPost, 100, 10000000, 4500),
+      blendedRpmUsd: clampNum(config.revenueGoals?.blendedRpmUsd, 0.01, 500, 2.4),
+      earningsByEngine: {
+        satireCommentary: clampNum(
+          config.revenueGoals?.earningsByEngine?.satireCommentary,
+          0,
+          10000000,
+          0
+        ),
+        vintageComic: clampNum(
+          config.revenueGoals?.earningsByEngine?.vintageComic,
+          0,
+          10000000,
+          0
+        ),
+        trendJacking: clampNum(
+          config.revenueGoals?.earningsByEngine?.trendJacking,
+          0,
+          10000000,
+          0
+        ),
+        seoDirectory: clampNum(
+          config.revenueGoals?.earningsByEngine?.seoDirectory,
+          0,
+          10000000,
+          0
+        ),
+      },
+    },
+    socialAutoPost: {
+      masterEnabled: Boolean(config.socialAutoPost?.masterEnabled),
+      youtubeShorts: Boolean(config.socialAutoPost?.youtubeShorts),
+      xTwitter: Boolean(config.socialAutoPost?.xTwitter),
+      threads: Boolean(config.socialAutoPost?.threads),
+      tiktok: Boolean(config.socialAutoPost?.tiktok),
+      beehiivNewsletter: Boolean(config.socialAutoPost?.beehiivNewsletter),
+    },
+    aiBudget: {
+      dailyCallLimit: clampInt(config.aiBudget?.dailyCallLimit, 1, 500, 40),
+      dailyTokenLimit: clampInt(config.aiBudget?.dailyTokenLimit, 5000, 5000000, 250000),
+      monthlyHardUsdCeiling: clampNum(config.aiBudget?.monthlyHardUsdCeiling, 0, 1000, 0),
+    },
+  };
+}
+
+function buildWinnerCreatePayload(uid: string, winner: WinnerEntry) {
+  return {
+    ownerId: uid,
+    engineId: validEngineId(winner.engineId),
+    hook: nonEmptyStr(winner.hook, 500, 'Winning Hook'),
+    scriptSnippet: safeStr(winner.scriptSnippet, 2500),
+    criticScore: clampInt(winner.criticScore, 1, 10, 8),
+    notes: safeStr(winner.notes, 300),
+    addedAt: nonEmptyStr(winner.addedAt, 40, new Date().toISOString()),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function sanitizeReviewLog(log: ReviewLogEntry[] | undefined): ReviewLogEntry[] {
+  if (!Array.isArray(log)) return [];
+  return log.slice(-30).map((entry) =>
+    stripUndefinedDeep({
+      timestamp: nonEmptyStr(entry.timestamp, 40, new Date().toISOString()),
+      action: entry.action,
+      ...(entry.fromStatus ? { fromStatus: validReviewStatus(entry.fromStatus) } : {}),
+      toStatus: validReviewStatus(entry.toStatus),
+      note: safeStr(entry.note, 300),
+    })
+  );
+}
+
+function sanitizeArtifact(engineId: EngineId, artifact: EngineArtifact): EngineArtifact {
+  const cleaned = stripUndefinedDeep(artifact) as unknown as Record<string, unknown>;
+  cleaned.kind = engineId;
+  // Ensure keys().size() <= 20 to honor hardened Firestore rule
+  const keys = Object.keys(cleaned);
+  if (keys.length > 20) {
+    const trimmed: Record<string, unknown> = { kind: engineId };
+    for (const k of keys) {
+      if (k === 'kind') continue;
+      if (Object.keys(trimmed).length >= 20) break;
+      trimmed[k] = cleaned[k];
+    }
+    return trimmed as unknown as EngineArtifact;
+  }
+  return cleaned as unknown as EngineArtifact;
+}
+
+function sanitizeAgentSteps(steps: PipelineRun['agentSteps']): PipelineRun['agentSteps'] {
+  if (!Array.isArray(steps)) return [];
+  return steps.slice(0, 12).map((step) =>
+    stripUndefinedDeep({
+      agentName: nonEmptyStr(step.agentName, 120, 'Agent'),
+      role: safeStr(step.role, 120),
+      model: safeStr(step.model, 80),
+      latencyMs: clampInt(step.latencyMs, 0, 600000, 0),
+      status: step.status,
+      summary: safeStr(step.summary, 400),
+      outputPayload: step.outputPayload ?? null,
+    })
+  );
+}
+
+function buildRunCreatePayload(uid: string, run: PipelineRun) {
+  const engineId = validEngineId(run.engineId);
+  const payload: Record<string, unknown> = {
+    ownerId: uid,
+    engineId,
+    topicTitle: nonEmptyStr(run.topicTitle, 250, 'Untitled Topic'),
+    sourceCommunity: nonEmptyStr(run.sourceCommunity, 120, 'studio'),
+    topicHash: sanitizeId(run.topicHash || run.id, 64),
+    status: validOutcome(run.status),
+    finalScore: clampInt(run.finalScore, 0, 10, 8),
+    totalLatencyMs: clampInt(run.totalLatencyMs, 0, 600000, 0),
+    qualityTier: validTier(run.qualityTier),
+    estimatedCostUsd: clampNum(run.estimatedCostUsd, 0, 100, 0),
+    reviewStatus: validReviewStatus(run.reviewStatus),
+    revision: clampInt(run.revision, 1, 500, 1),
+    editedByHuman: Boolean(run.editedByHuman),
+    reviewLog: sanitizeReviewLog(run.reviewLog),
+    agentSteps: sanitizeAgentSteps(run.agentSteps),
+    artifact: sanitizeArtifact(engineId, run.artifact),
+    runCreatedAt: nonEmptyStr(run.createdAt, 40, new Date().toISOString()),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (typeof run.syntheticVoiceLabel === 'string' && run.syntheticVoiceLabel.trim().length > 0) {
+    payload.syntheticVoiceLabel = run.syntheticVoiceLabel.trim().slice(0, 160);
+  }
+  return payload;
+}
+
+function buildHistoryCreatePayload(uid: string, entry: HistoryEntry, topicHash: string) {
+  return {
+    ownerId: uid,
+    topicHash,
+    title: nonEmptyStr(entry.title, 250, 'Untitled Topic'),
+    engineId: validEngineId(entry.engineId),
+    status: validOutcome(entry.status),
+    loggedAt: nonEmptyStr(entry.loggedAt, 40, new Date().toISOString()),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function buildAiUsageCreatePayload(uid: string, entry: AiUsageEntry) {
+  const op =
+    entry.operation === 'engine-pipeline' ||
+    entry.operation === 'workflow-run' ||
+    entry.operation === 'search-ideas'
+      ? entry.operation
+      : 'engine-pipeline';
+  const payload: Record<string, unknown> = {
+    ownerId: uid,
+    operation: op,
+    model: nonEmptyStr(entry.model, 80, 'gemini'),
+    qualityTier: validTier(entry.qualityTier),
+    inputTokens: clampInt(entry.inputTokens, 0, 10000000, 0),
+    outputTokens: clampInt(entry.outputTokens, 0, 10000000, 0),
+    totalTokens: clampInt(entry.totalTokens, 0, 20000000, 0),
+    latencyMs: clampInt(entry.latencyMs, 0, 600000, 0),
+    actualCostUsd: clampNum(entry.actualCostUsd, 0, 100, 0),
+    estimatedPaidEquivalentUsd: clampNum(entry.estimatedPaidEquivalentUsd, 0, 100, 0),
+    status: entry.status === 'error' ? 'error' : 'ok',
+    loggedAt: nonEmptyStr(entry.timestamp, 40, new Date().toISOString()),
+    createdAt: serverTimestamp(),
+  };
+  if (entry.engineId && VALID_ENGINE_IDS.has(entry.engineId)) {
+    payload.engineId = entry.engineId;
+  }
+  if (typeof entry.errorMessage === 'string' && entry.errorMessage.trim().length > 0) {
+    payload.errorMessage = entry.errorMessage.trim().slice(0, 200);
+  }
+  return payload;
+}
+
+function buildRoadmapCreatePayload(uid: string, item: RoadmapItem) {
+  return {
+    ownerId: uid,
+    phase: nonEmptyStr(item.phase, 80, 'Phase 1 · Core $0 Engines'),
+    title: nonEmptyStr(item.title, 200, 'Milestone'),
+    detail: safeStr(item.detail, 600),
+    railOrStack: safeStr(item.railOrStack, 160),
+    status: VALID_ROADMAP_STATUSES.has(item.status) ? item.status : 'planned',
+    isCustom: Boolean(item.isCustom),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+/**
+ * Ensures /users/{uid} exists before any subcollection write (required by hasValidParentWorkspace).
+ */
+export async function ensureUserWorkspace(user: User): Promise<void> {
+  const uid = user.uid;
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+  const displayName = nonEmptyStr(
+    user.displayName || user.email?.split('@')[0] || 'Creator',
+    120,
+    'Creator'
+  );
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: uid,
+        displayName,
+        role: 'creator',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existingName = snap.data().displayName;
+      if (existingName !== displayName) {
+        await updateDoc(ref, {
+          displayName,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Loads the user's cloud studio state using bounded, owner-filtered one-time queries.
+ * On first login (no settings/main doc yet), seeds the cloud workspace once from fallbackState.
+ */
+export async function loadCloudStudioState(
+  uid: string,
+  fallbackState: StudioState
+): Promise<{ state: StudioState; seededCloud: boolean }> {
+  const settingsPath = `users/${uid}/settings/main`;
+  const settingsRef = doc(db, 'users', uid, 'settings', 'main');
+
+  let settingsSnap;
+  try {
+    settingsSnap = await getDoc(settingsRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, settingsPath);
+  }
+
+  if (!settingsSnap.exists()) {
+    // One-time cloud workspace bootstrap from current studio state
+    try {
+      const batch = writeBatch(db);
+      batch.set(settingsRef, {
+        ownerId: uid,
+        ...buildSettingsFields(fallbackState.config),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      // Seed up to 15 roadmap items, 10 winners, 10 recent runs, 20 history, 25 usage entries
+      for (const item of (fallbackState.config.roadmapItems ?? []).slice(0, 15)) {
+        const itemId = sanitizeId(item.id);
+        batch.set(
+          doc(db, 'users', uid, 'roadmapItems', itemId),
+          buildRoadmapCreatePayload(uid, item)
+        );
+      }
+      for (const winner of (fallbackState.winners ?? []).slice(0, 10)) {
+        const wId = sanitizeId(winner.id);
+        batch.set(
+          doc(db, 'users', uid, 'winners', wId),
+          buildWinnerCreatePayload(uid, winner)
+        );
+      }
+      for (const run of (fallbackState.runs ?? []).slice(0, 10)) {
+        const rId = sanitizeId(run.id);
+        batch.set(doc(db, 'users', uid, 'runs', rId), buildRunCreatePayload(uid, run));
+      }
+      for (const h of (fallbackState.history ?? []).slice(0, 20)) {
+        const hId = sanitizeId(h.topicHash, 64);
+        batch.set(doc(db, 'users', uid, 'history', hId), buildHistoryCreatePayload(uid, h, hId));
+      }
+      for (const u of (fallbackState.aiUsageLog ?? []).slice(0, 25)) {
+        const uId = sanitizeId(u.id);
+        batch.set(doc(db, 'users', uid, 'aiUsage', uId), buildAiUsageCreatePayload(uid, u));
+      }
+
+      await batch.commit();
+      return { state: fallbackState, seededCloud: true };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, settingsPath);
+    }
+  }
+
+  // Fetch subcollections in parallel with strict ownerId filters & bounded limits
+  const winnersPath = `users/${uid}/winners`;
+  const runsPath = `users/${uid}/runs`;
+  const historyPath = `users/${uid}/history`;
+  const aiUsagePath = `users/${uid}/aiUsage`;
+  const roadmapPath = `users/${uid}/roadmapItems`;
+
+  const [winnersSnap, runsSnap, historySnap, aiUsageSnap, roadmapSnap] = await Promise.all([
+    getDocs(
+      query(collection(db, 'users', uid, 'winners'), where('ownerId', '==', uid), limit(50))
+    ).catch((err) => handleFirestoreError(err, OperationType.LIST, winnersPath)),
+    getDocs(
+      query(collection(db, 'users', uid, 'runs'), where('ownerId', '==', uid), limit(50))
+    ).catch((err) => handleFirestoreError(err, OperationType.LIST, runsPath)),
+    getDocs(
+      query(collection(db, 'users', uid, 'history'), where('ownerId', '==', uid), limit(100))
+    ).catch((err) => handleFirestoreError(err, OperationType.LIST, historyPath)),
+    getDocs(
+      query(collection(db, 'users', uid, 'aiUsage'), where('ownerId', '==', uid), limit(100))
+    ).catch((err) => handleFirestoreError(err, OperationType.LIST, aiUsagePath)),
+    getDocs(
+      query(collection(db, 'users', uid, 'roadmapItems'), where('ownerId', '==', uid), limit(50))
+    ).catch((err) => handleFirestoreError(err, OperationType.LIST, roadmapPath)),
+  ]);
+
+  const s = settingsSnap.data();
+
+  const roadmapItems: RoadmapItem[] = roadmapSnap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      phase: data.phase as RoadmapItem['phase'],
+      title: String(data.title ?? ''),
+      detail: String(data.detail ?? ''),
+      railOrStack: String(data.railOrStack ?? ''),
+      status: (data.status as RoadmapItem['status']) ?? 'planned',
+      isCustom: Boolean(data.isCustom),
+    };
+  });
+
+  const winners: WinnerEntry[] = winnersSnap.docs
+    .map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        engineId: validEngineId(data.engineId),
+        hook: String(data.hook ?? ''),
+        scriptSnippet: String(data.scriptSnippet ?? ''),
+        criticScore: Number(data.criticScore ?? 8),
+        notes: String(data.notes ?? ''),
+        addedAt: String(data.addedAt ?? ''),
+      };
+    })
+    .sort((a, b) => b.addedAt.localeCompare(a.addedAt));
+
+  const runs: PipelineRun[] = runsSnap.docs
+    .map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        engineId: validEngineId(data.engineId),
+        topicTitle: String(data.topicTitle ?? ''),
+        sourceCommunity: String(data.sourceCommunity ?? ''),
+        topicHash: String(data.topicHash ?? d.id),
+        status: validOutcome(data.status),
+        finalScore: Number(data.finalScore ?? 0),
+        totalLatencyMs: Number(data.totalLatencyMs ?? 0),
+        qualityTier: validTier(data.qualityTier),
+        estimatedCostUsd: Number(data.estimatedCostUsd ?? 0),
+        reviewStatus: validReviewStatus(data.reviewStatus),
+        revision: Number(data.revision ?? 1),
+        editedByHuman: Boolean(data.editedByHuman),
+        ...(typeof data.syntheticVoiceLabel === 'string'
+          ? { syntheticVoiceLabel: data.syntheticVoiceLabel }
+          : {}),
+        reviewLog: Array.isArray(data.reviewLog) ? (data.reviewLog as ReviewLogEntry[]) : [],
+        agentSteps: Array.isArray(data.agentSteps)
+          ? (data.agentSteps as PipelineRun['agentSteps'])
+          : [],
+        artifact: data.artifact as EngineArtifact,
+        createdAt: String(data.runCreatedAt ?? ''),
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const history: HistoryEntry[] = historySnap.docs
+    .map((d) => {
+      const data = d.data();
+      return {
+        topicHash: String(data.topicHash ?? d.id),
+        title: String(data.title ?? ''),
+        engineId: validEngineId(data.engineId),
+        status: validOutcome(data.status),
+        loggedAt: String(data.loggedAt ?? ''),
+      };
+    })
+    .sort((a, b) => b.loggedAt.localeCompare(a.loggedAt));
+
+  const aiUsageLog: AiUsageEntry[] = aiUsageSnap.docs
+    .map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        timestamp: String(data.loggedAt ?? ''),
+        operation: data.operation as AiUsageEntry['operation'],
+        ...(data.engineId ? { engineId: validEngineId(data.engineId) } : {}),
+        model: String(data.model ?? ''),
+        qualityTier: validTier(data.qualityTier),
+        inputTokens: Number(data.inputTokens ?? 0),
+        outputTokens: Number(data.outputTokens ?? 0),
+        totalTokens: Number(data.totalTokens ?? 0),
+        latencyMs: Number(data.latencyMs ?? 0),
+        actualCostUsd: Number(data.actualCostUsd ?? 0),
+        estimatedPaidEquivalentUsd: Number(data.estimatedPaidEquivalentUsd ?? 0),
+        status: (data.status === 'error' ? 'error' : 'ok') as AiUsageEntry['status'],
+        ...(typeof data.errorMessage === 'string' ? { errorMessage: data.errorMessage } : {}),
+      };
+    })
+    .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+
+  const mergedConfig: StudioConfig = {
+    killSwitchActive: Boolean(s.killSwitchActive),
+    dailyPostCap: Number(s.dailyPostCap ?? 3),
+    cronJitterMinutes: Number(s.cronJitterMinutes ?? 18),
+    cronIntervalHours: Number(s.cronIntervalHours ?? 6),
+    subreddits: Array.isArray(s.subreddits) ? (s.subreddits as string[]) : fallbackState.config.subreddits,
+    voiceName: String(s.voiceName ?? fallbackState.config.voiceName),
+    voiceRate: String(s.voiceRate ?? fallbackState.config.voiceRate),
+    defaultQualityTier: validTier(s.defaultQualityTier),
+    affiliates: (s.affiliates as StudioConfig['affiliates']) ?? fallbackState.config.affiliates,
+    revenueGoals:
+      (s.revenueGoals as StudioConfig['revenueGoals']) ?? fallbackState.config.revenueGoals,
+    socialAutoPost:
+      (s.socialAutoPost as StudioConfig['socialAutoPost']) ?? fallbackState.config.socialAutoPost,
+    aiBudget: (s.aiBudget as StudioConfig['aiBudget']) ?? fallbackState.config.aiBudget,
+    roadmapItems: roadmapItems.length > 0 ? roadmapItems : fallbackState.config.roadmapItems,
+  };
+
+  return {
+    state: {
+      config: mergedConfig,
+      winners,
+      history,
+      runs,
+      // Social API/CMS credentials remain server-side only (never in Firestore)
+      socialGates: fallbackState.socialGates ?? [],
+      aiUsageLog,
+    },
+    seededCloud: false,
+  };
+}
+
+export async function syncConfigToCloud(
+  uid: string,
+  prevConfig: StudioConfig,
+  nextConfig: StudioConfig
+): Promise<void> {
+  const settingsPath = `users/${uid}/settings/main`;
+  const settingsRef = doc(db, 'users', uid, 'settings', 'main');
+  const fields = buildSettingsFields(nextConfig);
+
+  try {
+    const snap = await getDoc(settingsRef);
+    if (snap.exists()) {
+      await updateDoc(settingsRef, {
+        ...fields,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(settingsRef, {
+        ownerId: uid,
+        ...fields,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, settingsPath);
+  }
+
+  // Diff roadmapItems only when they actually changed
+  const prevItems = new Map((prevConfig.roadmapItems ?? []).map((i) => [sanitizeId(i.id), i]));
+  const nextItems = new Map((nextConfig.roadmapItems ?? []).map((i) => [sanitizeId(i.id), i]));
+
+  const promises: Array<Promise<void>> = [];
+
+  for (const [id, item] of nextItems.entries()) {
+    const prior = prevItems.get(id);
+    if (!prior) {
+      const ref = doc(db, 'users', uid, 'roadmapItems', id);
+      promises.push(
+        setDoc(ref, buildRoadmapCreatePayload(uid, item)).catch((err) =>
+          handleFirestoreError(err, OperationType.CREATE, `users/${uid}/roadmapItems/${id}`)
+        )
+      );
+    } else if (
+      prior.phase !== item.phase ||
+      prior.title !== item.title ||
+      prior.detail !== item.detail ||
+      prior.railOrStack !== item.railOrStack ||
+      prior.status !== item.status
+    ) {
+      const ref = doc(db, 'users', uid, 'roadmapItems', id);
+      promises.push(
+        getDoc(ref)
+          .then((s) =>
+            s.exists()
+              ? updateDoc(ref, {
+                  phase: nonEmptyStr(item.phase, 80, 'Phase 1 · Core $0 Engines'),
+                  title: nonEmptyStr(item.title, 200, 'Milestone'),
+                  detail: safeStr(item.detail, 600),
+                  railOrStack: safeStr(item.railOrStack, 160),
+                  status: VALID_ROADMAP_STATUSES.has(item.status) ? item.status : 'planned',
+                  updatedAt: serverTimestamp(),
+                })
+              : setDoc(ref, buildRoadmapCreatePayload(uid, item))
+          )
+          .catch((err) =>
+            handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/roadmapItems/${id}`)
+          )
+      );
+    }
+  }
+
+  for (const id of prevItems.keys()) {
+    if (!nextItems.has(id)) {
+      const ref = doc(db, 'users', uid, 'roadmapItems', id);
+      promises.push(
+        deleteDoc(ref).catch((err) =>
+          handleFirestoreError(err, OperationType.DELETE, `users/${uid}/roadmapItems/${id}`)
+        )
+      );
+    }
+  }
+
+  if (promises.length > 0) {
+    await Promise.all(promises);
+  }
+}
+
+export async function syncWinnerAddToCloud(uid: string, winner: WinnerEntry): Promise<void> {
+  const id = sanitizeId(winner.id);
+  const path = `users/${uid}/winners/${id}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'winners', id), buildWinnerCreatePayload(uid, winner));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function syncWinnerDeleteFromCloud(uid: string, winnerId: string): Promise<void> {
+  const id = sanitizeId(winnerId);
+  const path = `users/${uid}/winners/${id}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'winners', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function syncRunToCloud(
+  uid: string,
+  run: PipelineRun,
+  prevRun?: PipelineRun
+): Promise<void> {
+  const id = sanitizeId(run.id);
+  const path = `users/${uid}/runs/${id}`;
+  const ref = doc(db, 'users', uid, 'runs', id);
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, buildRunCreatePayload(uid, run));
+      return;
+    }
+
+    const existing = snap.data();
+    const existingRevision = Number(existing.revision ?? 1);
+    const nextRevision = clampInt(run.revision, 1, 500, existingRevision);
+
+    // Check if this is a human copy revision (Action 2 in firestore.rules)
+    const contentChanged =
+      nextRevision > existingRevision ||
+      (prevRun &&
+        (prevRun.topicTitle !== run.topicTitle ||
+          JSON.stringify(prevRun.artifact) !== JSON.stringify(run.artifact)));
+
+    if (contentChanged) {
+      const existingStatus = validReviewStatus(existing.reviewStatus);
+      const enforcedReviewStatus: ReviewStatus =
+        existingStatus === 'approved' || existingStatus === 'locked'
+          ? 'needs_review'
+          : validReviewStatus(run.reviewStatus);
+
+      await updateDoc(ref, {
+        topicTitle: nonEmptyStr(run.topicTitle, 250, 'Untitled Topic'),
+        artifact: sanitizeArtifact(validEngineId(existing.engineId), run.artifact),
+        revision: existingRevision + 1,
+        editedByHuman: true,
+        reviewStatus: enforcedReviewStatus,
+        reviewLog: sanitizeReviewLog(run.reviewLog),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    // Otherwise check if reviewStatus / reviewLog changed (Action 1 in firestore.rules)
+    const nextStatus = validReviewStatus(run.reviewStatus);
+    if (
+      existing.reviewStatus !== nextStatus ||
+      (existing.reviewLog?.length ?? 0) !== (run.reviewLog?.length ?? 0)
+    ) {
+      await updateDoc(ref, {
+        reviewStatus: nextStatus,
+        reviewLog: sanitizeReviewLog(run.reviewLog),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncHistoryUpsertToCloud(uid: string, entry: HistoryEntry): Promise<void> {
+  const id = sanitizeId(entry.topicHash, 64);
+  const path = `users/${uid}/history/${id}`;
+  const ref = doc(db, 'users', uid, 'history', id);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        title: nonEmptyStr(entry.title, 250, 'Untitled Topic'),
+        engineId: validEngineId(entry.engineId),
+        status: validOutcome(entry.status),
+        loggedAt: nonEmptyStr(entry.loggedAt, 40, new Date().toISOString()),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, buildHistoryCreatePayload(uid, entry, id));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncHistoryDeleteFromCloud(uid: string, topicHash: string): Promise<void> {
+  const id = sanitizeId(topicHash, 64);
+  const path = `users/${uid}/history/${id}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'history', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function syncHistoryClearFromCloud(
+  uid: string,
+  entries: HistoryEntry[]
+): Promise<void> {
+  if (entries.length === 0) return;
+  const path = `users/${uid}/history`;
+  try {
+    const batch = writeBatch(db);
+    for (const entry of entries.slice(0, 100)) {
+      batch.delete(doc(db, 'users', uid, 'history', sanitizeId(entry.topicHash, 64)));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function syncNewAiUsageToCloud(
+  uid: string,
+  prevUsage: AiUsageEntry[],
+  nextUsage: AiUsageEntry[]
+): Promise<void> {
+  const prevIds = new Set(prevUsage.map((u) => sanitizeId(u.id)));
+  const added = nextUsage.filter((u) => !prevIds.has(sanitizeId(u.id)));
+  if (added.length === 0) return;
+
+  const path = `users/${uid}/aiUsage`;
+  try {
+    const batch = writeBatch(db);
+    for (const entry of added.slice(0, 25)) {
+      const id = sanitizeId(entry.id);
+      batch.set(doc(db, 'users', uid, 'aiUsage', id), buildAiUsageCreatePayload(uid, entry));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function syncAiUsageClearFromCloud(
+  uid: string,
+  entries: AiUsageEntry[]
+): Promise<void> {
+  if (entries.length === 0) return;
+  const path = `users/${uid}/aiUsage`;
+  try {
+    const batch = writeBatch(db);
+    for (const entry of entries.slice(0, 100)) {
+      batch.delete(doc(db, 'users', uid, 'aiUsage', sanitizeId(entry.id)));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Diffs previous vs next StudioState (used when child panels like RunReviewGateCard or
+ * WorkflowRunnerCard emit a full updated state) and persists ONLY changed docs to Firestore.
+ */
+export async function syncStateDeltaToCloud(
+  uid: string,
+  prev: StudioState,
+  next: StudioState
+): Promise<void> {
+  const tasks: Array<Promise<void>> = [];
+
+  // 1. Runs: detect newly created runs or runs with reviewStatus / revision changes
+  const prevRuns = new Map(prev.runs.map((r) => [r.id, r]));
+  for (const run of next.runs) {
+    const prior = prevRuns.get(run.id);
+    if (
+      !prior ||
+      prior.reviewStatus !== run.reviewStatus ||
+      prior.revision !== run.revision ||
+      (prior.reviewLog?.length ?? 0) !== (run.reviewLog?.length ?? 0) ||
+      prior.topicTitle !== run.topicTitle
+    ) {
+      tasks.push(syncRunToCloud(uid, run, prior));
+    }
+  }
+
+  // 2. History: detect newly added/updated hashes
+  const prevHistory = new Map(prev.history.map((h) => [h.topicHash, h]));
+  for (const h of next.history) {
+    const prior = prevHistory.get(h.topicHash);
+    if (!prior || prior.loggedAt !== h.loggedAt || prior.status !== h.status) {
+      tasks.push(syncHistoryUpsertToCloud(uid, h));
+    }
+  }
+
+  // 3. AI usage entries: append-only diff
+  tasks.push(syncNewAiUsageToCloud(uid, prev.aiUsageLog ?? [], next.aiUsageLog ?? []));
+
+  // 4. Config diff (e.g. if a social gate disconnect flipped socialAutoPost.masterEnabled)
+  if (JSON.stringify(prev.config) !== JSON.stringify(next.config)) {
+    tasks.push(syncConfigToCloud(uid, prev.config, next.config));
+  }
+
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+  }
+}

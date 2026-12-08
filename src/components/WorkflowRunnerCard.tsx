@@ -16,6 +16,11 @@ import type {
   StudioState,
 } from '../types.ts';
 import { runAutomatedWorkflowStreamApi } from '../lib/api.ts';
+import {
+  countReferenceSignals,
+  loadSavedReferenceChain,
+} from '../lib/referenceChainStore.ts';
+import { AgentAvatar } from './AgentAvatar.tsx';
 
 interface WorkflowRunnerCardProps {
   config: StudioConfig;
@@ -79,6 +84,10 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
   const [detailLabel, setDetailLabel] = useState('');
   const [lastRun, setLastRun] = useState<PipelineRun | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [useReferenceChain, setUseReferenceChain] = useState(true);
+
+  const savedReference = loadSavedReferenceChain();
+  const savedRefSignalCount = countReferenceSignals(savedReference);
 
   const selectedMeta =
     QUALITY_TIERS.find((t) => t.id === qualityTier) ?? QUALITY_TIERS[1];
@@ -107,11 +116,15 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
     setDetailLabel(`Initializing ${selectedMeta.label} (${selectedMeta.costLabel})...`);
 
     try {
+      const latestRef = loadSavedReferenceChain();
+      const activeRef =
+        useReferenceChain && countReferenceSignals(latestRef) > 0 ? latestRef : undefined;
       const result = await runAutomatedWorkflowStreamApi(
         {
           engineId,
           qualityTier,
           bypassDailyCap: true,
+          referenceInput: activeRef,
         },
         (ev) => {
           if (typeof ev.progress === 'number') setProgress(ev.progress);
@@ -209,9 +222,26 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-        <span className="font-mono tabular-nums">
-          Selected Tier Cost: <span className="text-emerald-400 font-semibold">{selectedMeta.costLabel}</span>
-        </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-mono tabular-nums">
+            Selected Tier Cost: <span className="text-emerald-400 font-semibold">{selectedMeta.costLabel}</span>
+          </span>
+          {savedRefSignalCount > 0 && (
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-emerald-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useReferenceChain}
+                onChange={(e) => setUseReferenceChain(e.target.checked)}
+                className="rounded border-slate-700 bg-[#0A0E17] text-emerald-500 focus:ring-emerald-500"
+              />
+              <AgentAvatar agentId="reference-curator" size="xs" />
+              <span>
+                Nova Reference Chain ({savedRefSignalCount} signal
+                {savedRefSignalCount === 1 ? '' : 's'})
+              </span>
+            </label>
+          )}
+        </div>
         <div className="flex items-center gap-2 font-mono">
           <span>
             Social Auto-Post:{' '}
@@ -259,8 +289,13 @@ export const WorkflowRunnerCard: React.FC<WorkflowRunnerCardProps> = ({
               <span className="inline-flex items-center gap-1.5 text-emerald-400 font-medium">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 <span>
-                  Finished "{lastRun.topicTitle.slice(0, 56)}" · Critic {lastRun.finalScore}/10 ·{' '}
-                  {(lastRun.totalLatencyMs / 1000).toFixed(1)}s · $0.00
+                  Finished "{lastRun.topicTitle.slice(0, 48)}" · Critic {lastRun.finalScore}/10
+                  {lastRun.artifact.creativeDirection
+                    ? ` · Director ${lastRun.artifact.creativeDirection.directorScore}/10 (${
+                        lastRun.reviewStatus === 'approved' ? 'Auto-Approved' : 'Held for Review'
+                      })`
+                    : ''}{' '}
+                  · {(lastRun.totalLatencyMs / 1000).toFixed(1)}s
                 </span>
               </span>
               <button

@@ -1,0 +1,676 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Phase 3: Hardened Global Primitives
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function hasValidParentWorkspace(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidEngineId(val) {
+      return val in ['satire-commentary', 'vintage-comic', 'trend-jacking', 'seo-directory'];
+    }
+
+    function isValidQualityTier(val) {
+      return val in ['draft', 'standard', 'cinema'];
+    }
+
+    function isValidRunOutcome(val) {
+      return val in ['passed', 'rewritten', 'aborted'];
+    }
+
+    function isValidReviewStatus(val) {
+      return val in ['draft', 'needs_review', 'approved', 'locked'];
+    }
+
+    // =========================================================================
+    // Pillar 2: Standalone Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role is string && data.role == 'creator' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAffiliatesMap(aff) {
+      return aff is map &&
+        aff.keys().hasAll([
+          'amazonTag',
+          'humblePartnerUrl',
+          'beehiivNewsletterUrl',
+          'printfulStoreUrl',
+          'startupWaitlistUrl'
+        ]) &&
+        aff.keys().hasOnly([
+          'amazonTag',
+          'humblePartnerUrl',
+          'beehiivNewsletterUrl',
+          'printfulStoreUrl',
+          'startupWaitlistUrl'
+        ]) &&
+        aff.amazonTag is string && aff.amazonTag.size() <= 80 &&
+        aff.humblePartnerUrl is string && aff.humblePartnerUrl.size() <= 300 &&
+        aff.beehiivNewsletterUrl is string && aff.beehiivNewsletterUrl.size() <= 300 &&
+        aff.printfulStoreUrl is string && aff.printfulStoreUrl.size() <= 300 &&
+        aff.startupWaitlistUrl is string && aff.startupWaitlistUrl.size() <= 300;
+    }
+
+    function isValidRevenueGoalsMap(rg) {
+      return rg is map &&
+        rg.keys().hasAll([
+          'monthlyGoalUsd',
+          'earningsByEngine',
+          'projectionScenario',
+          'avgViewsPerPost',
+          'blendedRpmUsd'
+        ]) &&
+        rg.keys().hasOnly([
+          'monthlyGoalUsd',
+          'earningsByEngine',
+          'projectionScenario',
+          'avgViewsPerPost',
+          'blendedRpmUsd'
+        ]) &&
+        rg.monthlyGoalUsd is number && rg.monthlyGoalUsd >= 0 && rg.monthlyGoalUsd <= 10000000 &&
+        rg.projectionScenario is string && rg.projectionScenario in ['conservative', 'base', 'breakout'] &&
+        rg.avgViewsPerPost is number && rg.avgViewsPerPost >= 100 && rg.avgViewsPerPost <= 10000000 &&
+        rg.blendedRpmUsd is number && rg.blendedRpmUsd >= 0.01 && rg.blendedRpmUsd <= 500 &&
+        rg.earningsByEngine is map &&
+        rg.earningsByEngine.keys().hasAll([
+          'satireCommentary',
+          'vintageComic',
+          'trendJacking',
+          'seoDirectory'
+        ]) &&
+        rg.earningsByEngine.keys().hasOnly([
+          'satireCommentary',
+          'vintageComic',
+          'trendJacking',
+          'seoDirectory'
+        ]) &&
+        rg.earningsByEngine.satireCommentary is number && rg.earningsByEngine.satireCommentary >= 0 &&
+        rg.earningsByEngine.vintageComic is number && rg.earningsByEngine.vintageComic >= 0 &&
+        rg.earningsByEngine.trendJacking is number && rg.earningsByEngine.trendJacking >= 0 &&
+        rg.earningsByEngine.seoDirectory is number && rg.earningsByEngine.seoDirectory >= 0;
+    }
+
+    function isValidSocialAutoPostMap(sp) {
+      return sp is map &&
+        sp.keys().hasAll([
+          'masterEnabled',
+          'youtubeShorts',
+          'xTwitter',
+          'threads',
+          'tiktok',
+          'beehiivNewsletter'
+        ]) &&
+        sp.keys().hasOnly([
+          'masterEnabled',
+          'youtubeShorts',
+          'xTwitter',
+          'threads',
+          'tiktok',
+          'beehiivNewsletter'
+        ]) &&
+        sp.masterEnabled is bool &&
+        sp.youtubeShorts is bool &&
+        sp.xTwitter is bool &&
+        sp.threads is bool &&
+        sp.tiktok is bool &&
+        sp.beehiivNewsletter is bool;
+    }
+
+    function isValidAiBudgetMap(b) {
+      return b is map &&
+        b.keys().hasAll(['dailyCallLimit', 'dailyTokenLimit', 'monthlyHardUsdCeiling']) &&
+        b.keys().hasOnly(['dailyCallLimit', 'dailyTokenLimit', 'monthlyHardUsdCeiling']) &&
+        b.dailyCallLimit is int && b.dailyCallLimit >= 1 && b.dailyCallLimit <= 500 &&
+        b.dailyTokenLimit is int && b.dailyTokenLimit >= 5000 && b.dailyTokenLimit <= 5000000 &&
+        b.monthlyHardUsdCeiling is number && b.monthlyHardUsdCeiling >= 0 && b.monthlyHardUsdCeiling <= 1000;
+    }
+
+    function isValidStudioSettings(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'killSwitchActive',
+          'dailyPostCap',
+          'cronJitterMinutes',
+          'cronIntervalHours',
+          'subreddits',
+          'voiceName',
+          'voiceRate',
+          'defaultQualityTier',
+          'affiliates',
+          'revenueGoals',
+          'socialAutoPost',
+          'aiBudget',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'killSwitchActive',
+          'dailyPostCap',
+          'cronJitterMinutes',
+          'cronIntervalHours',
+          'subreddits',
+          'voiceName',
+          'voiceRate',
+          'defaultQualityTier',
+          'affiliates',
+          'revenueGoals',
+          'socialAutoPost',
+          'aiBudget',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.killSwitchActive is bool &&
+        data.dailyPostCap is int && data.dailyPostCap >= 1 && data.dailyPostCap <= 20 &&
+        data.cronJitterMinutes is int && data.cronJitterMinutes >= 0 && data.cronJitterMinutes <= 60 &&
+        data.cronIntervalHours is int && data.cronIntervalHours >= 1 && data.cronIntervalHours <= 48 &&
+        data.subreddits is list && data.subreddits.size() <= 20 &&
+        (data.subreddits.size() == 0 || (data.subreddits[0] is string && data.subreddits[0].size() <= 60)) &&
+        data.voiceName is string && data.voiceName.size() >= 1 && data.voiceName.size() <= 80 &&
+        data.voiceRate is string && data.voiceRate.size() >= 1 && data.voiceRate.size() <= 16 &&
+        data.defaultQualityTier is string && isValidQualityTier(data.defaultQualityTier) &&
+        isValidAffiliatesMap(data.affiliates) &&
+        isValidRevenueGoalsMap(data.revenueGoals) &&
+        isValidSocialAutoPostMap(data.socialAutoPost) &&
+        isValidAiBudgetMap(data.aiBudget) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWinnerEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'engineId',
+          'hook',
+          'scriptSnippet',
+          'criticScore',
+          'notes',
+          'addedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'engineId',
+          'hook',
+          'scriptSnippet',
+          'criticScore',
+          'notes',
+          'addedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.engineId is string && isValidEngineId(data.engineId) &&
+        data.hook is string && data.hook.size() >= 1 && data.hook.size() <= 500 &&
+        data.scriptSnippet is string && data.scriptSnippet.size() <= 2500 &&
+        data.criticScore is int && data.criticScore >= 1 && data.criticScore <= 10 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        data.addedAt is string && data.addedAt.size() >= 1 && data.addedAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPipelineRun(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'engineId',
+          'topicTitle',
+          'sourceCommunity',
+          'topicHash',
+          'status',
+          'finalScore',
+          'totalLatencyMs',
+          'qualityTier',
+          'estimatedCostUsd',
+          'reviewStatus',
+          'revision',
+          'editedByHuman',
+          'reviewLog',
+          'agentSteps',
+          'artifact',
+          'runCreatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'engineId',
+          'topicTitle',
+          'sourceCommunity',
+          'topicHash',
+          'status',
+          'finalScore',
+          'totalLatencyMs',
+          'qualityTier',
+          'estimatedCostUsd',
+          'reviewStatus',
+          'revision',
+          'editedByHuman',
+          'syntheticVoiceLabel',
+          'reviewLog',
+          'agentSteps',
+          'artifact',
+          'runCreatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.engineId is string && isValidEngineId(data.engineId) &&
+        data.topicTitle is string && data.topicTitle.size() >= 1 && data.topicTitle.size() <= 250 &&
+        data.sourceCommunity is string && data.sourceCommunity.size() >= 1 && data.sourceCommunity.size() <= 120 &&
+        isValidId(data.topicHash) && data.topicHash.size() <= 64 &&
+        data.status is string && isValidRunOutcome(data.status) &&
+        data.finalScore is int && data.finalScore >= 0 && data.finalScore <= 10 &&
+        data.totalLatencyMs is int && data.totalLatencyMs >= 0 && data.totalLatencyMs <= 600000 &&
+        data.qualityTier is string && isValidQualityTier(data.qualityTier) &&
+        data.estimatedCostUsd is number && data.estimatedCostUsd >= 0 && data.estimatedCostUsd <= 100 &&
+        data.reviewStatus is string && isValidReviewStatus(data.reviewStatus) &&
+        data.revision is int && data.revision >= 1 && data.revision <= 500 &&
+        data.editedByHuman is bool &&
+        (!('syntheticVoiceLabel' in data) || (data.syntheticVoiceLabel is string && data.syntheticVoiceLabel.size() <= 160)) &&
+        data.reviewLog is list && data.reviewLog.size() <= 30 &&
+        (data.reviewLog.size() == 0 || data.reviewLog[0] is map) &&
+        data.agentSteps is list && data.agentSteps.size() <= 12 &&
+        (data.agentSteps.size() == 0 || data.agentSteps[0] is map) &&
+        data.artifact is map &&
+        data.artifact.keys().size() <= 20 &&
+        'kind' in data.artifact &&
+        data.artifact.kind is string &&
+        isValidEngineId(data.artifact.kind) &&
+        data.artifact.kind == data.engineId &&
+        data.runCreatedAt is string && data.runCreatedAt.size() >= 1 && data.runCreatedAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryEntry(data, userId, topicHash) {
+      return data.keys().hasAll([
+          'ownerId',
+          'topicHash',
+          'title',
+          'engineId',
+          'status',
+          'loggedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'topicHash',
+          'title',
+          'engineId',
+          'status',
+          'loggedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.topicHash) && data.topicHash.size() <= 64 && data.topicHash == topicHash &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 250 &&
+        data.engineId is string && isValidEngineId(data.engineId) &&
+        data.status is string && isValidRunOutcome(data.status) &&
+        data.loggedAt is string && data.loggedAt.size() >= 1 && data.loggedAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAiUsageEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'operation',
+          'model',
+          'qualityTier',
+          'inputTokens',
+          'outputTokens',
+          'totalTokens',
+          'latencyMs',
+          'actualCostUsd',
+          'estimatedPaidEquivalentUsd',
+          'status',
+          'loggedAt',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'operation',
+          'engineId',
+          'model',
+          'qualityTier',
+          'inputTokens',
+          'outputTokens',
+          'totalTokens',
+          'latencyMs',
+          'actualCostUsd',
+          'estimatedPaidEquivalentUsd',
+          'status',
+          'errorMessage',
+          'loggedAt',
+          'createdAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.operation is string && data.operation in ['engine-pipeline', 'workflow-run', 'search-ideas'] &&
+        (!('engineId' in data) || (data.engineId is string && isValidEngineId(data.engineId))) &&
+        data.model is string && data.model.size() >= 1 && data.model.size() <= 80 &&
+        data.qualityTier is string && isValidQualityTier(data.qualityTier) &&
+        data.inputTokens is int && data.inputTokens >= 0 && data.inputTokens <= 10000000 &&
+        data.outputTokens is int && data.outputTokens >= 0 && data.outputTokens <= 10000000 &&
+        data.totalTokens is int && data.totalTokens >= 0 && data.totalTokens <= 20000000 &&
+        data.latencyMs is int && data.latencyMs >= 0 && data.latencyMs <= 600000 &&
+        data.actualCostUsd is number && data.actualCostUsd >= 0 && data.actualCostUsd <= 100 &&
+        data.estimatedPaidEquivalentUsd is number && data.estimatedPaidEquivalentUsd >= 0 && data.estimatedPaidEquivalentUsd <= 100 &&
+        data.status is string && data.status in ['ok', 'error'] &&
+        (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 200)) &&
+        data.loggedAt is string && data.loggedAt.size() >= 1 && data.loggedAt.size() <= 40 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRoadmapItem(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'phase',
+          'title',
+          'detail',
+          'railOrStack',
+          'status',
+          'isCustom',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'phase',
+          'title',
+          'detail',
+          'railOrStack',
+          'status',
+          'isCustom',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.phase is string && data.phase.size() >= 1 && data.phase.size() <= 80 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.detail is string && data.detail.size() <= 600 &&
+        data.railOrStack is string && data.railOrStack.size() <= 160 &&
+        data.status is string && data.status in ['done', 'in_progress', 'planned'] &&
+        data.isCustom is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Phase 4: Fortress Match Blocks (Denial-of-Wallet Evaluation Order)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // Studio Guardrails & Configuration
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(settingId) && settingId == 'main';
+        allow list: if false;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(settingId) &&
+          settingId == 'main' &&
+          isValidStudioSettings(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(settingId) &&
+          settingId == 'main' &&
+          isValidStudioSettings(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'killSwitchActive',
+            'dailyPostCap',
+            'cronJitterMinutes',
+            'cronIntervalHours',
+            'subreddits',
+            'voiceName',
+            'voiceRate',
+            'defaultQualityTier',
+            'affiliates',
+            'revenueGoals',
+            'socialAutoPost',
+            'aiBudget',
+            'updatedAt'
+          ]) &&
+          hasValidParentWorkspace(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(settingId) && hasValidParentWorkspace(userId);
+      }
+
+      // Few-Shot Winning Hooks (winners.json)
+      match /winners/{winnerId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(winnerId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(winnerId) &&
+          isValidWinnerEntry(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(winnerId) &&
+          isValidWinnerEntry(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['hook', 'scriptSnippet', 'criticScore', 'notes', 'updatedAt']) &&
+          hasValidParentWorkspace(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(winnerId) && hasValidParentWorkspace(userId);
+      }
+
+      // Generated Pipeline Runs & Human Review Gate
+      match /runs/{runId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(runId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(runId) &&
+          isValidPipelineRun(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(runId) &&
+          isValidPipelineRun(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().engineId == existing().engineId &&
+          incoming().topicHash == existing().topicHash &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action 1: Explicit Review Status Transition
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['reviewStatus', 'reviewLog', 'updatedAt']) &&
+              (existing().reviewStatus != 'locked' || incoming().reviewStatus == 'needs_review')
+            ) ||
+            // Action 2: Human Copy Revision (bumps revision & demotes approved/locked back to needs_review)
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'topicTitle',
+                'artifact',
+                'revision',
+                'editedByHuman',
+                'reviewStatus',
+                'reviewLog',
+                'updatedAt'
+              ]) &&
+              incoming().revision == existing().revision + 1 &&
+              incoming().editedByHuman == true &&
+              (
+                !(existing().reviewStatus in ['approved', 'locked']) ||
+                incoming().reviewStatus == 'needs_review'
+              )
+            )
+          ) &&
+          hasValidParentWorkspace(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(runId) && hasValidParentWorkspace(userId);
+      }
+
+      // 48-Hour Topic Deduplication History
+      match /history/{topicHash} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(topicHash) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(topicHash) &&
+          isValidHistoryEntry(incoming(), userId, topicHash) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(topicHash) &&
+          isValidHistoryEntry(incoming(), userId, topicHash) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().topicHash == existing().topicHash &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'engineId', 'status', 'loggedAt', 'updatedAt']) &&
+          hasValidParentWorkspace(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(topicHash) && hasValidParentWorkspace(userId);
+      }
+
+      // Centralized AI Usage & Budget Ledger (append-only or delete on clear)
+      match /aiUsage/{usageId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(usageId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(usageId) &&
+          isValidAiUsageEntry(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(usageId) && hasValidParentWorkspace(userId);
+      }
+
+      // App Roadmap Milestones & Custom To-Dos
+      match /roadmapItems/{itemId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(itemId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          isValidRoadmapItem(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          isValidRoadmapItem(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['phase', 'title', 'detail', 'railOrStack', 'status', 'updatedAt']) &&
+          hasValidParentWorkspace(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(itemId) && hasValidParentWorkspace(userId);
+      }
+    }
+  }
+}

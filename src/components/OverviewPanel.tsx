@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -12,6 +12,7 @@ import {
 import type { EngineId, PipelineRun, StudioConfig, StudioState } from '../types.ts';
 import { RevenueProjections } from './RevenueProjections.tsx';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
+import { StudioCrewRosterCard } from './StudioCrewRosterCard.tsx';
 import { WorkflowRunnerCard } from './WorkflowRunnerCard.tsx';
 
 interface OverviewPanelProps {
@@ -125,6 +126,12 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
+  // Keep draft inputs aligned when config updates from other panels or Firebase Cloud Sync
+  useEffect(() => {
+    setDraftConfig(state.config);
+    setSubredditsText(state.config.subreddits.join(', '));
+  }, [state.config]);
+
   const { runsToday, passRate, avgLatency } = computeTelemetry(state.runs);
   const todayPrefix = new Date().toISOString().slice(0, 10);
   const todayAiEntries = (state.aiUsageLog ?? []).filter((e) =>
@@ -143,9 +150,15 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
         .split(',')
         .map((s) => s.trim().replace(/^r\//i, ''))
         .filter(Boolean);
+      // Save only guardrail/affiliate/voice fields so other config branches are never overwritten
       await onSaveConfig({
-        ...draftConfig,
+        dailyPostCap: draftConfig.dailyPostCap,
+        cronIntervalHours: draftConfig.cronIntervalHours,
+        cronJitterMinutes: draftConfig.cronJitterMinutes,
         subreddits: parsedSubs.length > 0 ? parsedSubs : ['GTA6', 'gaming', 'nvidia'],
+        affiliates: draftConfig.affiliates,
+        voiceName: draftConfig.voiceName,
+        voiceRate: draftConfig.voiceRate,
       });
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 2400);
@@ -320,6 +333,9 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
           </p>
         </div>
       </div>
+
+      {/* Meet Your Studio Agent Crew (Interactive Funny Avatars & Personalities) */}
+      <StudioCrewRosterCard onOpenRoadmap={() => onSelectView('roadmap')} />
 
       {/* Four Parallel Revenue Engines */}
       <section className="space-y-4">

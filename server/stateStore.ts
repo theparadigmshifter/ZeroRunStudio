@@ -173,6 +173,30 @@ const DEFAULT_ROADMAP_ITEMS = [
     railOrStack: 'Treasury Profit Slice · Paper Sim · Alpaca / Broker API',
     status: 'planned' as const,
   },
+  {
+    id: 'rm-17',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Studio Agent Crew Funny Avatars & Distinct Personalities',
+    detail: 'Illustrated character avatars, catchphrases, and personalities for every studio agent (Kuro, Margo, Vex, Pip, Bram, Zed, Nova, and more) across Execution Trace and Overview.',
+    railOrStack: 'Agent Crew Registry · Custom Character SVGs',
+    status: 'done' as const,
+  },
+  {
+    id: 'rm-18',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Company Directory: Full Agent Profiles, Stats & Org Chart',
+    detail: 'Dedicated "Company" page showcasing full team member profiles, historical critic pass-rates, prompt tuning sliders, and custom studio crew hiring.',
+    railOrStack: 'Company Profiles View · Per-Agent Telemetry',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-19',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    title: 'Reference Input Chain (Text, Links & Moodboard Images)',
+    detail: 'Feed brand notes, reference copy, URLs, and visual moodboard images into Sub-Agent 0 so Writers and the Creative Director stay locked to your campaign inspiration.',
+    railOrStack: 'Multimodal Gemini Brief Distiller · Studio Input Chain',
+    status: 'done' as const,
+  },
 ];
 
 const DEFAULT_CONFIG: StudioConfig = {

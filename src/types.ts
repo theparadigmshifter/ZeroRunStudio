@@ -166,6 +166,7 @@ export interface TrendCandidate {
   topicHash: string;
   isDuplicate: boolean;
   fetchedAt: string;
+  thumbnailUrl?: string;
 }
 
 export interface GeneratedSearchIdea {
@@ -176,6 +177,48 @@ export interface GeneratedSearchIdea {
   recommendedEngine: EngineId;
   hookConcept: string;
   monetizationNote: string;
+}
+
+export type ReferenceMaterialKind =
+  | 'style_note'
+  | 'copy_sample'
+  | 'url_reference'
+  | 'image_moodboard';
+
+export interface ReferenceMaterialItem {
+  id: string;
+  kind: ReferenceMaterialKind;
+  label: string;
+  content: string;
+  mimeType?: string;
+  imageBase64?: string;
+  previewUrl?: string;
+}
+
+export interface CampaignReferenceInput {
+  campaignName?: string;
+  brandVoiceNotes?: string;
+  visualDirectives?: string;
+  doNotInclude?: string;
+  items: ReferenceMaterialItem[];
+}
+
+export type IdeaFieldType =
+  | 'title'
+  | 'hook'
+  | 'body'
+  | 'topic'
+  | 'context'
+  | 'vo_direction'
+  | 'roadmap_title'
+  | 'reference_brief';
+
+export interface FieldIdeaSuggestion {
+  id: string;
+  text: string;
+  angle: string;
+  whyItWorks: string;
+  secondaryText?: string;
 }
 
 export interface AgentStepTrace {
@@ -204,6 +247,57 @@ export interface CaptionSegment {
   endSec: number;
 }
 
+export type VisualStylePillar =
+  | 'anime-noir'
+  | 'cyberpunk-brutalist'
+  | 'scifi-futurist'
+  | 'dark-noir-manga';
+
+export type VisualMotif =
+  | 'monolith-grid'
+  | 'speed-lines'
+  | 'noir-venetian'
+  | 'hud-reticle'
+  | 'halftone-slash'
+  | 'skyline-rain';
+
+export interface SceneVisualCue {
+  beatLabel: string;
+  startPct: number;
+  shotType: string;
+  lighting: string;
+  motif: VisualMotif;
+  focalCaption: string;
+}
+
+export interface CreativeDirection {
+  stylePillar: VisualStylePillar;
+  aestheticLabel: string;
+  inspirations: string[];
+  palette: {
+    bgPrimary: string;
+    bgSecondary: string;
+    accentPrimary: string;
+    accentSecondary: string;
+    inkText: string;
+  };
+  typographyStyle: string;
+  cameraLanguage: string;
+  soundDesignCue: string;
+  sceneBeats: SceneVisualCue[];
+  directorScore: number;
+  autoModeApproved: boolean;
+  approvalVerdict: string;
+}
+
+export interface ScriptPolishMeta {
+  chainToneProfile: string;
+  voDeliveryStyle: string;
+  pacingNotes: string;
+  emphasisWords: string[];
+  polishSummary: string;
+}
+
 export interface Engine1Artifact {
   kind: 'satire-commentary';
   angle: string;
@@ -217,6 +311,8 @@ export interface Engine1Artifact {
   ttsVoice: string;
   ttsRate: string;
   captionSegments: CaptionSegment[];
+  scriptPolish?: ScriptPolishMeta;
+  creativeDirection?: CreativeDirection;
 }
 
 export interface ComicPanel {
@@ -240,6 +336,8 @@ export interface Engine2Artifact {
   posterPrintCta: string;
   youtubeTitle: string;
   tags: string[];
+  scriptPolish?: ScriptPolishMeta;
+  creativeDirection?: CreativeDirection;
 }
 
 export interface TrendTakeCandidate {
@@ -257,6 +355,8 @@ export interface Engine3Artifact {
   selectedPost: string;
   replyFunnelHook: string;
   targetPlatforms: string[];
+  scriptPolish?: ScriptPolishMeta;
+  creativeDirection?: CreativeDirection;
 }
 
 export interface ComparisonProduct {
@@ -280,6 +380,8 @@ export interface Engine4Artifact {
   products: ComparisonProduct[];
   faqItems: Array<{ question: string; answer: string }>;
   markdownContent: string;
+  scriptPolish?: ScriptPolishMeta;
+  creativeDirection?: CreativeDirection;
 }
 
 export type EngineArtifact =

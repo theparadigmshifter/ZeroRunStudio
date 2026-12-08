@@ -27,6 +27,12 @@ import {
   getEffectiveReviewStatus,
 } from '../lib/deliveryValidation.ts';
 import { updateRunContentApi, updateRunReviewStatusApi } from '../lib/api.ts';
+import {
+  DEFAULT_IDEA_MODEL_ID,
+  IDEA_MODEL_OPTIONS,
+  type IdeaModelOptionId,
+} from '../lib/ideaModels.ts';
+import { FieldIdeaButton } from './FieldIdeaButton.tsx';
 
 interface RunReviewGateCardProps {
   run: PipelineRun;
@@ -85,6 +91,7 @@ export const RunReviewGateCard: React.FC<RunReviewGateCardProps> = ({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [ideaModelId, setIdeaModelId] = useState<IdeaModelOptionId>(DEFAULT_IDEA_MODEL_ID);
 
   useEffect(() => {
     setTitleInput(extracted.title);
@@ -311,34 +318,96 @@ export const RunReviewGateCard: React.FC<RunReviewGateCardProps> = ({
             </div>
           )}
 
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+            <span className="text-[11px] font-medium text-slate-300">
+              Inline Copy Editor · Auto-Generate Ideas Enabled
+            </span>
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor={`idea-model-${run.id}`}
+                className="text-[11px] text-slate-400 whitespace-nowrap"
+              >
+                Idea Model:
+              </label>
+              <select
+                id={`idea-model-${run.id}`}
+                value={ideaModelId}
+                onChange={(e) => setIdeaModelId(e.target.value as IdeaModelOptionId)}
+                className="rounded border border-slate-700 bg-[#111827] px-2 py-1 font-mono text-[11px] text-slate-200 focus:border-emerald-500 focus:outline-none"
+              >
+                {IDEA_MODEL_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label} ({opt.speedNote})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <div>
-              <label className="block text-[11px] font-medium text-slate-400">Title</label>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-medium text-slate-400">Title</label>
+                <FieldIdeaButton
+                  fieldType="title"
+                  label="Generate Titles"
+                  currentValue={titleInput}
+                  context={`Topic: ${run.topicTitle}\nHook: ${hookInput}\nBody: ${bodyInput.slice(0, 600)}`}
+                  engineId={run.engineId}
+                  modelOptionId={ideaModelId}
+                  onModelChange={setIdeaModelId}
+                  onApply={(text) => setTitleInput(text)}
+                />
+              </div>
               <input
                 type="text"
                 maxLength={200}
                 value={titleInput}
                 onChange={(e) => setTitleInput(e.target.value)}
-                className="mt-1 w-full rounded-md border border-slate-700 bg-[#111827] px-3 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-md border border-slate-700 bg-[#111827] px-3 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-400">
-                Opening Hook / CTA
-              </label>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-medium text-slate-400">
+                  Opening Hook / CTA
+                </label>
+                <FieldIdeaButton
+                  fieldType="hook"
+                  label="Generate Hooks"
+                  currentValue={hookInput}
+                  context={`Topic: ${run.topicTitle}\nTitle: ${titleInput}\nBody: ${bodyInput.slice(0, 600)}`}
+                  engineId={run.engineId}
+                  modelOptionId={ideaModelId}
+                  onModelChange={setIdeaModelId}
+                  onApply={(text) => setHookInput(text)}
+                />
+              </div>
               <input
                 type="text"
                 maxLength={500}
                 value={hookInput}
                 onChange={(e) => setHookInput(e.target.value)}
-                className="mt-1 w-full rounded-md border border-slate-700 bg-[#111827] px-3 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-md border border-slate-700 bg-[#111827] px-3 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </div>
           </div>
 
-          <div>
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
-              <label className="font-medium">Script / Deliverable Body</label>
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+              <div className="flex items-center gap-2">
+                <label className="font-medium">Script / Deliverable Body</label>
+                <FieldIdeaButton
+                  fieldType="body"
+                  label="Rewrite / Generate Body"
+                  currentValue={bodyInput}
+                  context={`Topic: ${run.topicTitle}\nTitle: ${titleInput}\nHook: ${hookInput}`}
+                  engineId={run.engineId}
+                  modelOptionId={ideaModelId}
+                  onModelChange={setIdeaModelId}
+                  onApply={(text) => setBodyInput(text)}
+                />
+              </div>
               <span className="font-mono tabular-nums">
                 {wordCount} words · {bodyInput.length} chars
               </span>
@@ -348,7 +417,7 @@ export const RunReviewGateCard: React.FC<RunReviewGateCardProps> = ({
               maxLength={20000}
               value={bodyInput}
               onChange={(e) => setBodyInput(e.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-700 bg-[#111827] p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-md border border-slate-700 bg-[#111827] p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-emerald-500 focus:outline-none"
             />
           </div>
 

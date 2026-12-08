@@ -1,23 +1,32 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   Check,
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  Loader2,
   Pause,
   Play,
   RotateCcw,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type {
+  CaptionSegment,
   Engine1Artifact,
   Engine2Artifact,
   Engine3Artifact,
   Engine4Artifact,
   EngineId,
   PipelineRun,
+  StudioState,
 } from '../types.ts';
+import { updateRunContentApi } from '../lib/api.ts';
+import { CreativeDirectionBanner } from './CreativeDirectionBanner.tsx';
+import { VoiceoverStudioSelector } from './VoiceoverStudioSelector.tsx';
+import type { GeminiVoiceName, VoiceoverTierId } from '../lib/voiceoverCatalog.ts';
 
 interface PromotePayload {
   engineId: EngineId;
@@ -27,23 +36,125 @@ interface PromotePayload {
   notes: string;
 }
 
+function buildPreviewSegments(script: string, rateStr: string): CaptionSegment[] {
+  const words = script.trim().split(/\s+/).filter(Boolean);
+  const speedMultiplier = rateStr.includes('+8') ? 1.08 : 1.0;
+  const secPerWord = 0.36 / speedMultiplier;
+  let cursor = 0;
+  return words.map((word) => {
+    const startSec = Number(cursor.toFixed(2));
+    const endSec = Number((cursor + secPerWord).toFixed(2));
+    cursor += secPerWord;
+    return { word, startSec, endSec };
+  });
+}
+
+function pickBestBrowserVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+  const preferred = [
+    'Google US English',
+    'Microsoft Christopher',
+    'Daniel',
+    'Samantha',
+    'Alex',
+  ];
+  for (const name of preferred) {
+    const match = voices.find((v) => v.name.includes(name));
+    if (match) return match;
+  }
+  return voices.find((v) => v.lang.startsWith('en')) ?? voices[0] ?? null;
+}
+
+function formatCameraMotionCue(raw: string | undefined): string {
+  const cleaned = (raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return 'Slow Push-In';
+  if (/ffmpeg|-vf|zoompan|scale=|crop=|min\(zoom/i.test(cleaned)) {
+    if (/zoom.*in|zoom\+|min\(zoom/i.test(cleaned)) return 'Slow Zoom In';
+    if (/zoom.*out|zoom-/i.test(cleaned)) return 'Slow Pull-Out';
+    if (/pan|x=|iw\//i.test(cleaned)) return 'Pan Across Frame';
+    return 'Ken Burns Push-In';
+  }
+  return cleaned.length > 26 ? `${cleaned.slice(0, 24).trim()}…` : cleaned;
+}
+
 export const Engine1Preview: React.FC<{
   run: PipelineRun;
   artifact: Engine1Artifact;
   onPromoteWinner: (payload: PromotePayload) => Promise<void>;
-}> = ({ run, artifact, onPromoteWinner }) => {
-  const winningDraft =
-    artifact.drafts[artifact.winningDraftIndex] ?? artifact.drafts[0];
+  onStateUpdate?: (next: StudioState) => void;
+}> = ({ run, artifact, onPromoteWinner, onStateUpdate }) => {
+  const [previewDraftIdx, setPreviewDraftIdx] = useState<number>(
+    artifact.winningDraftIndex ?? 0
+  );
   const [playing, setPlaying] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [promoted, setPromoted] = useState(false);
   const [copiedComment, setCopiedComment] = useState(false);
+  const [copiedDraftId, setCopiedDraftId] = useState<string | null>(null);
+  const [applyingDraftId, setApplyingDraftId] = useState<string | null>(null);
+  const [voTier, setVoTier] = useState<VoiceoverTierId>('gemini-flash-lite-tts');
+  const [voPersona, setVoPersona] = useState<GeminiVoiceName>('Puck');
+  const [studioAudioUrl, setStudioAudioUrl] = useState<string | null>(null);
+
   const timerRef = useRef<number | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const activeDraft =
+    artifact.drafts[previewDraftIdx] ??
+    artifact.drafts[artifact.winningDraftIndex] ??
+    artifact.drafts[0];
+
+  const segments = useMemo(() => {
+    if (
+      previewDraftIdx === artifact.winningDraftIndex &&
+      artifact.captionSegments.length > 0
+    ) {
+      return artifact.captionSegments;
+    }
+    return buildPreviewSegments(activeDraft?.script ?? '', artifact.ttsRate);
+  }, [
+    previewDraftIdx,
+    artifact.winningDraftIndex,
+    artifact.captionSegments,
+    activeDraft?.script,
+    artifact.ttsRate,
+  ]);
 
   const totalDuration =
-    artifact.captionSegments.length > 0
-      ? artifact.captionSegments[artifact.captionSegments.length - 1].endSec
-      : 10;
+    segments.length > 0 ? segments[segments.length - 1].endSec : 10;
+
+  const stopAllAudio = useCallback(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    setVoiceActive(false);
+  }, []);
+
+  // Stop speech cleanly on unmount
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setPreviewDraftIdx(artifact.winningDraftIndex ?? 0);
+    setPlaying(false);
+    setCurrentTime(0);
+    setPromoted(false);
+    stopAllAudio();
+  }, [run.id, artifact.winningDraftIndex, stopAllAudio]);
 
   useEffect(() => {
     if (!playing) {
@@ -51,10 +162,21 @@ export const Engine1Preview: React.FC<{
       return;
     }
     timerRef.current = window.setInterval(() => {
+      if (studioAudioUrl && audioRef.current && !audioRef.current.paused) {
+        const t = audioRef.current.currentTime;
+        const dur =
+          Number.isFinite(audioRef.current.duration) && audioRef.current.duration > 0
+            ? audioRef.current.duration
+            : totalDuration;
+        const mapped = (t / dur) * totalDuration;
+        setCurrentTime(Math.min(totalDuration, Number(mapped.toFixed(2))));
+        return;
+      }
       setCurrentTime((prev) => {
         const next = Number((prev + 0.08).toFixed(2));
         if (next >= totalDuration) {
           setPlaying(false);
+          stopAllAudio();
           return totalDuration;
         }
         return next;
@@ -63,40 +185,124 @@ export const Engine1Preview: React.FC<{
     return () => {
       if (timerRef.current) window.clearInterval(timerRef.current);
     };
-  }, [playing, totalDuration]);
+  }, [playing, totalDuration, studioAudioUrl, stopAllAudio]);
 
-  useEffect(() => {
+  const startVoiceFromTime = useCallback(
+    (startSec: number) => {
+      if (!activeDraft) return;
+      // Prefer synthesized Studio WAV when available
+      if (studioAudioUrl && audioRef.current) {
+        const el = audioRef.current;
+        const dur =
+          Number.isFinite(el.duration) && el.duration > 0 ? el.duration : totalDuration;
+        el.currentTime = Math.min(dur, (startSec / Math.max(1, totalDuration)) * dur);
+        void el
+          .play()
+          .then(() => {
+            setVoiceActive(true);
+            setPlaying(true);
+          })
+          .catch(() => {
+            setVoiceActive(false);
+          });
+        return;
+      }
+
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel();
+      const remainingText = segments
+        .filter((s) => s.endSec >= startSec)
+        .map((s) => s.word)
+        .join(' ');
+      const toSpeak = remainingText || activeDraft.script;
+      if (!toSpeak) return;
+
+      const utter = new SpeechSynthesisUtterance(toSpeak);
+      const voice = pickBestBrowserVoice();
+      if (voice) utter.voice = voice;
+      utter.rate = artifact.ttsRate.includes('+8') ? 1.08 : 1.0;
+      utter.onend = () => {
+        setVoiceActive(false);
+      };
+      utter.onerror = () => {
+        setVoiceActive(false);
+      };
+      window.speechSynthesis.speak(utter);
+      setVoiceActive(true);
+      setPlaying(true);
+    },
+    [activeDraft, artifact.ttsRate, segments, studioAudioUrl, totalDuration]
+  );
+
+  const handleToggleCaptionsPlay = () => {
+    if (playing) {
+      setPlaying(false);
+      stopAllAudio();
+    } else {
+      const startFrom = currentTime >= totalDuration - 0.15 ? 0 : currentTime;
+      setCurrentTime(startFrom);
+      if (studioAudioUrl && audioRef.current) {
+        startVoiceFromTime(startFrom);
+      } else {
+        setPlaying(true);
+      }
+    }
+  };
+
+  const handleToggleVoiceReadout = () => {
+    if (voiceActive || (playing && studioAudioUrl)) {
+      stopAllAudio();
+      setPlaying(false);
+      return;
+    }
+    const startFrom = currentTime >= totalDuration - 0.15 ? 0 : currentTime;
+    setCurrentTime(startFrom);
+    startVoiceFromTime(startFrom);
+  };
+
+  const handleReset = () => {
     setPlaying(false);
     setCurrentTime(0);
-    setPromoted(false);
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+    stopAllAudio();
+    if (audioRef.current) {
+      audioRef.current.currentTime = 0;
     }
-  }, [run.id]);
+  };
 
-  const activeWordIdx = artifact.captionSegments.findIndex(
+  const handleSelectDraftForPreview = (idx: number) => {
+    stopAllAudio();
+    setPlaying(false);
+    setCurrentTime(0);
+    setPreviewDraftIdx(idx);
+  };
+
+  const handleApplyDraftAsActive = async (draftIdx: number) => {
+    const chosen = artifact.drafts[draftIdx];
+    if (!chosen) return;
+    setApplyingDraftId(chosen.id);
+    try {
+      const updated = await updateRunContentApi(run.id, {
+        hook: chosen.hook,
+        body: chosen.script,
+      });
+      onStateUpdate?.(updated);
+      setPreviewDraftIdx(draftIdx);
+    } finally {
+      setApplyingDraftId(null);
+    }
+  };
+
+  const activeWordIdx = segments.findIndex(
     (seg) => currentTime >= seg.startSec && currentTime <= seg.endSec
   );
 
-  const handleSpeakPreview = () => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !winningDraft) {
-      return;
-    }
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(winningDraft.script);
-    utter.rate = artifact.ttsRate.includes('+8') ? 1.08 : 1.0;
-    window.speechSynthesis.speak(utter);
-    setCurrentTime(0);
-    setPlaying(true);
-  };
-
   const handlePromote = async () => {
-    if (!winningDraft) return;
+    if (!activeDraft) return;
     await onPromoteWinner({
       engineId: 'satire-commentary',
-      hook: winningDraft.hook,
-      scriptSnippet: winningDraft.script,
-      criticScore: winningDraft.criticScore,
+      hook: activeDraft.hook,
+      scriptSnippet: activeDraft.script,
+      criticScore: activeDraft.criticScore,
       notes: `${run.sourceCommunity} · ${artifact.angle}`,
     });
     setPromoted(true);
@@ -108,8 +314,41 @@ export const Engine1Preview: React.FC<{
     setTimeout(() => setCopiedComment(false), 1800);
   };
 
+  const palette = artifact.creativeDirection?.palette ?? {
+    bgPrimary: '#06080F',
+    bgSecondary: '#111421',
+    accentPrimary: '#FF2A5F',
+    accentSecondary: '#38BDF8',
+    inkText: '#F8FAFC',
+  };
+  const pct = Math.min(1, Math.max(0, currentTime / Math.max(1, totalDuration)));
+  const activeBeat = useMemo(() => {
+    const beats = artifact.creativeDirection?.sceneBeats ?? [];
+    if (!beats.length) return null;
+    let picked = beats[0];
+    for (const b of beats) {
+      if (pct >= b.startPct) picked = b;
+    }
+    return picked;
+  }, [artifact.creativeDirection?.sceneBeats, pct]);
+
+  const emphasisSet = useMemo(
+    () =>
+      new Set(
+        (artifact.scriptPolish?.emphasisWords ?? []).map((w) =>
+          w.toLowerCase().replace(/[^a-z0-9]/g, '')
+        )
+      ),
+    [artifact.scriptPolish?.emphasisWords]
+  );
+
   return (
     <div className="space-y-6">
+      <CreativeDirectionBanner
+        creativeDirection={artifact.creativeDirection}
+        scriptPolish={artifact.scriptPolish}
+      />
+
       {/* Angle & Status Summary */}
       <div className="rounded-lg border border-slate-800 bg-[#111827] p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -136,7 +375,7 @@ export const Engine1Preview: React.FC<{
                   ? `Passed on Rewrite (${artifact.finalScore}/10)`
                   : `Passed Gate (${artifact.finalScore}/10)`}
             </span>
-            {winningDraft && run.status !== 'aborted' && (
+            {activeDraft && run.status !== 'aborted' && (
               <button
                 type="button"
                 disabled={promoted}
@@ -151,28 +390,48 @@ export const Engine1Preview: React.FC<{
         </div>
       </div>
 
-      {/* 2-Column Split: Script Drafts + 9:16 Kinetic Shorts Player */}
+      {/* 2-Column Split: Interactive Writers' Room Drafts + 9:16 Cinema Preview & VO Selector */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         <div className="space-y-4 xl:col-span-7">
-          <h4 className="text-sm font-semibold text-slate-200">
-            Writers' Room Drafts & Critic Scores
-          </h4>
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-sm font-semibold text-slate-200">
+              Writers' Room Drafts & Critic Scores
+            </h4>
+            <span className="font-mono text-[11px] text-slate-400">
+              Click any draft to preview or activate
+            </span>
+          </div>
+
           <div className="space-y-3">
             {artifact.drafts.map((draft, idx) => {
               const isWinner = idx === artifact.winningDraftIndex;
+              const isPreviewing = idx === previewDraftIdx;
+              const isApplying = applyingDraftId === draft.id;
               return (
                 <div
                   key={draft.id}
-                  className={`rounded-lg border p-4 ${
-                    isWinner
-                      ? 'border-emerald-500/40 bg-[#111827]'
-                      : 'border-slate-800 bg-[#111827]/70'
+                  onClick={() => handleSelectDraftForPreview(idx)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleSelectDraftForPreview(idx);
+                    }
+                  }}
+                  className={`cursor-pointer rounded-lg border p-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                    isPreviewing
+                      ? 'border-emerald-500/60 bg-[#111827]'
+                      : isWinner
+                        ? 'border-emerald-500/30 bg-[#111827]/90 hover:border-emerald-500/50'
+                        : 'border-slate-800 bg-[#111827]/70 hover:border-slate-600'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-mono text-slate-300 tabular-nums">
                       Pass {draft.passNumber} · Draft {idx + 1} · {draft.wordCount} words
-                      {isWinner ? ' · Selected Winner' : ''}
+                      {isWinner ? ' · Active Winner' : ''}
+                      {isPreviewing && !isWinner ? ' · Previewing' : ''}
                     </span>
                     <span
                       className={`font-mono font-semibold tabular-nums ${
@@ -182,103 +441,244 @@ export const Engine1Preview: React.FC<{
                       Critic Score: {draft.criticScore}/10
                     </span>
                   </div>
+
                   <p className="mt-2 text-xs font-medium text-slate-400">
                     3s Hook: <span className="text-slate-200">"{draft.hook}"</span>
                   </p>
                   <p className="mt-2 text-sm leading-relaxed text-slate-100">{draft.script}</p>
-                  <p className="mt-2 border-t border-slate-800 pt-2 text-xs text-slate-400">
-                    Critic Note: {draft.criticFeedback}
-                  </p>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2.5">
+                    <p className="flex-1 text-xs text-slate-400">
+                      Critic Note: {draft.criticFeedback}
+                    </p>
+                    <div
+                      className="flex items-center gap-1.5 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSelectDraftForPreview(idx)}
+                        className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                          isPreviewing
+                            ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-300'
+                            : 'border-slate-700 bg-[#0A0E17] text-slate-300 hover:border-slate-500 hover:text-white'
+                        }`}
+                      >
+                        <Eye className="h-3 w-3" />
+                        <span>{isPreviewing ? 'In Preview' : 'Preview'}</span>
+                      </button>
+
+                      {!isWinner && onStateUpdate && (
+                        <button
+                          type="button"
+                          disabled={isApplying}
+                          onClick={() => void handleApplyDraftAsActive(idx)}
+                          className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-600/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-600/30 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {isApplying ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Check className="h-3 w-3" />
+                          )}
+                          <span>Use as Winner</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(draft.script);
+                          setCopiedDraftId(draft.id);
+                          setTimeout(() => setCopiedDraftId(null), 1600);
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#0A0E17] px-2 py-1 text-[11px] text-slate-300 hover:border-slate-500 hover:text-white whitespace-nowrap"
+                      >
+                        {copiedDraftId === draft.id ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span>{copiedDraftId === draft.id ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               );
             })}
           </div>
         </div>
 
-        {/* 9:16 Vertical Shorts Kinetic Preview + Monetization Packaging */}
+        {/* 9:16 Unified Anime/Noir/Brutalist Vertical Preview + Studio VO Selector */}
         <div className="space-y-4 xl:col-span-5">
           <h4 className="text-sm font-semibold text-slate-200">
-            9:16 Kinetic Caption Preview & Monetization
+            9:16 Director Preview & Voiceover Studio
           </h4>
-          <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
-            {/* Simulated 9:16 Safe Frame */}
-            <div className="mx-auto flex aspect-[9/16] max-h-[380px] flex-col justify-between rounded-lg border border-slate-800 bg-[#070A11] p-5">
-              <div className="flex items-center justify-between font-mono text-[11px] text-slate-400 tabular-nums">
-                <span>{artifact.ttsVoice}</span>
-                <span>Rate {artifact.ttsRate}</span>
+
+          <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-4">
+            {/* Hidden synced Studio Audio element when WAV is ready */}
+            {studioAudioUrl && (
+              <audio
+                ref={audioRef}
+                src={studioAudioUrl}
+                onEnded={() => {
+                  setVoiceActive(false);
+                  setPlaying(false);
+                  setCurrentTime(totalDuration);
+                }}
+              />
+            )}
+
+            {/* Stylized Anime / Cyberpunk / Dark Noir Brutalist 9:16 Safe Frame */}
+            <div
+              className="relative mx-auto flex aspect-[9/16] max-h-[410px] flex-col justify-between overflow-hidden rounded-lg border p-5"
+              style={{
+                background: `radial-gradient(circle at 80% 18%, ${palette.accentPrimary}26, transparent 48%), linear-gradient(180deg, ${palette.bgPrimary} 0%, ${palette.bgSecondary} 55%, ${palette.bgPrimary} 100%)`,
+                borderColor: `${palette.accentPrimary}55`,
+              }}
+            >
+              {/* Brutalist architectural grid overlay */}
+              <div
+                className="pointer-events-none absolute inset-0 opacity-20"
+                style={{
+                  backgroundImage: `linear-gradient(${palette.accentSecondary}33 1px, transparent 1px), linear-gradient(90deg, ${palette.accentSecondary}33 1px, transparent 1px)`,
+                  backgroundSize: '28px 28px',
+                }}
+              />
+              {/* Scanline atmospheric finish */}
+              <div
+                className="pointer-events-none absolute inset-0 opacity-15"
+                style={{
+                  backgroundImage:
+                    'repeating-linear-gradient(0deg, rgba(255,255,255,0.08) 0px, rgba(255,255,255,0.08) 1px, transparent 1px, transparent 4px)',
+                }}
+              />
+
+              {/* Top HUD Bar */}
+              <div className="relative z-10 flex items-center justify-between font-mono text-[10px] tabular-nums">
+                <span style={{ color: palette.accentSecondary }}>
+                  {activeBeat?.beatLabel ?? '01 · COLD OPEN'}
+                </span>
+                <span className="text-slate-300">
+                  {studioAudioUrl ? `WAV · ${voPersona}` : artifact.ttsVoice}
+                </span>
               </div>
 
-              <div className="my-auto text-center">
-                <p className="font-display text-xl font-bold leading-snug text-white">
+              {/* Brutalist Focal Callout */}
+              {activeBeat && (
+                <div
+                  className="relative z-10 mt-2 border-y py-1.5 text-center font-mono text-[10px] tracking-widest"
+                  style={{
+                    borderColor: `${palette.accentPrimary}55`,
+                    color: palette.accentPrimary,
+                  }}
+                >
+                  {activeBeat.focalCaption}
+                </div>
+              )}
+
+              {/* Kinetic Caption Centerpiece */}
+              <div className="relative z-10 my-auto text-center">
+                <p
+                  className="font-display text-2xl font-extrabold leading-tight tracking-tight"
+                  style={{ color: palette.inkText }}
+                >
                   {activeWordIdx >= 0 ? (
-                    artifact.captionSegments
+                    segments
                       .slice(Math.max(0, activeWordIdx - 2), activeWordIdx + 3)
                       .map((seg, offset) => {
                         const realIdx = Math.max(0, activeWordIdx - 2) + offset;
                         const active = realIdx === activeWordIdx;
+                        const cleanWord = seg.word.toLowerCase().replace(/[^a-z0-9]/g, '');
+                        const isEmphasis = emphasisSet.has(cleanWord);
                         return (
                           <span
                             key={`${seg.word}-${realIdx}`}
                             className={`mx-1 inline-block transition-transform duration-100 ${
-                              active ? 'scale-110 text-emerald-400' : 'text-slate-300'
+                              active ? 'scale-110' : 'opacity-80'
                             }`}
+                            style={{
+                              color: active
+                                ? palette.accentPrimary
+                                : isEmphasis
+                                  ? palette.accentSecondary
+                                  : palette.inkText,
+                              textShadow: active
+                                ? `0 0 18px ${palette.accentPrimary}80`
+                                : 'none',
+                            }}
                           >
                             {seg.word}
                           </span>
                         );
                       })
                   ) : (
-                    <span className="text-slate-300">
-                      {winningDraft?.hook ?? 'Press Play to preview kinetic captions'}
+                    <span className="text-base font-semibold leading-snug text-slate-200">
+                      {activeDraft?.hook ?? 'Press Play to preview kinetic captions'}
                     </span>
                   )}
                 </p>
+                {activeBeat && (
+                  <p className="mt-3 font-mono text-[10px] text-slate-400">
+                    {activeBeat.shotType}
+                  </p>
+                )}
               </div>
 
-              <div className="space-y-2">
-                <div className="h-1 w-full overflow-hidden rounded bg-slate-800">
+              {/* Timeline Progress Bar */}
+              <div className="relative z-10 space-y-1.5">
+                <div className="h-1 w-full overflow-hidden rounded bg-slate-800/90">
                   <div
-                    className="h-full bg-emerald-500 transition-all duration-100"
+                    className="h-full transition-all duration-100"
                     style={{
-                      width: `${Math.min(100, (currentTime / Math.max(1, totalDuration)) * 100)}%`,
+                      width: `${Math.min(100, pct * 100)}%`,
+                      backgroundColor: palette.accentPrimary,
                     }}
                   />
                 </div>
-                <div className="flex items-center justify-between font-mono text-[11px] text-slate-400 tabular-nums">
+                <div className="flex items-center justify-between font-mono text-[10px] text-slate-400 tabular-nums">
                   <span>{currentTime.toFixed(1)}s</span>
+                  <span>
+                    {artifact.creativeDirection?.stylePillar ?? 'anime-noir'}
+                  </span>
                   <span>{totalDuration.toFixed(1)}s</span>
                 </div>
               </div>
             </div>
 
-            {/* Player Controls */}
-            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            {/* Player Controls (Bulletproof Pause/Stop/Resume!) */}
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  if (currentTime >= totalDuration) setCurrentTime(0);
-                  setPlaying((p) => !p);
-                }}
+                onClick={handleToggleCaptionsPlay}
                 className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 whitespace-nowrap shrink-0"
               >
                 {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                <span>{playing ? 'Pause Captions' : 'Play Captions'}</span>
+                <span>{playing ? 'Pause' : 'Play Captions'}</span>
               </button>
               <button
                 type="button"
-                onClick={handleSpeakPreview}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 whitespace-nowrap shrink-0"
+                onClick={handleToggleVoiceReadout}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  voiceActive
+                    ? 'border-amber-500/60 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                    : 'border-slate-700 bg-[#0A0E17] text-slate-200 hover:border-slate-500'
+                }`}
               >
-                <Volume2 className="h-3.5 w-3.5" />
-                <span>Voice Readout</span>
+                {voiceActive ? (
+                  <>
+                    <VolumeX className="h-3.5 w-3.5" />
+                    <span>Pause Voice</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="h-3.5 w-3.5" />
+                    <span>{studioAudioUrl ? 'Play Studio VO' : 'Voice Readout'}</span>
+                  </>
+                )}
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setPlaying(false);
-                  setCurrentTime(0);
-                  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-                }}
+                onClick={handleReset}
                 className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs text-slate-300 hover:text-white"
                 aria-label="Reset playback"
               >
@@ -287,7 +687,7 @@ export const Engine1Preview: React.FC<{
             </div>
 
             {/* YouTube Metadata & Pinned Affiliate Hook */}
-            <div className="mt-5 space-y-3 border-t border-slate-800 pt-4 text-xs">
+            <div className="space-y-3 border-t border-slate-800 pt-4 text-xs">
               <div>
                 <span className="text-slate-400">YouTube Shorts Title</span>
                 <p className="mt-0.5 font-medium text-slate-100">{artifact.youtubeTitle}</p>
@@ -316,43 +716,46 @@ export const Engine1Preview: React.FC<{
               </div>
             </div>
           </div>
+
+          <VoiceoverStudioSelector
+            scriptText={activeDraft?.script ?? ''}
+            engineId="satire-commentary"
+            scriptPolish={artifact.scriptPolish}
+            selectedTier={voTier}
+            selectedVoice={voPersona}
+            onTierChange={setVoTier}
+            onVoiceChange={setVoPersona}
+            onStudioAudioReady={(url) => setStudioAudioUrl(url)}
+            compact
+          />
         </div>
       </div>
     </div>
   );
 };
 
-const PALETTE_STYLES: Record<
-  Engine2Artifact['panels'][number]['halftonePalette'],
-  { accent: string; bannerBg: string; bannerText: string }
-> = {
-  'sepia-crimson': {
-    accent: 'border-red-900/70',
-    bannerBg: 'bg-red-950 text-amber-100',
-    bannerText: 'text-red-950',
-  },
-  'slate-ochre': {
-    accent: 'border-amber-900/70',
-    bannerBg: 'bg-amber-900 text-amber-50',
-    bannerText: 'text-slate-900',
-  },
-  'cobalt-cream': {
-    accent: 'border-slate-900',
-    bannerBg: 'bg-slate-900 text-amber-100',
-    bannerText: 'text-slate-950',
-  },
-  'charcoal-amber': {
-    accent: 'border-stone-900',
-    bannerBg: 'bg-stone-900 text-amber-200',
-    bannerText: 'text-stone-950',
-  },
-};
-
 export const Engine2Preview: React.FC<{
   artifact: Engine2Artifact;
 }> = ({ artifact }) => {
+  const [boardLook, setBoardLook] = useState<'director-noir' | 'classic-print'>('director-noir');
+  const [voTier, setVoTier] = useState<VoiceoverTierId>('gemini-flash-lite-tts');
+  const [voPersona, setVoPersona] = useState<GeminiVoiceName>('Charon');
+
+  const palette = artifact.creativeDirection?.palette ?? {
+    bgPrimary: '#09090B',
+    bgSecondary: '#18181B',
+    accentPrimary: '#E11D48',
+    accentSecondary: '#FBBF24',
+    inkText: '#FAFAF9',
+  };
+
   return (
     <div className="space-y-6">
+      <CreativeDirectionBanner
+        creativeDirection={artifact.creativeDirection}
+        scriptPolish={artifact.scriptPolish}
+      />
+
       <div className="rounded-lg border border-slate-800 bg-[#111827] p-5">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -362,7 +765,7 @@ export const Engine2Preview: React.FC<{
             <h3 className="mt-1 text-lg font-bold text-slate-100">{artifact.episodeTitle}</h3>
           </div>
           <span className="font-mono text-xs text-emerald-400 whitespace-nowrap shrink-0">
-            6 Halftone Panels Ready
+            6 Graphic Panels Ready
           </span>
         </div>
         <p className="mt-3 text-sm leading-relaxed text-slate-200">{artifact.narrationScript}</p>
@@ -372,33 +775,121 @@ export const Engine2Preview: React.FC<{
         </p>
       </div>
 
-      {/* 6-Panel 1890s Vintage Comic Storyboard */}
+      <VoiceoverStudioSelector
+        scriptText={artifact.narrationScript}
+        engineId="vintage-comic"
+        scriptPolish={artifact.scriptPolish}
+        selectedTier={voTier}
+        selectedVoice={voPersona}
+        onTierChange={setVoTier}
+        onVoiceChange={setVoPersona}
+      />
+
+      {/* 6-Panel Director Noir Manga / Classic Halftone Storyboard */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-sm font-semibold text-slate-200">
-            1890s Vintage Halftone Storyboard (FFmpeg Ken Burns Directives)
+            6-Panel Visual Storyboard (FFmpeg Ken Burns Directives)
           </h4>
-          <span className="font-mono text-xs text-slate-400">
-            Print Merch: {artifact.posterPrintTitle}
-          </span>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 rounded-md border border-slate-800 bg-[#0A0E17] p-1">
+              <button
+                type="button"
+                onClick={() => setBoardLook('director-noir')}
+                className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  boardLook === 'director-noir'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Director Noir Cut
+              </button>
+              <button
+                type="button"
+                onClick={() => setBoardLook('classic-print')}
+                className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  boardLook === 'classic-print'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Classic Halftone
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {artifact.panels.map((panel) => {
-            const theme = PALETTE_STYLES[panel.halftonePalette] ?? PALETTE_STYLES['sepia-crimson'];
-            return (
+          {artifact.panels.map((panel) =>
+            boardLook === 'director-noir' ? (
               <div
                 key={panel.panelNumber}
-                className={`comic-paper relative flex flex-col justify-between rounded border-2 ${theme.accent} p-3.5 text-slate-900 shadow-sm`}
+                className="relative flex flex-col justify-between overflow-hidden rounded-md border p-4"
+                style={{
+                  background: `linear-gradient(160deg, ${palette.bgPrimary} 0%, ${palette.bgSecondary} 100%)`,
+                  borderColor: `${palette.accentPrimary}50`,
+                }}
+              >
+                {/* Halftone / brutalist corner accent */}
+                <div
+                  className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rotate-45 opacity-20"
+                  style={{ backgroundColor: palette.accentPrimary }}
+                />
+                <div className="relative z-10 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                    <span style={{ color: palette.accentPrimary }} className="font-bold whitespace-nowrap shrink-0">
+                      PANEL 0{panel.panelNumber}
+                    </span>
+                    <span className="truncate text-slate-400" title={panel.cameraMotion}>
+                      {formatCameraMotionCue(panel.cameraMotion)}
+                    </span>
+                  </div>
+
+                  <div
+                    className="border-y py-1.5 text-xs font-semibold tracking-wide"
+                    style={{
+                      borderColor: `${palette.accentSecondary}45`,
+                      color: palette.accentSecondary,
+                    }}
+                  >
+                    {panel.narrationBanner}
+                  </div>
+
+                  <p className="text-xs leading-relaxed text-slate-300">
+                    {panel.sceneDescription}
+                  </p>
+                </div>
+
+                <div
+                  className="relative z-10 mt-3 rounded border bg-black/55 p-3"
+                  style={{ borderColor: `${palette.accentPrimary}45` }}
+                >
+                  <p
+                    className="font-mono text-[10px] font-bold uppercase tracking-wider"
+                    style={{ color: palette.accentPrimary }}
+                  >
+                    {panel.speaker}
+                  </p>
+                  <p className="mt-1 text-xs font-semibold leading-snug text-slate-100">
+                    "{panel.speechBubble}"
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div
+                key={panel.panelNumber}
+                className="comic-paper relative flex flex-col justify-between rounded border-2 border-slate-900 p-3.5 text-slate-900 shadow-sm"
               >
                 <div className="comic-halftone pointer-events-none absolute inset-0 opacity-35" />
                 <div className="relative z-10 space-y-2.5">
-                  <div className="flex items-center justify-between font-mono text-[11px] font-semibold text-slate-800">
-                    <span>PANEL 0{panel.panelNumber}</span>
-                    <span>{panel.cameraMotion}</span>
+                  <div className="flex items-center justify-between gap-2 font-mono text-[11px] font-semibold text-slate-800">
+                    <span className="whitespace-nowrap shrink-0">PANEL 0{panel.panelNumber}</span>
+                    <span className="truncate" title={panel.cameraMotion}>
+                      {formatCameraMotionCue(panel.cameraMotion)}
+                    </span>
                   </div>
 
-                  <div className={`rounded-sm px-2.5 py-1.5 text-xs font-semibold ${theme.bannerBg}`}>
+                  <div className="rounded-sm bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-amber-100">
                     {panel.narrationBanner}
                   </div>
 
@@ -416,8 +907,8 @@ export const Engine2Preview: React.FC<{
                   </p>
                 </div>
               </div>
-            );
-          })}
+            )
+          )}
         </div>
 
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 text-xs text-slate-300">
@@ -433,9 +924,11 @@ export const Engine3Preview: React.FC<{
   run: PipelineRun;
   artifact: Engine3Artifact;
   onPromoteWinner: (payload: PromotePayload) => Promise<void>;
-}> = ({ run, artifact, onPromoteWinner }) => {
+  onStateUpdate?: (next: StudioState) => void;
+}> = ({ run, artifact, onPromoteWinner, onStateUpdate }) => {
   const [promoted, setPromoted] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [applyingIdx, setApplyingIdx] = useState<number | null>(null);
 
   useEffect(() => {
     setPromoted(false);
@@ -450,8 +943,23 @@ export const Engine3Preview: React.FC<{
     setTimeout(() => setCopied(false), 1800);
   };
 
+  const handleUseCandidate = async (idx: number, postText: string) => {
+    setApplyingIdx(idx);
+    try {
+      const updated = await updateRunContentApi(run.id, { body: postText });
+      onStateUpdate?.(updated);
+    } finally {
+      setApplyingIdx(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      <CreativeDirectionBanner
+        creativeDirection={artifact.creativeDirection}
+        scriptPolish={artifact.scriptPolish}
+      />
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Selected X / Threads Preview */}
         <div className="space-y-4 lg:col-span-5">
@@ -495,7 +1003,7 @@ export const Engine3Preview: React.FC<{
                   onClick={async () => {
                     await onPromoteWinner({
                       engineId: 'trend-jacking',
-                      hook: topCandidate.postText,
+                      hook: artifact.selectedPost || topCandidate.postText,
                       scriptSnippet: artifact.replyFunnelHook,
                       criticScore: topCandidate.criticScore,
                       notes: artifact.spikeSummary,
@@ -518,26 +1026,53 @@ export const Engine3Preview: React.FC<{
             Anti-Slop Critic Evaluation ({artifact.spikeSummary})
           </h4>
           <div className="space-y-2.5">
-            {artifact.candidates.map((cand, idx) => (
-              <div
-                key={idx}
-                className="rounded-lg border border-slate-800 bg-[#111827] p-4"
-              >
-                <div className="flex items-center justify-between font-mono text-xs tabular-nums">
-                  <span
-                    className={
-                      cand.verdict === 'publish' ? 'text-emerald-400 font-semibold' : 'text-red-400'
-                    }
-                  >
-                    {cand.verdict === 'publish' ? 'Publish Approved' : 'Rejected by Critic'} ·{' '}
-                    {cand.criticScore}/10
-                  </span>
-                  <span className="text-slate-400">{cand.charCount} / 230 chars</span>
+            {artifact.candidates.map((cand, idx) => {
+              const isSelected = artifact.selectedPost === cand.postText;
+              return (
+                <div
+                  key={idx}
+                  className={`rounded-lg border p-4 ${
+                    isSelected
+                      ? 'border-emerald-500/50 bg-[#111827]'
+                      : 'border-slate-800 bg-[#111827]/80'
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-mono text-xs tabular-nums">
+                    <span
+                      className={
+                        cand.verdict === 'publish'
+                          ? 'text-emerald-400 font-semibold'
+                          : 'text-red-400'
+                      }
+                    >
+                      {cand.verdict === 'publish' ? 'Publish Approved' : 'Rejected by Critic'} ·{' '}
+                      {cand.criticScore}/10
+                      {isSelected ? ' · Active Selected' : ''}
+                    </span>
+                    <span className="text-slate-400">{cand.charCount} / 230 chars</span>
+                  </div>
+                  <p className="mt-2 text-sm text-slate-100">{cand.postText}</p>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-2">
+                    <p className="text-xs text-slate-400">Reason: {cand.reason}</p>
+                    {onStateUpdate && !isSelected && (
+                      <button
+                        type="button"
+                        disabled={applyingIdx === idx}
+                        onClick={() => void handleUseCandidate(idx, cand.postText)}
+                        className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {applyingIdx === idx ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Check className="h-3 w-3" />
+                        )}
+                        <span>Use This Take</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <p className="mt-2 text-sm text-slate-100">{cand.postText}</p>
-                <p className="mt-1.5 text-xs text-slate-400">Reason: {cand.reason}</p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>
@@ -565,6 +1100,11 @@ export const Engine4Preview: React.FC<{
 
   return (
     <div className="space-y-5">
+      <CreativeDirectionBanner
+        creativeDirection={artifact.creativeDirection}
+        scriptPolish={artifact.scriptPolish}
+      />
+
       <div className="flex flex-col gap-3 rounded-lg border border-slate-800 bg-[#111827] p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="font-mono text-xs text-slate-400">

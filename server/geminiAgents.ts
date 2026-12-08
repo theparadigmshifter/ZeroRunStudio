@@ -2,20 +2,30 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type {
   AgentStepTrace,
   AiUsageEntry,
+  CampaignReferenceInput,
   CaptionSegment,
+  CreativeDirection,
   Engine1Artifact,
   Engine2Artifact,
   Engine3Artifact,
   Engine4Artifact,
   EngineId,
+  FieldIdeaSuggestion,
   GeneratedSearchIdea,
+  IdeaFieldType,
   PipelineRun,
   QualityTier,
+  ReviewLogEntry,
   ReviewStatus,
   SatireDraft,
+  SceneVisualCue,
+  ScriptPolishMeta,
   StudioConfig,
+  VisualMotif,
+  VisualStylePillar,
   WinnerEntry,
 } from '../src/types.ts';
+import { getIdeaModelOption, type IdeaModelOptionId } from '../src/lib/ideaModels.ts';
 import { computeTopicHash } from './trendsProxy.ts';
 import {
   appendAiUsageEntry,
@@ -26,8 +36,6 @@ import {
 
 const MODEL_NAME = 'gemini-4-hydrogen';
 const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
-const TERTIARY_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
-const QUATERNARY_FALLBACK_MODEL = 'gemini-3.5-flash';
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -121,10 +129,49 @@ function stripJsonFence(raw: string): string {
     .trim();
 }
 
-let activeQualityTier: QualityTier = 'standard';
-let activeUsageMeta: { operation: AiUsageEntry['operation']; engineId?: EngineId } = {
-  operation: 'engine-pipeline',
-};
+interface ReferenceContext {
+  campaignName?: string;
+  writerBrief: string;
+  visualBrief: string;
+  toneAnchors: string[];
+  visualKeywords: string[];
+  mustAvoid: string;
+}
+
+interface AgentCallContext {
+  qualityTier: QualityTier;
+  operation: AiUsageEntry['operation'];
+  engineId?: EngineId;
+  referenceContext?: ReferenceContext | null;
+}
+
+function sanitizeCameraMotionCue(raw: string | undefined): string {
+  const cleaned = (raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return 'Slow Push-In';
+  if (/ffmpeg|-vf|zoompan|scale=|crop=|min\(zoom/i.test(cleaned)) {
+    if (/zoom.*in|zoom\+|min\(zoom/i.test(cleaned)) return 'Slow Zoom In';
+    if (/zoom.*out|zoom-/i.test(cleaned)) return 'Slow Pull-Out';
+    if (/pan|x=|iw\//i.test(cleaned)) return 'Pan Across Frame';
+    return 'Ken Burns Push-In';
+  }
+  return cleaned.length > 26 ? `${cleaned.slice(0, 24).trim()}…` : cleaned;
+}
+
+function trimAtWordBoundary(text: string, maxLen: number): string {
+  const cleaned = text.trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  const slice = cleaned.slice(0, maxLen);
+  const lastSpace = slice.lastIndexOf(' ');
+  return (lastSpace > maxLen * 0.65 ? slice.slice(0, lastSpace) : slice).trim();
+}
+
+function escapeYamlString(val: string | undefined): string {
+  return (val ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ').trim();
+}
+
+function escapeMarkdownCell(val: string | undefined): string {
+  return (val ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
+}
 
 const inFlightRequestKeys = new Set<string>();
 const recentCompletedRequests = new Map<string, number>();
@@ -171,31 +218,67 @@ function acquireDuplicateGuard(key: string): () => void {
 
 async function callJsonAgent<T>(
   ai: GoogleGenAI,
+  ctx: AgentCallContext,
   systemInstruction: string,
   prompt: string,
   responseSchema: Record<string, unknown>,
-  thinkingLevel: ThinkingLevel
+  thinkingLevel: ThinkingLevel,
+  options?: {
+    inlineParts?: Array<{ inlineData: { mimeType: string; data: string } }>;
+    skipReferenceInjection?: boolean;
+  }
 ): Promise<{ data: T; latencyMs: number; model: string }> {
   assertDailyAiBudget();
   const start = Date.now();
   const effectiveThinking =
-    activeQualityTier === 'cinema' && thinkingLevel === ThinkingLevel.LOW
+    ctx.qualityTier === 'cinema' && thinkingLevel === ThinkingLevel.LOW
       ? ThinkingLevel.MEDIUM
       : thinkingLevel;
+
+  let enrichedSystemInstruction = systemInstruction;
+  const refCtx = ctx.referenceContext;
+  if (refCtx && !options?.skipReferenceInjection) {
+    const isVisualAgent =
+      /creative director|storyboard|halftone|visual/i.test(systemInstruction);
+    const refLines = [
+      '\n\n--- CAMPAIGN REFERENCE INPUT CHAIN (USER INSPIRATION BRIEF) ---',
+      refCtx.campaignName
+        ? `Campaign: ${refCtx.campaignName}`
+        : null,
+      isVisualAgent
+        ? `Visual Direction Anchor: ${refCtx.visualBrief}`
+        : `Writer & Voice Anchor: ${refCtx.writerBrief}`,
+      refCtx.toneAnchors.length > 0
+        ? `Tone Anchors: ${refCtx.toneAnchors.join(', ')}`
+        : null,
+      refCtx.visualKeywords.length > 0
+        ? `Visual Motifs & Vibe: ${refCtx.visualKeywords.join(', ')}`
+        : null,
+      refCtx.mustAvoid
+        ? `Strict Avoid List: ${refCtx.mustAvoid}`
+        : null,
+      'Honor these user-supplied inspiration materials naturally without sounding robotic.',
+    ].filter(Boolean);
+    enrichedSystemInstruction = `${systemInstruction}${refLines.join('\n')}`;
+  }
+
+  const contentsPayload =
+    options?.inlineParts && options.inlineParts.length > 0
+      ? { parts: [...options.inlineParts, { text: prompt }] }
+      : prompt;
+
   const attempts: Array<{ model: string; delayMs: number; useThinking: boolean }> =
-    activeQualityTier === 'draft'
+    ctx.qualityTier === 'draft'
       ? [
           { model: FALLBACK_MODEL, delayMs: 0, useThinking: false },
-          { model: TERTIARY_FALLBACK_MODEL, delayMs: 300, useThinking: false },
-          { model: MODEL_NAME, delayMs: 500, useThinking: false },
-          { model: QUATERNARY_FALLBACK_MODEL, delayMs: 800, useThinking: false },
+          { model: MODEL_NAME, delayMs: 400, useThinking: false },
+          { model: FALLBACK_MODEL, delayMs: 1200, useThinking: false },
         ]
       : [
           { model: MODEL_NAME, delayMs: 0, useThinking: true },
           { model: FALLBACK_MODEL, delayMs: 400, useThinking: false },
-          { model: TERTIARY_FALLBACK_MODEL, delayMs: 400, useThinking: false },
-          { model: QUATERNARY_FALLBACK_MODEL, delayMs: 700, useThinking: false },
-          { model: TERTIARY_FALLBACK_MODEL, delayMs: 1800, useThinking: false },
+          { model: MODEL_NAME, delayMs: 1200, useThinking: false },
+          { model: FALLBACK_MODEL, delayMs: 1800, useThinking: false },
         ];
 
   let lastError: unknown;
@@ -208,9 +291,9 @@ async function callJsonAgent<T>(
     try {
       const response = await ai.models.generateContent({
         model: attempt.model,
-        contents: prompt,
+        contents: contentsPayload,
         config: {
-          systemInstruction,
+          systemInstruction: enrichedSystemInstruction,
           responseMimeType: 'application/json',
           responseSchema: responseSchema as never,
           ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel: effectiveThinking } } : {}),
@@ -223,16 +306,17 @@ async function callJsonAgent<T>(
       }
       const parsed = JSON.parse(raw) as T;
       const usage = response.usageMetadata;
-      const inputTokens = usage?.promptTokenCount ?? Math.ceil((systemInstruction.length + prompt.length) / 4);
+      const inputTokens =
+        usage?.promptTokenCount ?? Math.ceil((enrichedSystemInstruction.length + prompt.length) / 4);
       const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(raw.length / 4);
       const totalTokens = usage?.totalTokenCount ?? inputTokens + outputTokens;
 
       try {
         appendAiUsageEntry({
-          operation: activeUsageMeta.operation,
-          engineId: activeUsageMeta.engineId,
+          operation: ctx.operation,
+          engineId: ctx.engineId,
           model: attempt.model,
-          qualityTier: activeQualityTier,
+          qualityTier: ctx.qualityTier,
           inputTokens,
           outputTokens,
           totalTokens,
@@ -252,10 +336,10 @@ async function callJsonAgent<T>(
         const formatted = formatGeminiError(err);
         try {
           appendAiUsageEntry({
-            operation: activeUsageMeta.operation,
-            engineId: activeUsageMeta.engineId,
+            operation: ctx.operation,
+            engineId: ctx.engineId,
             model: attempt.model,
-            qualityTier: activeQualityTier,
+            qualityTier: ctx.qualityTier,
             inputTokens: 0,
             outputTokens: 0,
             totalTokens: 0,
@@ -276,10 +360,10 @@ async function callJsonAgent<T>(
   const formatted = formatGeminiError(lastError);
   try {
     appendAiUsageEntry({
-      operation: activeUsageMeta.operation,
-      engineId: activeUsageMeta.engineId,
+      operation: ctx.operation,
+      engineId: ctx.engineId,
       model: lastAttemptedModel,
-      qualityTier: activeQualityTier,
+      qualityTier: ctx.qualityTier,
       inputTokens: 0,
       outputTokens: 0,
       totalTokens: 0,
@@ -295,8 +379,426 @@ async function callJsonAgent<T>(
   throw formatted;
 }
 
+const VALID_PILLARS = new Set<VisualStylePillar>([
+  'anime-noir',
+  'cyberpunk-brutalist',
+  'scifi-futurist',
+  'dark-noir-manga',
+]);
+
+const VALID_MOTIFS = new Set<VisualMotif>([
+  'monolith-grid',
+  'speed-lines',
+  'noir-venetian',
+  'hud-reticle',
+  'halftone-slash',
+  'skyline-rain',
+]);
+
+const DEFAULT_PALETTES: Record<VisualStylePillar, CreativeDirection['palette']> = {
+  'anime-noir': {
+    bgPrimary: '#07080F',
+    bgSecondary: '#111322',
+    accentPrimary: '#FF2A5F',
+    accentSecondary: '#38BDF8',
+    inkText: '#F8FAFC',
+  },
+  'cyberpunk-brutalist': {
+    bgPrimary: '#06090F',
+    bgSecondary: '#101521',
+    accentPrimary: '#00F0B5',
+    accentSecondary: '#F59E0B',
+    inkText: '#F1F5F9',
+  },
+  'scifi-futurist': {
+    bgPrimary: '#050A14',
+    bgSecondary: '#0E1729',
+    accentPrimary: '#38BDF8',
+    accentSecondary: '#A855F7',
+    inkText: '#F8FAFC',
+  },
+  'dark-noir-manga': {
+    bgPrimary: '#09090B',
+    bgSecondary: '#18181B',
+    accentPrimary: '#E11D48',
+    accentSecondary: '#FBBF24',
+    inkText: '#FAFAF9',
+  },
+};
+
+function sanitizeHexColor(val: string | undefined, fallback: string): string {
+  return typeof val === 'string' && /^#[0-9A-Fa-f]{6}$/.test(val.trim()) ? val.trim() : fallback;
+}
+
+const CHAIN_TONE_GUIDES: Record<EngineId, string> = {
+  'satire-commentary':
+    'CHAIN 01 (Satirical Tech & Gaming VO): Write like an elite late-night cyberpunk essayist + standup comic. Crisp 2-second cold-open hook with immediate irony, short punchy rhythmic beats for voiceover delivery, zero generic YouTuber hype ("let\'s dive in", "buckle up", "insane"), razor-sharp hardware/culture specificity, strictly 80–115 spoken words.',
+  'vintage-comic':
+    'CHAIN 02 (Dark-Noir Graphic Novel & Weird History VO): Write like a prestige animated anthology narrator (Cowboy Bebop / Sin City / Akira documentary energy). Drop the listener straight into a vivid sensory scene, escalate bizarre historical irony across beats, and land a haunting or darkly funny closing line, strictly 120–155 spoken words.',
+  'trend-jacking':
+    'CHAIN 03 (High-Signal X / Threads Voice): Write like a sharp industry insider dropping an instantly quotable observation. Strictly <= 220 characters, zero hashtags, zero emojis, zero corporate stiffness. Polish the reply funnel so it sounds like an understated peer recommendation.',
+  'seo-directory':
+    'CHAIN 04 (Authoritative Lab-Reviewer Editorial Copy): Write crisp, opinionated hardware/software verdict prose with concrete trade-offs, zero filler adjectives, and sharp buyer clarity.',
+};
+
+async function runProfessionalScriptwriterAgent(params: {
+  ai: GoogleGenAI;
+  ctx: AgentCallContext;
+  engineId: EngineId;
+  topicTitle: string;
+  draftHook: string;
+  draftBody: string;
+  secondaryCopy?: string;
+}): Promise<{
+  polishedHook: string;
+  polishedBody: string;
+  polishedSecondary: string;
+  scriptPolish: ScriptPolishMeta;
+  step: AgentStepTrace;
+}> {
+  const { ai, ctx, engineId, topicTitle, draftHook, draftBody, secondaryCopy = '' } = params;
+  const chainGuide = CHAIN_TONE_GUIDES[engineId];
+
+  const res = await callJsonAgent<{
+    polishedHook: string;
+    polishedBody: string;
+    polishedSecondary: string;
+    chainToneProfile: string;
+    voDeliveryStyle: string;
+    pacingNotes: string;
+    emphasisWords: string[];
+    polishSummary: string;
+  }>(
+    ai,
+    ctx,
+    `You are the Showrunner & Professional Scriptwriter Sub-Agent for ZeroRun Studio. Your sole job is to elevate rough AI drafts into broadcast-grade voiceover scripts and razor-sharp copy tailored to the target chain. Eliminate robotic phrasing, clichés, stiff transitions, and flat cadence. Optimize rhythm for spoken human breath and dramatic timing.\n\n${chainGuide}`,
+    `Topic: ${topicTitle}\nCurrent Hook / Lead: ${draftHook}\nCurrent Script / Copy:\n${draftBody}\n${secondaryCopy ? `Secondary Copy (Reply Funnel / CTA):\n${secondaryCopy}` : ''}\n\nRewrite and polish the hook, body, and secondary copy (preserve core factual specifics) and return concrete VO delivery/pacing instructions.`,
+    {
+      type: Type.OBJECT,
+      properties: {
+        polishedHook: { type: Type.STRING, description: 'Upgraded 2-3 second hook or headline lead.' },
+        polishedBody: { type: Type.STRING, description: 'Broadcast-polished VO script or copy.' },
+        polishedSecondary: { type: Type.STRING, description: 'Polished secondary CTA or reply funnel (or empty string if unused).' },
+        chainToneProfile: { type: Type.STRING, description: 'Concise label for the calibrated tone profile.' },
+        voDeliveryStyle: { type: Type.STRING, description: 'Exact vocal delivery direction (cadence, pitch, attitude).' },
+        pacingNotes: { type: Type.STRING, description: 'Breath pauses, beat drops, and emphasis timing.' },
+        emphasisWords: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: '4-6 punch words that should pop visually in kinetic captions.',
+        },
+        polishSummary: { type: Type.STRING, description: '1-sentence summary of what was elevated in this pass.' },
+      },
+      required: [
+        'polishedHook',
+        'polishedBody',
+        'polishedSecondary',
+        'chainToneProfile',
+        'voDeliveryStyle',
+        'pacingNotes',
+        'emphasisWords',
+        'polishSummary',
+      ],
+    },
+    ThinkingLevel.MEDIUM
+  );
+
+  const polishedBody =
+    engineId === 'trend-jacking'
+      ? trimAtWordBoundary(res.data.polishedBody, 230)
+      : res.data.polishedBody.trim();
+
+  const scriptPolish: ScriptPolishMeta = {
+    chainToneProfile: res.data.chainToneProfile.trim(),
+    voDeliveryStyle: res.data.voDeliveryStyle.trim(),
+    pacingNotes: res.data.pacingNotes.trim(),
+    emphasisWords: (res.data.emphasisWords ?? []).slice(0, 6),
+    polishSummary: res.data.polishSummary.trim(),
+  };
+
+  const step: AgentStepTrace = {
+    agentName: 'Sub-Agent · Professional Scriptwriter',
+    role: `Polishes VO cadence, spoken rhythm, and copy tone for ${engineId}`,
+    model: res.model,
+    latencyMs: res.latencyMs,
+    status: 'completed',
+    summary: `${scriptPolish.chainToneProfile}: ${scriptPolish.polishSummary}`,
+    outputPayload: {
+      chainToneProfile: scriptPolish.chainToneProfile,
+      voDeliveryStyle: scriptPolish.voDeliveryStyle,
+      pacingNotes: scriptPolish.pacingNotes,
+      emphasisWords: scriptPolish.emphasisWords,
+      polishedHook: res.data.polishedHook,
+      polishedBody,
+    },
+  };
+
+  return {
+    polishedHook: res.data.polishedHook.trim() || draftHook,
+    polishedBody: polishedBody || draftBody,
+    polishedSecondary: res.data.polishedSecondary.trim() || secondaryCopy,
+    scriptPolish,
+    step,
+  };
+}
+
+async function runCreativeDirectorAgent(params: {
+  ai: GoogleGenAI;
+  ctx: AgentCallContext;
+  engineId: EngineId;
+  topicTitle: string;
+  polishedHook: string;
+  polishedBody: string;
+  scriptPolish: ScriptPolishMeta;
+  criticScore: number;
+  isAutoMode: boolean;
+}): Promise<{
+  creativeDirection: CreativeDirection;
+  step: AgentStepTrace;
+}> {
+  const { ai, ctx, engineId, topicTitle, polishedHook, polishedBody, scriptPolish, criticScore, isAutoMode } =
+    params;
+
+  const res = await callJsonAgent<{
+    stylePillar: VisualStylePillar;
+    aestheticLabel: string;
+    inspirations: string[];
+    palette: {
+      bgPrimary: string;
+      bgSecondary: string;
+      accentPrimary: string;
+      accentSecondary: string;
+      inkText: string;
+    };
+    typographyStyle: string;
+    cameraLanguage: string;
+    soundDesignCue: string;
+    sceneBeats: Array<{
+      beatLabel: string;
+      startPct: number;
+      shotType: string;
+      lighting: string;
+      motif: VisualMotif;
+      focalCaption: string;
+    }>;
+    directorScore: number;
+    autoModeApproved: boolean;
+    approvalVerdict: string;
+  }>(
+    ai,
+    ctx,
+    `You are the Creative Director Sub-Agent for ZeroRun Studio. You establish a unified, unmistakable, high-taste visual identity drawn from our studio's signature canon: Anime (Akira, Ghost in the Shell, Cowboy Bebop cel-drama), Sci-Fi, Cyberpunk, Dark Noir (high-contrast chiaroscuro rain & ink), Brutalist (monolithic Swiss/concrete typographic grids), and Futurist (kinetic diagonal speed lines & tactical HUD geometry).
+
+In Auto Mode, YOU are the final Creative Approval Gate before publishing. Grade the combined package (VO script sharpness + visual cohesion + originality) strictly from 1 to 10. Set autoModeApproved=true ONLY when directorScore >= 8 AND the upstream Critic score is >= 8 AND the copy has zero generic filler.
+
+Choose stylePillar from: "anime-noir", "cyberpunk-brutalist", "scifi-futurist", "dark-noir-manga".
+For sceneBeats, output 4 to 6 chronological beats (startPct progressing smoothly from 0.0 to 0.85) with motif strictly from: "monolith-grid", "speed-lines", "noir-venetian", "hud-reticle", "halftone-slash", "skyline-rain".
+Keep palette colors rich dark cinema hex backgrounds (#05080F to #18181B) paired with striking high-contrast cinema accents and crisp readable inkText (#F1F5F9 or #FAFAF9).`,
+    `Engine Chain: ${engineId}
+Auto Mode Active: ${isAutoMode ? 'YES (Creative Director holds final pre-publish approval authority)' : 'NO (Manual Studio Review)'}
+Upstream Critic Score: ${criticScore}/10
+Topic: ${topicTitle}
+Polished Hook: ${polishedHook}
+VO Tone Profile: ${scriptPolish.chainToneProfile} (${scriptPolish.voDeliveryStyle})
+Polished Script / Copy:
+${polishedBody}`,
+    {
+      type: Type.OBJECT,
+      properties: {
+        stylePillar: {
+          type: Type.STRING,
+          enum: ['anime-noir', 'cyberpunk-brutalist', 'scifi-futurist', 'dark-noir-manga'],
+        },
+        aestheticLabel: { type: Type.STRING, description: 'Unified art direction title.' },
+        inspirations: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: '3-4 visual reference pillars (e.g. Anime, Dark Noir, Brutalist, Cyberpunk).',
+        },
+        palette: {
+          type: Type.OBJECT,
+          properties: {
+            bgPrimary: { type: Type.STRING },
+            bgSecondary: { type: Type.STRING },
+            accentPrimary: { type: Type.STRING },
+            accentSecondary: { type: Type.STRING },
+            inkText: { type: Type.STRING },
+          },
+          required: ['bgPrimary', 'bgSecondary', 'accentPrimary', 'accentSecondary', 'inkText'],
+        },
+        typographyStyle: { type: Type.STRING },
+        cameraLanguage: { type: Type.STRING },
+        soundDesignCue: { type: Type.STRING },
+        sceneBeats: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              beatLabel: { type: Type.STRING },
+              startPct: { type: Type.NUMBER },
+              shotType: { type: Type.STRING },
+              lighting: { type: Type.STRING },
+              motif: {
+                type: Type.STRING,
+                enum: [
+                  'monolith-grid',
+                  'speed-lines',
+                  'noir-venetian',
+                  'hud-reticle',
+                  'halftone-slash',
+                  'skyline-rain',
+                ],
+              },
+              focalCaption: { type: Type.STRING, description: '3-6 word brutalist graphic callout.' },
+            },
+            required: ['beatLabel', 'startPct', 'shotType', 'lighting', 'motif', 'focalCaption'],
+          },
+        },
+        directorScore: { type: Type.INTEGER, description: 'Strict 1-10 cohesion and craft score.' },
+        autoModeApproved: { type: Type.BOOLEAN },
+        approvalVerdict: { type: Type.STRING, description: 'Concise director sign-off or rejection note.' },
+      },
+      required: [
+        'stylePillar',
+        'aestheticLabel',
+        'inspirations',
+        'palette',
+        'typographyStyle',
+        'cameraLanguage',
+        'soundDesignCue',
+        'sceneBeats',
+        'directorScore',
+        'autoModeApproved',
+        'approvalVerdict',
+      ],
+    },
+    ThinkingLevel.MEDIUM
+  );
+
+  const pillar: VisualStylePillar = VALID_PILLARS.has(res.data.stylePillar)
+    ? res.data.stylePillar
+    : engineId === 'vintage-comic'
+      ? 'dark-noir-manga'
+      : 'cyberpunk-brutalist';
+  const fallbackPalette = DEFAULT_PALETTES[pillar];
+
+  const directorScore = Math.max(1, Math.min(10, Math.round(res.data.directorScore ?? 8)));
+  const approved = Boolean(res.data.autoModeApproved) && directorScore >= 8 && criticScore >= 8;
+
+  const rawBeats = (res.data.sceneBeats ?? []).slice(0, 6);
+  const sceneBeats: SceneVisualCue[] =
+    rawBeats.length > 0
+      ? rawBeats.map((b, idx) => ({
+          beatLabel: b.beatLabel?.trim() || `0${idx + 1} · BEAT`,
+          startPct:
+            typeof b.startPct === 'number' && Number.isFinite(b.startPct)
+              ? Math.max(0, Math.min(0.92, Number(b.startPct.toFixed(2))))
+              : Number((idx / Math.max(1, rawBeats.length)).toFixed(2)),
+          shotType: b.shotType?.trim() || 'Low-angle brutalist push-in',
+          lighting: b.lighting?.trim() || 'Chiaroscuro rim light through rain haze',
+          motif: VALID_MOTIFS.has(b.motif)
+            ? b.motif
+            : (['skyline-rain', 'monolith-grid', 'speed-lines', 'hud-reticle'] as VisualMotif[])[
+                idx % 4
+              ],
+          focalCaption: (b.focalCaption?.trim() || polishedHook).slice(0, 48).toUpperCase(),
+        }))
+      : [
+          {
+            beatLabel: '01 · COLD OPEN',
+            startPct: 0,
+            shotType: 'Dutch-tilt anime close-up',
+            lighting: 'Hard noir key light',
+            motif: 'skyline-rain',
+            focalCaption: polishedHook.slice(0, 42).toUpperCase(),
+          },
+          {
+            beatLabel: '02 · ESCALATION',
+            startPct: 0.35,
+            shotType: 'Brutalist orthographic cut',
+            lighting: 'Rim-lit concrete haze',
+            motif: 'monolith-grid',
+            focalCaption: 'SIGNAL OVER NOISE',
+          },
+          {
+            beatLabel: '03 · TURN',
+            startPct: 0.68,
+            shotType: 'Kinetic anime whip-pan',
+            lighting: 'High-contrast accent strobe',
+            motif: 'speed-lines',
+            focalCaption: 'REALITY CHECK',
+          },
+        ];
+
+  const creativeDirection: CreativeDirection = {
+    stylePillar: pillar,
+    aestheticLabel: res.data.aestheticLabel?.trim() || 'Cyberpunk Brutalist Noir',
+    inspirations:
+      Array.isArray(res.data.inspirations) && res.data.inspirations.length > 0
+        ? res.data.inspirations.slice(0, 5)
+        : ['Anime', 'Cyberpunk', 'Dark Noir', 'Brutalist'],
+    palette: {
+      bgPrimary: sanitizeHexColor(res.data.palette?.bgPrimary, fallbackPalette.bgPrimary),
+      bgSecondary: sanitizeHexColor(res.data.palette?.bgSecondary, fallbackPalette.bgSecondary),
+      accentPrimary: sanitizeHexColor(res.data.palette?.accentPrimary, fallbackPalette.accentPrimary),
+      accentSecondary: sanitizeHexColor(
+        res.data.palette?.accentSecondary,
+        fallbackPalette.accentSecondary
+      ),
+      inkText: sanitizeHexColor(res.data.palette?.inkText, fallbackPalette.inkText),
+    },
+    typographyStyle:
+      res.data.typographyStyle?.trim() || 'Brutalist Display Headlines + Mono HUD Telemetry',
+    cameraLanguage:
+      res.data.cameraLanguage?.trim() || 'Anime whip-pans, 24fps impact frames, noir tilt',
+    soundDesignCue:
+      res.data.soundDesignCue?.trim() || 'Deep analog synth drone + rain texture + crisp cut clicks',
+    sceneBeats,
+    directorScore,
+    autoModeApproved: approved,
+    approvalVerdict:
+      res.data.approvalVerdict?.trim() ||
+      (approved
+        ? 'Approved for unified visual and VO studio release.'
+        : 'Held for manual creative review before publishing.'),
+  };
+
+  const step: AgentStepTrace = {
+    agentName: isAutoMode
+      ? 'Sub-Agent · Creative Director (Auto-Gate)'
+      : 'Sub-Agent · Creative Director',
+    role: isAutoMode
+      ? 'Sets anime/noir/brutalist look & holds Auto-Mode pre-publish approval'
+      : 'Directs unified anime/sci-fi/noir/brutalist visual look & scene beats',
+    model: res.model,
+    latencyMs: res.latencyMs,
+    status: approved ? 'completed' : isAutoMode ? 'aborted' : 'rewrite_triggered',
+    summary: `${creativeDirection.aestheticLabel} (${directorScore}/10) · ${
+      approved
+        ? isAutoMode
+          ? 'Auto-Mode Approved for Post'
+          : 'Director Recommended'
+        : 'Held for Review'
+    }`,
+    outputPayload: {
+      stylePillar: creativeDirection.stylePillar,
+      aestheticLabel: creativeDirection.aestheticLabel,
+      inspirations: creativeDirection.inspirations,
+      directorScore: creativeDirection.directorScore,
+      autoModeApproved: creativeDirection.autoModeApproved,
+      approvalVerdict: creativeDirection.approvalVerdict,
+      cameraLanguage: creativeDirection.cameraLanguage,
+      soundDesignCue: creativeDirection.soundDesignCue,
+      sceneBeats: creativeDirection.sceneBeats,
+    },
+  };
+
+  return { creativeDirection, step };
+}
+
 async function runEngine1Satire(
   ai: GoogleGenAI,
+  ctx: AgentCallContext,
   topicTitle: string,
   topicSnippet: string,
   sourceCommunity: string,
@@ -324,6 +826,7 @@ async function runEngine1Satire(
     contrastPremise: string;
   }>(
     ai,
+    ctx,
     'You are Agent 1 (Angle Extractor) in a deadpan gaming and tech satire writers room. Summarize the thread and isolate the single most absurd, ironic, or hyper-specific detail that exposes industry hype or gamer reality.',
     `Source: ${sourceCommunity}\nTopic: ${topicTitle}\nContext: ${topicSnippet || topicTitle}`,
     {
@@ -389,6 +892,7 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
 
   const writerRes = await callJsonAgent<{ drafts: Array<{ hook: string; script: string }> }>(
     ai,
+    ctx,
     'You are Agent 2 (Deadpan Scriptwriter). You write razor-sharp, deadpan 45-second spoken commentary scripts with zero filler and zero enthusiastic YouTuber clichés.',
     writerPrompt,
     writerSchema,
@@ -441,6 +945,7 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
       rewriteInstruction: string;
     }>(
       ai,
+      ctx,
       'You are Agent 3 (The Ruthless Critic). Grade each script strictly from 1 to 10 on comedic sting, originality, and deadpan pacing. Be brutally honest: generic summaries get 4–6; genuine sharp satire earns 8–10. Never inflate scores.',
       `Evaluate these 3 drafts for "${topicTitle}":\n\n${formatted}`,
       criticSchema,
@@ -483,9 +988,19 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
     detail: 'Grading 3 script drafts against >= 8/10 quality threshold...',
   });
 
-  const pass1Critic = await evaluateDrafts(writerRes.data.drafts.slice(0, 3), 1);
+  const initialDrafts =
+    Array.isArray(writerRes.data.drafts) && writerRes.data.drafts.length > 0
+      ? writerRes.data.drafts.slice(0, 3)
+      : [
+          {
+            hook: angleRes.data.angle,
+            script: `${angleRes.data.angle} ${angleRes.data.absurdityDetail} ${angleRes.data.contrastPremise}`,
+          },
+        ];
+
+  const pass1Critic = await evaluateDrafts(initialDrafts, 1);
   let allDrafts = [...pass1Critic.mapped];
-  let bestDraft = pass1Critic.mapped[pass1Critic.bestIdx];
+  let bestDraft: SatireDraft = pass1Critic.mapped[pass1Critic.bestIdx] ?? pass1Critic.mapped[0];
   let finalScore = pass1Critic.maxScore;
   let runStatus: 'passed' | 'rewritten' | 'aborted' = finalScore >= 8 ? 'passed' : 'aborted';
 
@@ -506,6 +1021,7 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
   if (finalScore < 8) {
     const rewriteRes = await callJsonAgent<{ drafts: Array<{ hook: string; script: string }> }>(
       ai,
+      ctx,
       'You are Agent 2 (Deadpan Scriptwriter) executing a mandatory Critic Rewrite. Fix every weakness identified by the Ruthless Critic, tighten the hook to 3 seconds, and cut every bland phrase.',
       `Original Topic: ${topicTitle}\nAngle: ${angleRes.data.angle}\nCritic Rejection Notes: ${pass1Critic.rewriteInstruction}\nWeak Drafts:\n${pass1Critic.mapped
         .map((d) => `- (${d.criticScore}/10) ${d.script} | Critique: ${d.criticFeedback}`)
@@ -524,9 +1040,13 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
       outputPayload: rewriteRes.data,
     });
 
-    const pass2Critic = await evaluateDrafts(rewriteRes.data.drafts.slice(0, 3), 2);
+    const rewriteDrafts =
+      Array.isArray(rewriteRes.data.drafts) && rewriteRes.data.drafts.length > 0
+        ? rewriteRes.data.drafts.slice(0, 3)
+        : initialDrafts;
+    const pass2Critic = await evaluateDrafts(rewriteDrafts, 2);
     allDrafts = [...allDrafts, ...pass2Critic.mapped];
-    if (pass2Critic.maxScore >= finalScore) {
+    if (pass2Critic.maxScore >= finalScore && pass2Critic.mapped[pass2Critic.bestIdx]) {
       bestDraft = pass2Critic.mapped[pass2Critic.bestIdx];
       finalScore = pass2Critic.maxScore;
     }
@@ -557,9 +1077,57 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
   }
 
   onStepProgress?.({
-    progress: 86,
+    progress: 78,
+    step: 'Sub-Agent · Professional Scriptwriter VO Polish',
+    detail: `Elevating cadence, pauses, and deadpan punch for "${topicTitle.slice(0, 52)}"...`,
+  });
+
+  // Sub-Agent A: Professional Scriptwriter Polish (Chain 01)
+  const polishRes = await runProfessionalScriptwriterAgent({
+    ai,
+    ctx,
+    engineId: 'satire-commentary',
+    topicTitle,
+    draftHook: bestDraft.hook,
+    draftBody: bestDraft.script,
+  });
+  steps.push(polishRes.step);
+
+  const polishedBestDraft: SatireDraft = {
+    ...bestDraft,
+    hook: polishRes.polishedHook,
+    script: polishRes.polishedBody,
+    wordCount: countWords(polishRes.polishedBody),
+  };
+  const winningIdx = allDrafts.findIndex((d) => d.id === bestDraft.id);
+  if (winningIdx >= 0) {
+    allDrafts[winningIdx] = polishedBestDraft;
+  }
+
+  onStepProgress?.({
+    progress: 85,
+    step: 'Sub-Agent · Creative Director Look & Auto-Gate',
+    detail: 'Designing anime/noir/brutalist visual beats & evaluating publish approval...',
+  });
+
+  // Sub-Agent B: Creative Director Look & Approval Gate
+  const directorRes = await runCreativeDirectorAgent({
+    ai,
+    ctx,
+    engineId: 'satire-commentary',
+    topicTitle,
+    polishedHook: polishedBestDraft.hook,
+    polishedBody: polishedBestDraft.script,
+    scriptPolish: polishRes.scriptPolish,
+    criticScore: finalScore,
+    isAutoMode: ctx.operation === 'workflow-run',
+  });
+  steps.push(directorRes.step);
+
+  onStepProgress?.({
+    progress: 91,
     step: 'Agent 4 · Packaging Title, Tags & Affiliate Links',
-    detail: `Best score ${finalScore}/10 · Generating Shorts metadata...`,
+    detail: `Director ${directorRes.creativeDirection.directorScore}/10 · Generating Shorts metadata...`,
   });
 
   // Step 4: Packaging & Affiliate Pinned Comment
@@ -569,9 +1137,11 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
     pinnedComment: string;
   }>(
     ai,
+    ctx,
     'You are the Publishing & Monetization Packager. Create a high-CTR YouTube Shorts title (under 65 chars), 6 relevant tags, and a natural deadpan pinned comment linking to the creator storefront or waitlist.',
     `Topic: ${topicTitle}
-Winning Script: ${bestDraft.script}
+Winning Script: ${polishedBestDraft.script}
+Visual Style: ${directorRes.creativeDirection.aestheticLabel}
 Amazon Tag: ${config.affiliates.amazonTag}
 Humble Link: ${config.affiliates.humblePartnerUrl}
 Startup Waitlist: ${config.affiliates.startupWaitlistUrl}`,
@@ -597,8 +1167,6 @@ Startup Waitlist: ${config.affiliates.startupWaitlistUrl}`,
     outputPayload: pkgRes.data,
   });
 
-  const winningIdx = allDrafts.findIndex((d) => d.id === bestDraft.id);
-
   return {
     status: runStatus,
     finalScore,
@@ -615,13 +1183,16 @@ Startup Waitlist: ${config.affiliates.startupWaitlistUrl}`,
       pinnedComment: pkgRes.data.pinnedComment,
       ttsVoice: config.voiceName,
       ttsRate: config.voiceRate,
-      captionSegments: buildCaptionSegments(bestDraft.script, config.voiceRate),
+      captionSegments: buildCaptionSegments(polishedBestDraft.script, config.voiceRate),
+      scriptPolish: polishRes.scriptPolish,
+      creativeDirection: directorRes.creativeDirection,
     },
   };
 }
 
 async function runEngine2Comic(
   ai: GoogleGenAI,
+  ctx: AgentCallContext,
   topicTitle: string,
   topicSnippet: string,
   config: StudioConfig,
@@ -647,6 +1218,7 @@ async function runEngine2Comic(
     visualMotif: string;
   }>(
     ai,
+    ctx,
     'You are the Weird History & Science Researcher for an evergreen 1890s vintage comic-book explainer channel. Uncover bizarre factual ironies, historical rivalries, or strange evolutionary details.',
     `Topic: ${topicTitle}\nContext: ${topicSnippet || topicTitle}`,
     {
@@ -695,7 +1267,8 @@ async function runEngine2Comic(
     tags: string[];
   }>(
     ai,
-    'You are the 1890s Comic-Book Narrative Director. Write a crisp 60-second documentary narration script (125–155 words) and break it into exactly 6 vivid vintage halftone comic panels with punchy narration banners, period dialogue speech bubbles, FFmpeg pan/zoom motion directives, and a print-on-demand poster CTA.',
+    ctx,
+    'You are the 1890s Comic-Book Narrative Director. Write a crisp 60-second documentary narration script (125–155 words) and break it into exactly 6 vivid vintage halftone comic panels with punchy narration banners, period dialogue speech bubbles, concise 2-to-4 word cinematic camera motion labels (such as "Slow Push-In", "Pan Left to Right", "Dutch Tilt Zoom", "Whip Pan", "Slow Pull-Out" — NEVER output raw ffmpeg CLI commands), and a print-on-demand poster CTA.',
     `Episode: ${researchRes.data.episodeTitle}
 Era & Theme: ${researchRes.data.eraAndTheme}
 Key Facts: ${researchRes.data.weirdFacts.join(' | ')}
@@ -712,7 +1285,10 @@ Print Store URL: ${config.affiliates.printfulStoreUrl}`,
               panelNumber: { type: Type.INTEGER },
               sceneDescription: { type: Type.STRING },
               halftonePalette: { type: Type.STRING },
-              cameraMotion: { type: Type.STRING },
+              cameraMotion: {
+                type: Type.STRING,
+                description: 'Concise 2-4 word camera direction like "Slow Push-In" or "Pan Left to Right" (no CLI commands).',
+              },
               narrationBanner: { type: Type.STRING },
               speechBubble: { type: Type.STRING },
               speaker: { type: Type.STRING },
@@ -759,6 +1335,7 @@ Print Store URL: ${config.affiliates.printfulStoreUrl}`,
   const panels = storyboardRes.data.panels.slice(0, 6).map((p, idx) => ({
     ...p,
     panelNumber: idx + 1,
+    cameraMotion: sanitizeCameraMotionCue(p.cameraMotion),
     halftonePalette: (validPalettes.has(p.halftonePalette)
       ? p.halftonePalette
       : (['sepia-crimson', 'slate-ochre', 'cobalt-cream', 'charcoal-amber'] as const)[
@@ -766,27 +1343,66 @@ Print Store URL: ${config.affiliates.printfulStoreUrl}`,
         ]) as Engine2Artifact['panels'][number]['halftonePalette'],
   }));
 
+  onStepProgress?.({
+    progress: 82,
+    step: 'Sub-Agent · Professional Scriptwriter VO Polish',
+    detail: `Polishing noir graphic-novel narration for "${researchRes.data.episodeTitle}"...`,
+  });
+
+  const polishRes = await runProfessionalScriptwriterAgent({
+    ai,
+    ctx,
+    engineId: 'vintage-comic',
+    topicTitle,
+    draftHook: researchRes.data.episodeTitle,
+    draftBody: storyboardRes.data.narrationScript,
+    secondaryCopy: storyboardRes.data.posterPrintCta,
+  });
+  steps.push(polishRes.step);
+
+  onStepProgress?.({
+    progress: 89,
+    step: 'Sub-Agent · Creative Director Visual Styling',
+    detail: 'Applying dark-noir manga, anime chiaroscuro, and brutalist graphic framing...',
+  });
+
+  const directorRes = await runCreativeDirectorAgent({
+    ai,
+    ctx,
+    engineId: 'vintage-comic',
+    topicTitle,
+    polishedHook: polishRes.polishedHook,
+    polishedBody: polishRes.polishedBody,
+    scriptPolish: polishRes.scriptPolish,
+    criticScore: 9,
+    isAutoMode: ctx.operation === 'workflow-run',
+  });
+  steps.push(directorRes.step);
+
   return {
     status: 'passed',
-    finalScore: 9,
+    finalScore: Math.max(8, directorRes.creativeDirection.directorScore),
     steps,
     artifact: {
       kind: 'vintage-comic',
       episodeTitle: researchRes.data.episodeTitle,
       eraAndTheme: researchRes.data.eraAndTheme,
-      narrationScript: storyboardRes.data.narrationScript,
-      wordCount: countWords(storyboardRes.data.narrationScript),
+      narrationScript: polishRes.polishedBody,
+      wordCount: countWords(polishRes.polishedBody),
       panels,
       posterPrintTitle: storyboardRes.data.posterPrintTitle,
-      posterPrintCta: storyboardRes.data.posterPrintCta,
+      posterPrintCta: polishRes.polishedSecondary || storyboardRes.data.posterPrintCta,
       youtubeTitle: storyboardRes.data.youtubeTitle,
       tags: storyboardRes.data.tags.slice(0, 6),
+      scriptPolish: polishRes.scriptPolish,
+      creativeDirection: directorRes.creativeDirection,
     },
   };
 }
 
 async function runEngine3TrendJack(
   ai: GoogleGenAI,
+  ctx: AgentCallContext,
   topicTitle: string,
   topicSnippet: string,
   config: StudioConfig,
@@ -817,6 +1433,7 @@ async function runEngine3TrendJack(
     replyFunnelHook: string;
   }>(
     ai,
+    ctx,
     'You are an autonomous X and Threads trend-jacking satirist. Write 4 razor-sharp one-liners (strictly <= 230 characters each, zero hashtags, zero emojis) reacting to breaking tech/gaming/startup chatter, plus 1 subtle reply funnel linking to the Beehiiv newsletter or waitlist.',
     `Trend: ${topicTitle}\nContext: ${topicSnippet || topicTitle}\nNewsletter URL: ${config.affiliates.beehiivNewsletterUrl}\nWaitlist URL: ${config.affiliates.startupWaitlistUrl}\n${fewShot ? `Proven winners:\n${fewShot}` : ''}`,
     {
@@ -841,6 +1458,11 @@ async function runEngine3TrendJack(
     outputPayload: writerRes.data,
   });
 
+  const rawCandidates =
+    Array.isArray(writerRes.data.candidates) && writerRes.data.candidates.length > 0
+      ? writerRes.data.candidates.slice(0, 4)
+      : [trimAtWordBoundary(writerRes.data.spikeSummary || topicTitle, 220)];
+
   const criticRes = await callJsonAgent<{
     reviews: Array<{
       index: number;
@@ -850,8 +1472,9 @@ async function runEngine3TrendJack(
     }>;
   }>(
     ai,
+    ctx,
     'You are the Anti-Slop Social Critic. Filter out generic corporate replies, try-hard jokes, or bland summaries. Only takes scoring >= 8 receive verdict "publish"; all others receive "rejected".',
-    `Evaluate these 4 takes for "${topicTitle}":\n${writerRes.data.candidates
+    `Evaluate these 4 takes for "${topicTitle}":\n${rawCandidates
       .map((c, i) => `${i}: ${c}`)
       .join('\n')}`,
     {
@@ -876,7 +1499,7 @@ async function runEngine3TrendJack(
     ThinkingLevel.LOW
   );
 
-  const candidates = writerRes.data.candidates.slice(0, 4).map((postText, idx) => {
+  const candidates = rawCandidates.map((postText, idx) => {
     const rev = criticRes.data.reviews.find((r) => r.index === idx) ?? criticRes.data.reviews[idx];
     const score = Math.max(1, Math.min(10, Math.round(rev?.score ?? 6)));
     return {
@@ -888,9 +1511,14 @@ async function runEngine3TrendJack(
     };
   });
 
-  const sorted = [...candidates].sort((a, b) => b.criticScore - a.criticScore);
-  const best = sorted[0];
-  const passed = best && best.criticScore >= 8;
+  let bestIndex = 0;
+  candidates.forEach((cand, idx) => {
+    if (cand.criticScore > candidates[bestIndex].criticScore) {
+      bestIndex = idx;
+    }
+  });
+  const best = candidates[bestIndex];
+  const passed = Boolean(best && best.criticScore >= 8);
 
   steps.push({
     agentName: 'Agent 2 · Anti-Slop Critic Filter',
@@ -904,6 +1532,51 @@ async function runEngine3TrendJack(
     outputPayload: candidates,
   });
 
+  onStepProgress?.({
+    progress: 78,
+    step: 'Sub-Agent · Professional Scriptwriter Copy Polish',
+    detail: 'Sharpening insider tone and stripping corporate stiffness...',
+  });
+
+  const polishRes = await runProfessionalScriptwriterAgent({
+    ai,
+    ctx,
+    engineId: 'trend-jacking',
+    topicTitle,
+    draftHook: writerRes.data.spikeSummary,
+    draftBody: best?.postText ?? '',
+    secondaryCopy: writerRes.data.replyFunnelHook,
+  });
+  steps.push(polishRes.step);
+
+  const finalSelectedPost = trimAtWordBoundary(polishRes.polishedBody || best?.postText || '', 230);
+  if (candidates[bestIndex] && finalSelectedPost) {
+    candidates[bestIndex] = {
+      ...candidates[bestIndex],
+      postText: finalSelectedPost,
+      charCount: finalSelectedPost.length,
+    };
+  }
+
+  onStepProgress?.({
+    progress: 88,
+    step: 'Sub-Agent · Creative Director Brand & Auto-Gate',
+    detail: 'Aligning cyberpunk/brutalist thread tone & checking Auto-Mode approval...',
+  });
+
+  const directorRes = await runCreativeDirectorAgent({
+    ai,
+    ctx,
+    engineId: 'trend-jacking',
+    topicTitle,
+    polishedHook: polishRes.polishedHook,
+    polishedBody: finalSelectedPost,
+    scriptPolish: polishRes.scriptPolish,
+    criticScore: best?.criticScore ?? 0,
+    isAutoMode: ctx.operation === 'workflow-run',
+  });
+  steps.push(directorRes.step);
+
   return {
     status: passed ? 'passed' : 'aborted',
     finalScore: best?.criticScore ?? 0,
@@ -912,16 +1585,20 @@ async function runEngine3TrendJack(
       kind: 'trend-jacking',
       spikeSummary: writerRes.data.spikeSummary,
       candidates,
-      selectedPost: best?.postText ?? '',
-      replyFunnelHook: writerRes.data.replyFunnelHook,
+      selectedPost: finalSelectedPost,
+      replyFunnelHook: polishRes.polishedSecondary || writerRes.data.replyFunnelHook,
       targetPlatforms: ['X', 'Threads'],
+      scriptPolish: polishRes.scriptPolish,
+      creativeDirection: directorRes.creativeDirection,
     },
   };
 }
 
 async function runEngine4SeoDirectory(
   ai: GoogleGenAI,
+  ctx: AgentCallContext,
   topicTitle: string,
+  topicSnippet: string,
   config: StudioConfig,
   onStepProgress?: (info: { progress: number; step: string; detail: string }) => void
 ): Promise<{
@@ -933,7 +1610,7 @@ async function runEngine4SeoDirectory(
   const steps: AgentStepTrace[] = [];
 
   onStepProgress?.({
-    progress: 60,
+    progress: 58,
     step: 'Agent 1 · Compiling Product Matrix & Buyer FAQs',
     detail: `Researching specs for "${topicTitle.slice(0, 60)}"...`,
   });
@@ -957,8 +1634,9 @@ async function runEngine4SeoDirectory(
     faqItems: Array<{ question: string; answer: string }>;
   }>(
     ai,
+    ctx,
     'You are the Programmatic SEO & Affiliate Comparison Architect. Given a high-intent buyer query, compile an authoritative, scannable comparison directory with 4 realistic products/tools, accurate spec comparisons, honest pros/cons, and conversion-ready affiliate CTA labels.',
-    `Buyer Query: ${topicTitle}\nAmazon Associates Tag: ${config.affiliates.amazonTag}\nHumble/SaaS URL: ${config.affiliates.humblePartnerUrl}`,
+    `Buyer Query: ${topicTitle}\nContext & Focus Notes: ${topicSnippet || topicTitle}\nAmazon Associates Tag: ${config.affiliates.amazonTag}\nHumble/SaaS URL: ${config.affiliates.humblePartnerUrl}`,
     {
       type: Type.OBJECT,
       properties: {
@@ -1028,11 +1706,32 @@ async function runEngine4SeoDirectory(
     outputPayload: researchRes.data,
   });
 
+  onStepProgress?.({
+    progress: 72,
+    step: 'Sub-Agent · Professional Scriptwriter Editorial Polish',
+    detail: 'Sharpening verdict authority and removing fluff...',
+  });
+
+  const polishRes = await runProfessionalScriptwriterAgent({
+    ai,
+    ctx,
+    engineId: 'seo-directory',
+    topicTitle,
+    draftHook: researchRes.data.pageTitle,
+    draftBody: researchRes.data.introVerdict,
+    secondaryCopy: researchRes.data.metaDescription,
+  });
+  steps.push(polishRes.step);
+
+  const polishedTitle = polishRes.polishedHook || researchRes.data.pageTitle;
+  const polishedIntro = polishRes.polishedBody || researchRes.data.introVerdict;
+  const polishedMeta = polishRes.polishedSecondary || researchRes.data.metaDescription;
+
   const mdStart = Date.now();
   const tableRows = researchRes.data.products
     .map(
       (p) =>
-        `| ${p.name} | ${p.bestFor} | ${p.priceRange} | ${p.keySpec} | ${p.rating.toFixed(1)}/10 | [${p.affiliateSlotLabel}](https://www.amazon.com/s?k=${encodeURIComponent(p.name)}&tag=${encodeURIComponent(config.affiliates.amazonTag)}) |`
+        `| ${escapeMarkdownCell(p.name)} | ${escapeMarkdownCell(p.bestFor)} | ${escapeMarkdownCell(p.priceRange)} | ${escapeMarkdownCell(p.keySpec)} | ${Number(p.rating || 8).toFixed(1)}/10 | [${escapeMarkdownCell(p.affiliateSlotLabel)}](https://www.amazon.com/s?k=${encodeURIComponent(p.name)}&tag=${encodeURIComponent(config.affiliates.amazonTag)}) |`
     )
     .join('\n');
 
@@ -1046,17 +1745,17 @@ async function runEngine4SeoDirectory(
     .map((f) => `### ${f.question}\n${f.answer}`)
     .join('\n\n');
 
-  const markdownContent = `---
-title: "${researchRes.data.pageTitle}"
-slug: "${researchRes.data.slug}"
-description: "${researchRes.data.metaDescription}"
-keyword: "${researchRes.data.targetKeyword}"
+  const finalMarkdown = `---
+title: "${escapeYamlString(polishedTitle)}"
+slug: "${escapeYamlString(researchRes.data.slug)}"
+description: "${escapeYamlString(polishedMeta)}"
+keyword: "${escapeYamlString(researchRes.data.targetKeyword)}"
 updatedAt: "${new Date().toISOString().slice(0, 10)}"
 ---
 
-# ${researchRes.data.pageTitle}
+# ${polishedTitle}
 
-${researchRes.data.introVerdict}
+${polishedIntro}
 
 ## Quick Comparison Matrix
 
@@ -1075,24 +1774,176 @@ ${faqBlocks}
 
   steps.push({
     agentName: 'Agent 2 · Astro/Hugo Markdown Compiler',
-    role: 'Builds static-ready Markdown with affiliate links',
+    role: 'Builds escaped static-ready Markdown with affiliate links',
     model: researchRes.model,
     latencyMs: Date.now() - mdStart,
     status: 'completed',
-    summary: `Compiled ${researchRes.data.slug}.md for Cloudflare Pages`,
-    outputPayload: { slug: researchRes.data.slug, bytes: markdownContent.length },
+    summary: `Compiled ${researchRes.data.slug}.md (${finalMarkdown.length} bytes) for Cloudflare Pages`,
+    outputPayload: { slug: researchRes.data.slug, bytes: finalMarkdown.length },
   });
+
+  onStepProgress?.({
+    progress: 86,
+    step: 'Sub-Agent · Creative Director Look & Auto-Gate',
+    detail: 'Defining brutalist/futurist editorial palette & checking Auto-Mode gate...',
+  });
+
+  const directorRes = await runCreativeDirectorAgent({
+    ai,
+    ctx,
+    engineId: 'seo-directory',
+    topicTitle,
+    polishedHook: polishedTitle,
+    polishedBody: polishedIntro,
+    scriptPolish: polishRes.scriptPolish,
+    criticScore: 9,
+    isAutoMode: ctx.operation === 'workflow-run',
+  });
+  steps.push(directorRes.step);
 
   return {
     status: 'passed',
-    finalScore: 9,
+    finalScore: Math.max(8, directorRes.creativeDirection.directorScore),
     steps,
     artifact: {
       kind: 'seo-directory',
       ...researchRes.data,
-      markdownContent,
+      pageTitle: polishedTitle,
+      introVerdict: polishedIntro,
+      metaDescription: polishedMeta,
+      markdownContent: finalMarkdown,
+      scriptPolish: polishRes.scriptPolish,
+      creativeDirection: directorRes.creativeDirection,
     },
   };
+}
+
+function hasUsableReferenceInput(ref?: CampaignReferenceInput | null): boolean {
+  if (!ref) return false;
+  return Boolean(
+    ref.campaignName?.trim() ||
+      ref.brandVoiceNotes?.trim() ||
+      ref.visualDirectives?.trim() ||
+      ref.doNotInclude?.trim() ||
+      (Array.isArray(ref.items) && ref.items.length > 0)
+  );
+}
+
+async function runReferenceInputChainAgent(params: {
+  ai: GoogleGenAI;
+  ctx: AgentCallContext;
+  referenceInput: CampaignReferenceInput;
+  engineId: EngineId;
+  topicTitle: string;
+}): Promise<{
+  context: ReferenceContext;
+  step: AgentStepTrace;
+}> {
+  const { ai, ctx, referenceInput, engineId, topicTitle } = params;
+  const items = Array.isArray(referenceInput.items) ? referenceInput.items.slice(0, 8) : [];
+
+  const inlineParts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
+  const textMaterialLines: string[] = [];
+
+  if (referenceInput.campaignName?.trim()) {
+    textMaterialLines.push(`Campaign Name: ${referenceInput.campaignName.trim()}`);
+  }
+  if (referenceInput.brandVoiceNotes?.trim()) {
+    textMaterialLines.push(`Brand Voice & Copy Notes: ${referenceInput.brandVoiceNotes.trim()}`);
+  }
+  if (referenceInput.visualDirectives?.trim()) {
+    textMaterialLines.push(`Visual & Aesthetic Inspiration: ${referenceInput.visualDirectives.trim()}`);
+  }
+  if (referenceInput.doNotInclude?.trim()) {
+    textMaterialLines.push(`Explicit Do-Not-Include Guardrails: ${referenceInput.doNotInclude.trim()}`);
+  }
+
+  for (const item of items) {
+    if (item.kind === 'image_moodboard' && item.imageBase64 && item.mimeType && inlineParts.length < 3) {
+      const cleanedBase64 = item.imageBase64.replace(/^data:[^;]+;base64,/, '');
+      if (cleanedBase64.length > 20) {
+        inlineParts.push({
+          inlineData: {
+            mimeType: item.mimeType,
+            data: cleanedBase64,
+          },
+        });
+      }
+      textMaterialLines.push(`[Visual Moodboard Image] ${item.label}: ${item.content || 'Attached moodboard frame'}`);
+    } else if (item.content?.trim()) {
+      textMaterialLines.push(`[${item.kind}] ${item.label}: ${item.content.trim().slice(0, 1400)}`);
+    }
+  }
+
+  const res = await callJsonAgent<{
+    writerBrief: string;
+    visualBrief: string;
+    toneAnchors: string[];
+    visualKeywords: string[];
+    mustAvoid: string;
+    distilledSummary: string;
+  }>(
+    ai,
+    ctx,
+    `You are Nova Moodboard, the Reference Input Chain Curator for ZeroRun Studio.
+Your job is to distill raw user-supplied campaign materials (notes, copy excerpts, links, and any attached moodboard images) into TWO crisp, high-signal inspiration briefs:
+1. writerBrief: Concrete voice, framing, rhythm, and messaging takeaways for the Writers' Room and Lead VO Scriptwriter.
+2. visualBrief: Concrete lighting, palette mood, typography energy, and shot cues for the Creative Director (harmonized with anime, sci-fi, cyberpunk, dark noir, brutalist, and futurist craft).
+Keep every directive vivid, practical, and tailored to engine "${engineId}".`,
+    `Target Topic: ${topicTitle}\nEngine: ${engineId}\nAttached Moodboard Images: ${inlineParts.length}\n\nUSER REFERENCE MATERIALS:\n${textMaterialLines.join('\n')}`,
+    {
+      type: Type.OBJECT,
+      properties: {
+        writerBrief: { type: Type.STRING },
+        visualBrief: { type: Type.STRING },
+        toneAnchors: { type: Type.ARRAY, items: { type: Type.STRING } },
+        visualKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
+        mustAvoid: { type: Type.STRING },
+        distilledSummary: { type: Type.STRING },
+      },
+      required: [
+        'writerBrief',
+        'visualBrief',
+        'toneAnchors',
+        'visualKeywords',
+        'mustAvoid',
+        'distilledSummary',
+      ],
+    },
+    ThinkingLevel.LOW,
+    { inlineParts, skipReferenceInjection: true }
+  );
+
+  const context: ReferenceContext = {
+    campaignName: referenceInput.campaignName?.trim() || undefined,
+    writerBrief: res.data.writerBrief?.trim() || referenceInput.brandVoiceNotes?.trim() || '',
+    visualBrief: res.data.visualBrief?.trim() || referenceInput.visualDirectives?.trim() || '',
+    toneAnchors: (res.data.toneAnchors ?? []).slice(0, 5),
+    visualKeywords: (res.data.visualKeywords ?? []).slice(0, 5),
+    mustAvoid: res.data.mustAvoid?.trim() || referenceInput.doNotInclude?.trim() || '',
+  };
+
+  const step: AgentStepTrace = {
+    agentName: 'Sub-Agent 0 · Reference Input Chain',
+    role: `Distills user campaign materials (${items.length} items${inlineParts.length > 0 ? `, ${inlineParts.length} moodboard img` : ''}) for Writers & Creative Director`,
+    model: res.model,
+    latencyMs: res.latencyMs,
+    status: 'completed',
+    summary:
+      res.data.distilledSummary?.trim() ||
+      `Distilled ${items.length} reference materials into Writer & Creative Director briefs.`,
+    outputPayload: {
+      campaignName: context.campaignName ?? 'Active Campaign Brief',
+      moodboardImagesAnalyzed: inlineParts.length,
+      writerBrief: context.writerBrief,
+      visualBrief: context.visualBrief,
+      toneAnchors: context.toneAnchors,
+      visualKeywords: context.visualKeywords,
+      mustAvoid: context.mustAvoid,
+    },
+  };
+
+  return { context, step };
 }
 
 export async function executeEnginePipeline(params: {
@@ -1102,6 +1953,7 @@ export async function executeEnginePipeline(params: {
   sourceCommunity?: string;
   qualityTier?: QualityTier;
   operation?: AiUsageEntry['operation'];
+  referenceInput?: CampaignReferenceInput;
   config: StudioConfig;
   winners: WinnerEntry[];
   onStepProgress?: (info: { progress: number; step: string; detail: string }) => void;
@@ -1118,10 +1970,11 @@ export async function executeEnginePipeline(params: {
     `${params.operation ?? 'engine-pipeline'}:${params.engineId}:${topicHash}:${tier}`
   );
 
-  activeQualityTier = tier;
-  activeUsageMeta = {
+  const ctx: AgentCallContext = {
+    qualityTier: tier,
     operation: params.operation ?? 'engine-pipeline',
     engineId: params.engineId,
+    referenceContext: null,
   };
 
   let result:
@@ -1130,10 +1983,30 @@ export async function executeEnginePipeline(params: {
     | Awaited<ReturnType<typeof runEngine3TrendJack>>
     | Awaited<ReturnType<typeof runEngine4SeoDirectory>>;
 
+  let referenceStep: AgentStepTrace | null = null;
+
   try {
+    if (hasUsableReferenceInput(params.referenceInput)) {
+      params.onStepProgress?.({
+        progress: 48,
+        step: 'Sub-Agent 0 · Reference Input Chain (Nova)',
+        detail: 'Distilling user reference materials & moodboard cues for Writers and Creative Director...',
+      });
+      const distilled = await runReferenceInputChainAgent({
+        ai,
+        ctx,
+        referenceInput: params.referenceInput!,
+        engineId: params.engineId,
+        topicTitle,
+      });
+      ctx.referenceContext = distilled.context;
+      referenceStep = distilled.step;
+    }
+
     if (params.engineId === 'satire-commentary') {
       result = await runEngine1Satire(
         ai,
+        ctx,
         topicTitle,
         topicSnippet,
         sourceCommunity,
@@ -1144,6 +2017,7 @@ export async function executeEnginePipeline(params: {
     } else if (params.engineId === 'vintage-comic') {
       result = await runEngine2Comic(
         ai,
+        ctx,
         topicTitle,
         topicSnippet,
         params.config,
@@ -1152,6 +2026,7 @@ export async function executeEnginePipeline(params: {
     } else if (params.engineId === 'trend-jacking') {
       result = await runEngine3TrendJack(
         ai,
+        ctx,
         topicTitle,
         topicSnippet,
         params.config,
@@ -1161,22 +2036,65 @@ export async function executeEnginePipeline(params: {
     } else {
       result = await runEngine4SeoDirectory(
         ai,
+        ctx,
         topicTitle,
+        topicSnippet,
         params.config,
         params.onStepProgress
       );
     }
+    if (referenceStep) {
+      result.steps = [referenceStep, ...result.steps];
+    }
   } finally {
-    activeQualityTier = 'standard';
-    activeUsageMeta = { operation: 'engine-pipeline' };
     releaseLock();
   }
 
   const createdAt = new Date().toISOString();
+  const isAutoMode = params.operation === 'workflow-run';
+  const director = result.artifact.creativeDirection;
+  const directorApprovedAuto =
+    isAutoMode &&
+    result.status !== 'aborted' &&
+    Boolean(director?.autoModeApproved) &&
+    (director?.directorScore ?? 0) >= 8 &&
+    result.finalScore >= 8;
+
   const initialReviewStatus: ReviewStatus =
-    result.status === 'aborted' ? 'draft' : 'needs_review';
+    result.status === 'aborted'
+      ? 'draft'
+      : directorApprovedAuto
+        ? 'approved'
+        : 'needs_review';
   const isVideoEngine =
     params.engineId === 'satire-commentary' || params.engineId === 'vintage-comic';
+
+  const reviewLog: ReviewLogEntry[] = [
+    {
+      timestamp: createdAt,
+      action: 'generated',
+      toStatus: result.status === 'aborted' ? 'draft' : 'needs_review',
+      note: `Multi-agent pipeline completed (Critic ${result.finalScore}/10 · Director ${director?.directorScore ?? 8}/10 · ${tier.toUpperCase()} tier).`,
+    },
+  ];
+
+  if (directorApprovedAuto && director) {
+    reviewLog.push({
+      timestamp: createdAt,
+      action: 'status_changed',
+      fromStatus: 'needs_review',
+      toStatus: 'approved',
+      note: `Creative Director Auto-Mode Approved (${director.aestheticLabel} · ${director.directorScore}/10): ${director.approvalVerdict}`,
+    });
+  } else if (isAutoMode && director && !director.autoModeApproved) {
+    reviewLog.push({
+      timestamp: createdAt,
+      action: 'status_changed',
+      fromStatus: 'needs_review',
+      toStatus: 'needs_review',
+      note: `Creative Director held Auto-Mode post (${director.directorScore}/10): ${director.approvalVerdict}`,
+    });
+  }
 
   return {
     id: `run-${Date.now()}`,
@@ -1195,14 +2113,7 @@ export async function executeEnginePipeline(params: {
     syntheticVoiceLabel: isVideoEngine
       ? `Synthetic Preview TTS (${params.config.voiceName})`
       : undefined,
-    reviewLog: [
-      {
-        timestamp: createdAt,
-        action: 'generated',
-        toStatus: initialReviewStatus,
-        note: `AI pipeline completed (${result.finalScore}/10 Critic score · ${tier.toUpperCase()} tier). Awaiting human sign-off.`,
-      },
-    ],
+    reviewLog,
     agentSteps: result.steps,
     artifact: result.artifact,
     createdAt,
@@ -1225,8 +2136,8 @@ export async function generateSearchIdeas(params: {
       ? `Focus strictly on engine "${params.targetEngine}".`
       : 'Mix recommendations cleanly across satire-commentary, vintage-comic, trend-jacking, and seo-directory.';
 
-  activeQualityTier = 'draft';
-  activeUsageMeta = {
+  const searchCtx: AgentCallContext = {
+    qualityTier: 'draft',
     operation: 'search-ideas',
     engineId: params.targetEngine && params.targetEngine !== 'any' ? params.targetEngine : undefined,
   };
@@ -1243,6 +2154,7 @@ export async function generateSearchIdeas(params: {
       }>;
     }>(
       ai,
+      searchCtx,
       'You are a viral niche & search intelligence strategist for ZeroRun Studio. Propose 6 fresh, under-exploited subject ideas, Reddit search keywords, and subreddit leads that spark debate or high-intent buyer clicks.',
       `Seed interest / vibe: ${seed}\nCurrently tracked subreddits (propose NEW adjacent angles): ${params.existingSubreddits.join(', ')}\n${engineHint}\nKeep searchQuery concise (2-4 words ideal for Reddit search) and subreddit clean without r/.`,
       {
@@ -1289,8 +2201,189 @@ export async function generateSearchIdeas(params: {
       monetizationNote: item.monetizationNote,
     }));
   } finally {
-    activeQualityTier = 'standard';
-    activeUsageMeta = { operation: 'engine-pipeline' };
     releaseLock();
   }
 }
+
+const THINKING_LEVEL_MAP: Record<string, ThinkingLevel> = {
+  LOW: ThinkingLevel.LOW,
+  MEDIUM: ThinkingLevel.MEDIUM,
+  HIGH: ThinkingLevel.HIGH,
+  XHIGH: ThinkingLevel.XHIGH,
+};
+
+const FIELD_PROMPTS: Record<IdeaFieldType, string> = {
+  title:
+    'Generate 3 sharper, high-CTR titles (under 75 chars each) with crisp tension and zero clickbait fluff.',
+  hook:
+    'Generate 3 scroll-stopping 3-second opening hooks or sharp CTAs (under 150 chars each) built for immediate voiceover impact.',
+  body:
+    'Generate 3 polished, spoken-rhythm script or deliverable body rewrites with vivid specifics, crisp beats, and a clean ending punchline.',
+  topic:
+    'Generate 3 timely, high-irony or high-curiosity topic pitches tailored specifically to the target engine.',
+  context:
+    'Generate 3 sharp background context angles or specific details that elevate the topic into an unforgettable story.',
+  vo_direction:
+    'Generate 3 concise voiceover delivery & pacing style directions (e.g. cadence, emotional texture, micro-pauses) for studio TTS.',
+  roadmap_title:
+    'Generate 3 practical, high-leverage ZeroRun Studio roadmap milestones. Include a concise title in "text" and a 1-sentence acceptance/implementation detail in "secondaryText".',
+  reference_brief:
+    'Generate 3 distinctive campaign visual & voice direction briefs inspired by anime, sci-fi, cyberpunk, dark noir, brutalist, and futurist craft.',
+};
+
+export async function generateFieldIdeas(params: {
+  fieldType: IdeaFieldType;
+  currentValue?: string;
+  context?: string;
+  engineId?: EngineId;
+  modelOptionId?: IdeaModelOptionId;
+  referenceBrief?: string;
+}): Promise<{
+  ideas: FieldIdeaSuggestion[];
+  modelUsed: string;
+  thinkingLevel: string;
+  latencyMs: number;
+}> {
+  assertDailyAiBudget();
+  const ai = getGeminiClient();
+  const option = getIdeaModelOption(params.modelOptionId);
+  const start = Date.now();
+
+  const systemInstruction = `You are the ZeroRun Studio Idea & Copy Ideation Desk (Margo Inkwell & Kuro Vance collaborating).
+${FIELD_PROMPTS[params.fieldType] ?? FIELD_PROMPTS.title}
+Return exactly 3 distinct, non-repetitive options with clearly different creative angles.
+Avoid generic AI clichés ("delve", "game-changer", "in today's fast-paced world", "unleash").`;
+
+  const promptParts = [
+    params.engineId ? `Target Engine: ${params.engineId}` : null,
+    params.currentValue?.trim()
+      ? `Current Field Draft:\n${params.currentValue.trim().slice(0, 2200)}`
+      : 'Current Field Draft: (empty — generate fresh options)',
+    params.context?.trim()
+      ? `Surrounding Run / Form Context:\n${params.context.trim().slice(0, 2200)}`
+      : null,
+    params.referenceBrief?.trim()
+      ? `Active Campaign Reference Input Chain:\n${params.referenceBrief.trim().slice(0, 1500)}`
+      : null,
+  ].filter(Boolean);
+
+  const responseSchema = {
+    type: Type.OBJECT,
+    properties: {
+      ideas: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            text: { type: Type.STRING, description: 'Ready-to-paste value for the text field.' },
+            angle: { type: Type.STRING, description: 'Short 2-4 word label for this take.' },
+            whyItWorks: { type: Type.STRING, description: '1 short sentence explaining the edge.' },
+            secondaryText: {
+              type: Type.STRING,
+              description: 'Optional companion field text (e.g. roadmap acceptance detail).',
+            },
+          },
+          required: ['text', 'angle', 'whyItWorks'],
+        },
+      },
+    },
+    required: ['ideas'],
+  };
+
+  const thinkingEnum = THINKING_LEVEL_MAP[option.thinkingLevel];
+  const useThinking = option.model === 'gemini-4-hydrogen' && Boolean(thinkingEnum);
+
+  const attempts: Array<{ model: string; useThinking: boolean; delayMs: number }> = [
+    { model: option.model, useThinking, delayMs: 0 },
+    {
+      model: option.model === FALLBACK_MODEL ? MODEL_NAME : FALLBACK_MODEL,
+      useThinking: false,
+      delayMs: 350,
+    },
+  ];
+
+  let lastError: unknown;
+  for (const attempt of attempts) {
+    if (attempt.delayMs > 0) {
+      await sleep(attempt.delayMs);
+    }
+    try {
+      const response = await ai.models.generateContent({
+        model: attempt.model,
+        contents: promptParts.join('\n\n'),
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: responseSchema as never,
+          ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel: thinkingEnum } } : {}),
+        },
+      });
+
+      const latencyMs = Date.now() - start;
+      const raw = stripJsonFence(response.text ?? '');
+      if (!raw) {
+        throw new Error('Gemini returned an empty idea payload.');
+      }
+      const parsed = JSON.parse(raw) as {
+        ideas?: Array<{
+          text: string;
+          angle: string;
+          whyItWorks: string;
+          secondaryText?: string;
+        }>;
+      };
+
+      const usage = response.usageMetadata;
+      const inputTokens =
+        usage?.promptTokenCount ?? Math.ceil((systemInstruction.length + promptParts.join('').length) / 4);
+      const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(raw.length / 4);
+      const totalTokens = usage?.totalTokenCount ?? inputTokens + outputTokens;
+
+      try {
+        appendAiUsageEntry({
+          operation: 'search-ideas',
+          engineId: params.engineId,
+          model: attempt.model,
+          qualityTier:
+            option.id === 'flash-lite'
+              ? 'draft'
+              : option.id === 'hydrogen-deep' || option.id === 'hydrogen-max'
+                ? 'cinema'
+                : 'standard',
+          inputTokens,
+          outputTokens,
+          totalTokens,
+          latencyMs,
+          actualCostUsd: 0,
+          estimatedPaidEquivalentUsd: estimatePaidEquivalentUsd(inputTokens, outputTokens),
+          status: 'ok',
+        });
+      } catch {
+        // Non-fatal telemetry write
+      }
+
+      const ideas: FieldIdeaSuggestion[] = (parsed.ideas ?? []).slice(0, 3).map((item, idx) => ({
+        id: `fidea-${Date.now()}-${idx}`,
+        text: (item.text ?? '').trim(),
+        angle: (item.angle ?? `Option ${idx + 1}`).trim(),
+        whyItWorks: (item.whyItWorks ?? '').trim(),
+        secondaryText: item.secondaryText?.trim() || undefined,
+      }));
+
+      return {
+        ideas: ideas.filter((i) => i.text.length > 0),
+        modelUsed: attempt.model,
+        thinkingLevel: attempt.useThinking ? option.thinkingLevel : 'NONE',
+        latencyMs,
+      };
+    } catch (err) {
+      lastError = err;
+      if (!isTransientError(err)) {
+        throw formatGeminiError(err);
+      }
+    }
+  }
+
+  throw formatGeminiError(lastError);
+}
+

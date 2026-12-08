@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Activity,
   BookOpen,
@@ -19,18 +20,42 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { EngineId, StudioConfig, StudioState, TrendCandidate } from './types.ts';
+import type {
+  CampaignReferenceInput,
+  EngineId,
+  QualityTier,
+  StudioConfig,
+  StudioState,
+  TrendCandidate,
+} from './types.ts';
 import {
   clearAiUsageLogApi,
   clearAllHistoryApi,
   deleteHistoryApi,
   deleteWinnerApi,
   fetchStudioState,
+  mirrorStateLocally,
   promoteWinnerApi,
   readLocalStateMirror,
   runEnginePipelineApi,
   updateConfigApi,
 } from './lib/api.ts';
+import { auth, signInWithGoogle, signOutUser } from './firebase.ts';
+import {
+  ensureUserWorkspace,
+  loadCloudStudioState,
+  syncAiUsageClearFromCloud,
+  syncConfigToCloud,
+  syncHistoryClearFromCloud,
+  syncHistoryDeleteFromCloud,
+  syncHistoryUpsertToCloud,
+  syncNewAiUsageToCloud,
+  syncRunToCloud,
+  syncStateDeltaToCloud,
+  syncWinnerAddToCloud,
+  syncWinnerDeleteFromCloud,
+} from './lib/firebaseSync.ts';
+import { FirebaseAuthControl } from './components/FirebaseAuthControl.tsx';
 import { OverviewPanel } from './components/OverviewPanel.tsx';
 import { TrendScoutPanel } from './components/TrendScoutPanel.tsx';
 import { EngineWorkspace } from './components/EngineWorkspace.tsx';
@@ -176,10 +201,21 @@ export default function App() {
   const [state, setState] = useState<StudioState>(
     () => readLocalStateMirror() ?? DEFAULT_FALLBACK_STATE
   );
+  const stateRef = useRef<StudioState>(state);
+  stateRef.current = state;
+
   const [loadingState, setLoadingState] = useState(true);
+  const [serverStateLoaded, setServerStateLoaded] = useState(false);
   const [prefillTopics, setPrefillTopics] = useState<
     Partial<Record<EngineId, TrendCandidate>>
   >({});
+
+  // Firebase Auth & Cloud Sync state
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const syncedUidRef = useRef<string | null>(null);
 
   useEffect(() => {
     fetchStudioState()
@@ -187,8 +223,106 @@ export default function App() {
       .catch(() => {
         // Keep local mirror fallback if transient startup occurs
       })
-      .finally(() => setLoadingState(false));
+      .finally(() => {
+        setLoadingState(false);
+        setServerStateLoaded(true);
+      });
   }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (!firebaseUser) {
+        syncedUidRef.current = null;
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const syncWithCloud = useCallback(async (firebaseUser: User) => {
+    setCloudSyncing(true);
+    setAuthError(null);
+    try {
+      await ensureUserWorkspace(firebaseUser);
+      const { state: cloudState, seededCloud } = await loadCloudStudioState(
+        firebaseUser.uid,
+        stateRef.current
+      );
+      if (!seededCloud) {
+        setState(cloudState);
+        mirrorStateLocally(cloudState);
+        // Keep local Express runner aligned with the signed-in user's cloud guardrails
+        void updateConfigApi(cloudState.config).catch(() => {
+          // Non-blocking alignment with local Express cache
+        });
+      }
+      syncedUidRef.current = firebaseUser.uid;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Cloud sync failed.';
+      setAuthError(msg.length > 220 ? `${msg.slice(0, 220)}…` : msg);
+    } finally {
+      setCloudSyncing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !serverStateLoaded || !user) return;
+    if (syncedUidRef.current === user.uid) return;
+    void syncWithCloud(user);
+  }, [authReady, serverStateLoaded, user, syncWithCloud]);
+
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/popup-closed-by-user') return;
+      if (code === 'auth/popup-blocked') {
+        setAuthError('Browser blocked the Google sign-in popup. Please allow popups and try again.');
+        return;
+      }
+      setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    setAuthError(null);
+    try {
+      await signOutUser();
+      syncedUidRef.current = null;
+      const localState = await fetchStudioState();
+      setState(localState);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Failed to sign out.');
+    }
+  };
+
+  const runCloudTask = useCallback(
+    async (task: (uid: string) => Promise<void>) => {
+      if (!authReady || !user) return;
+      setCloudSyncing(true);
+      try {
+        await task(user.uid);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to persist change to Firestore.';
+        setAuthError(msg.length > 220 ? `${msg.slice(0, 220)}…` : msg);
+      } finally {
+        setCloudSyncing(false);
+      }
+    },
+    [authReady, user]
+  );
+
+  const handleStateUpdate = useCallback(
+    (next: StudioState) => {
+      const prev = stateRef.current;
+      setState(next);
+      void runCloudTask((uid) => syncStateDeltaToCloud(uid, prev, next));
+    },
+    [runCloudTask]
+  );
 
   const currentNav = NAV_ITEMS.find((item) => item.id === activeView) ?? NAV_ITEMS[0];
 
@@ -198,8 +332,10 @@ export default function App() {
   ).length;
 
   const handleSaveConfig = async (next: Partial<StudioConfig>) => {
+    const prevConfig = stateRef.current.config;
     const updated = await updateConfigApi(next);
     setState(updated);
+    void runCloudTask((uid) => syncConfigToCloud(uid, prevConfig, updated.config));
   };
 
   const handleDispatchToEngine = (engineId: EngineId, topic: TrendCandidate) => {
@@ -235,9 +371,23 @@ export default function App() {
     topicSnippet?: string;
     sourceCommunity?: string;
     bypassDailyCap?: boolean;
+    qualityTier?: QualityTier;
+    referenceInput?: CampaignReferenceInput;
   }) => {
+    const prev = stateRef.current;
     const { run, state: updatedState } = await runEnginePipelineApi(params);
     setState(updatedState);
+    void runCloudTask(async (uid) => {
+      const tasks: Array<Promise<void>> = [syncRunToCloud(uid, run)];
+      const matchingHistory = updatedState.history.find((h) => h.topicHash === run.topicHash);
+      if (matchingHistory) {
+        tasks.push(syncHistoryUpsertToCloud(uid, matchingHistory));
+      }
+      tasks.push(
+        syncNewAiUsageToCloud(uid, prev.aiUsageLog ?? [], updatedState.aiUsageLog ?? [])
+      );
+      await Promise.all(tasks);
+    });
     return run;
   };
 
@@ -248,28 +398,39 @@ export default function App() {
     criticScore: number;
     notes: string;
   }) => {
+    const prevIds = new Set(stateRef.current.winners.map((w) => w.id));
     const updated = await promoteWinnerApi(params);
     setState(updated);
+    const created = updated.winners.find((w) => !prevIds.has(w.id)) ?? updated.winners[0];
+    if (created) {
+      void runCloudTask((uid) => syncWinnerAddToCloud(uid, created));
+    }
   };
 
   const handleDeleteWinner = async (id: string) => {
     const updated = await deleteWinnerApi(id);
     setState(updated);
+    void runCloudTask((uid) => syncWinnerDeleteFromCloud(uid, id));
   };
 
   const handleDeleteHistory = async (topicHash: string) => {
     const updated = await deleteHistoryApi(topicHash);
     setState(updated);
+    void runCloudTask((uid) => syncHistoryDeleteFromCloud(uid, topicHash));
   };
 
   const handleClearHistory = async () => {
+    const prevHistory = stateRef.current.history;
     const updated = await clearAllHistoryApi();
     setState(updated);
+    void runCloudTask((uid) => syncHistoryClearFromCloud(uid, prevHistory));
   };
 
   const handleClearAiUsage = async () => {
+    const prevUsage = stateRef.current.aiUsageLog ?? [];
     const updated = await clearAiUsageLogApi();
     setState(updated);
+    void runCloudTask((uid) => syncAiUsageClearFromCloud(uid, prevUsage));
   };
 
   const renderSidebarLinks = (group: 'command' | 'engines' | 'deploy', title: string) => (
@@ -438,14 +599,27 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <FirebaseAuthControl
+              user={user}
+              authReady={authReady}
+              syncing={cloudSyncing}
+              authError={authError}
+              onSignIn={() => void handleGoogleSignIn()}
+              onSignOut={() => void handleGoogleSignOut()}
+              onManualSync={() => {
+                if (user) void syncWithCloud(user);
+              }}
+              onDismissError={() => setAuthError(null)}
+            />
             <button
               type="button"
               onClick={() => setActiveView('github-kit')}
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Export GitHub Kit</span>
+              <span className="hidden sm:inline">Export GitHub Kit</span>
+              <span className="sm:hidden">Kit</span>
             </button>
           </div>
         </header>
@@ -467,7 +641,7 @@ export default function App() {
               state={state}
               onSelectView={(v) => setActiveView(v as StudioView)}
               onSaveConfig={handleSaveConfig}
-              onStateUpdate={(next) => setState(next)}
+              onStateUpdate={handleStateUpdate}
             />
           ) : activeView === 'scout' ? (
             <TrendScoutPanel
@@ -482,7 +656,7 @@ export default function App() {
               socialGates={state.socialGates}
               history={state.history}
               onSaveConfig={handleSaveConfig}
-              onStateUpdate={(next) => setState(next)}
+              onStateUpdate={handleStateUpdate}
               onPromoteWinner={handlePromoteWinner}
               onGoToEngine={(eid) => setActiveView(eid)}
               onOpenGates={() => setActiveView('social-gates')}
@@ -499,7 +673,7 @@ export default function App() {
               runs={state.runs}
               config={state.config}
               history={state.history}
-              onStateUpdate={(next) => setState(next)}
+              onStateUpdate={handleStateUpdate}
             />
           ) : activeView === 'ledgers' ? (
             <LedgersPanel
@@ -526,7 +700,7 @@ export default function App() {
               onRunPipeline={handleRunPipeline}
               onPromoteWinner={handlePromoteWinner}
               onSaveConfig={handleSaveConfig}
-              onStateUpdate={(next) => setState(next)}
+              onStateUpdate={handleStateUpdate}
               onOpenPlaybackSuite={() => setActiveView('playback-suite')}
               onOpenGates={() => setActiveView('social-gates')}
               onOpenGuardrails={() => setActiveView('overview')}

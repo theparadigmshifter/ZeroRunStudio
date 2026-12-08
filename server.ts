@@ -2,13 +2,16 @@ import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
 import type {
+  CampaignReferenceInput,
   EngineId,
+  IdeaFieldType,
   QualityTier,
   ReviewStatus,
   SocialGateId,
   StudioConfig,
   TrendCandidate,
 } from './src/types.ts';
+import type { IdeaModelOptionId } from './src/lib/ideaModels.ts';
 import {
   addWinnerEntry,
   appendHistoryEntry,
@@ -28,7 +31,13 @@ import {
   fetchRedditTrends,
   searchRedditTopics,
 } from './server/trendsProxy.ts';
-import { executeEnginePipeline, generateSearchIdeas } from './server/geminiAgents.ts';
+import {
+  executeEnginePipeline,
+  generateFieldIdeas,
+  generateSearchIdeas,
+} from './server/geminiAgents.ts';
+import { synthesizeStudioVoiceover } from './server/ttsService.ts';
+import type { GeminiVoiceName, VoiceoverTierId } from './src/lib/voiceoverCatalog.ts';
 import {
   computeSocialConnectionSummary,
   connectAndVerifySocialGate,
@@ -44,7 +53,7 @@ const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '10mb' }));
 
   // Studio State & Ledger Endpoints
   app.get('/api/state', (_req, res) => {
@@ -177,6 +186,42 @@ async function startServer() {
     res.json(updated);
   });
 
+  // Studio Voiceover Synthesis (Gemini 3.8 Flash Lite TTS & Gemini 3.8 Flash TTS)
+  app.post('/api/voiceover/synthesize', async (req, res) => {
+    try {
+      const { text, tierId, voiceName, styleDirection, engineId } = (req.body ?? {}) as {
+        text?: string;
+        tierId?: VoiceoverTierId;
+        voiceName?: GeminiVoiceName;
+        styleDirection?: string;
+        engineId?: EngineId;
+      };
+      if (!text || typeof text !== 'string' || !text.trim()) {
+        res.status(400).json({ error: 'Script text is required to synthesize voiceover.' });
+        return;
+      }
+      if (tierId !== 'gemini-flash-lite-tts' && tierId !== 'gemini-flash-tts') {
+        res.status(400).json({
+          error: 'Studio synthesis requires tierId "gemini-flash-lite-tts" or "gemini-flash-tts".',
+        });
+        return;
+      }
+      const audio = await synthesizeStudioVoiceover({
+        text,
+        tierId,
+        voiceName: voiceName ?? 'Charon',
+        styleDirection,
+        engineId,
+      });
+      res.json(audio);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Voiceover synthesis failed.';
+      const statusCode =
+        message.includes('GEMINI_API_KEY') || message.includes('API_KEY_INVALID') ? 400 : 500;
+      res.status(statusCode).json({ error: message });
+    }
+  });
+
   // Social & Creator CMS Connection Gates
   app.get('/api/social-gates', (_req, res) => {
     res.json({ gates: getPublicSocialGates() });
@@ -291,16 +336,68 @@ async function startServer() {
     }
   });
 
+  // Contextual Field Idea Auto-Generator with Selectable Model & Reasoning Depth
+  app.post('/api/ideas/field', async (req, res) => {
+    try {
+      const {
+        fieldType,
+        currentValue,
+        context,
+        engineId,
+        modelOptionId,
+        referenceBrief,
+      } = (req.body ?? {}) as {
+        fieldType?: IdeaFieldType;
+        currentValue?: string;
+        context?: string;
+        engineId?: EngineId;
+        modelOptionId?: IdeaModelOptionId;
+        referenceBrief?: string;
+      };
+      if (!fieldType) {
+        res.status(400).json({ error: 'fieldType is required.' });
+        return;
+      }
+      const result = await generateFieldIdeas({
+        fieldType,
+        currentValue,
+        context,
+        engineId,
+        modelOptionId,
+        referenceBrief,
+      });
+      res.json({ ...result, state: loadStudioState() });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to generate field ideas.';
+      const statusCode =
+        message.includes('Budget Ceiling') || message.includes('Token Ceiling')
+          ? 429
+          : message.includes('GEMINI_API_KEY') || message.includes('API_KEY_INVALID')
+            ? 400
+            : 500;
+      res.status(statusCode).json({ error: message });
+    }
+  });
+
   // Live Multi-Agent Pipeline Runner
   app.post('/api/agents/run', async (req, res) => {
     try {
-      const { engineId, topicTitle, topicSnippet, sourceCommunity, bypassDailyCap, qualityTier } = req.body as {
+      const {
+        engineId,
+        topicTitle,
+        topicSnippet,
+        sourceCommunity,
+        bypassDailyCap,
+        qualityTier,
+        referenceInput,
+      } = req.body as {
         engineId?: EngineId;
         topicTitle?: string;
         topicSnippet?: string;
         sourceCommunity?: string;
         bypassDailyCap?: boolean;
         qualityTier?: QualityTier;
+        referenceInput?: CampaignReferenceInput;
       };
 
       if (!engineId || !topicTitle || !topicTitle.trim()) {
@@ -332,6 +429,7 @@ async function startServer() {
         topicSnippet,
         sourceCommunity,
         qualityTier,
+        referenceInput,
         operation: 'engine-pipeline',
         config: state.config,
         winners: state.winners,
@@ -374,12 +472,17 @@ async function startServer() {
     }, 4000);
 
     try {
-      const { engineId = 'satire-commentary', qualityTier = 'standard', bypassDailyCap = true } =
-        (req.body ?? {}) as {
-          engineId?: EngineId;
-          qualityTier?: QualityTier;
-          bypassDailyCap?: boolean;
-        };
+      const {
+        engineId = 'satire-commentary',
+        qualityTier = 'standard',
+        bypassDailyCap = true,
+        referenceInput,
+      } = (req.body ?? {}) as {
+        engineId?: EngineId;
+        qualityTier?: QualityTier;
+        bypassDailyCap?: boolean;
+        referenceInput?: CampaignReferenceInput;
+      };
 
       const state = loadStudioState();
       const socialSummary = computeSocialConnectionSummary(state.config.socialAutoPost);
@@ -477,6 +580,7 @@ async function startServer() {
         topicSnippet: picked.snippet,
         sourceCommunity: picked.community,
         qualityTier,
+        referenceInput,
         operation: 'workflow-run',
         config: state.config,
         winners: state.winners,
@@ -491,19 +595,22 @@ async function startServer() {
 
       sendEvent({
         type: 'progress',
-        progress: 92,
+        progress: 94,
         step: 'Packaging Output & Updating History Ledger',
-        detail: `Critic Score ${run.finalScore}/10 · Syncing captions, storyboards, and social routing...`,
+        detail: `Critic ${run.finalScore}/10 · Director ${run.artifact.creativeDirection?.directorScore ?? 8}/10 · Syncing captions & creative beats...`,
       });
 
       const updatedState = recordPipelineRun(run);
+      const directorApproved = run.reviewStatus === 'approved';
 
       sendEvent({
         type: 'complete',
         progress: 100,
-        step: socialSummary.isEffectivelyActive
-          ? 'Workflow Complete · Queued for Playback & Connected Publishing'
-          : 'Workflow Complete · Saved to Playback Suite (Draft-Only · No Channels Active)',
+        step: directorApproved
+          ? socialSummary.isEffectivelyActive
+            ? 'Workflow Complete · Creative Director Auto-Approved & Queued for Publishing'
+            : 'Workflow Complete · Creative Director Auto-Approved (Draft-Only · No Channels Connected)'
+          : 'Workflow Complete · Creative Director Held Output for Manual Review',
         run,
         state: updatedState,
       });

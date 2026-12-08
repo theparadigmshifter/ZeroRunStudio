@@ -1,17 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  Code2,
+  Copy,
   Film,
   Loader2,
   Play,
   Sparkles,
+  X,
   XCircle,
 } from 'lucide-react';
 import type {
+  CampaignReferenceInput,
   EngineId,
   PipelineRun,
+  QualityTier,
   StudioConfig,
   StudioState,
   TrendCandidate,
@@ -24,6 +33,21 @@ import {
 } from './EnginePreviews.tsx';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
 import { RunReviewGateCard } from './RunReviewGateCard.tsx';
+import { AgentAvatar } from './AgentAvatar.tsx';
+import { FieldIdeaButton } from './FieldIdeaButton.tsx';
+import { ReferenceInputChainCard } from './ReferenceInputChainCard.tsx';
+import { resolveAgentProfile } from '../lib/agentCrew.ts';
+import {
+  DEFAULT_IDEA_MODEL_ID,
+  IDEA_MODEL_OPTIONS,
+  type IdeaModelOptionId,
+} from '../lib/ideaModels.ts';
+import {
+  countReferenceSignals,
+  loadSavedReferenceChain,
+  saveReferenceChain,
+  summarizeReferenceBriefForPrompt,
+} from '../lib/referenceChainStore.ts';
 
 interface EngineWorkspaceProps {
   engineId: EngineId;
@@ -35,6 +59,8 @@ interface EngineWorkspaceProps {
     topicSnippet?: string;
     sourceCommunity?: string;
     bypassDailyCap?: boolean;
+    qualityTier?: QualityTier;
+    referenceInput?: CampaignReferenceInput;
   }) => Promise<PipelineRun>;
   onPromoteWinner: (params: {
     engineId: EngineId;
@@ -63,7 +89,7 @@ const ENGINE_META: Record<
   'satire-commentary': {
     title: 'Engine 01 · Satirical Gaming & Tech Commentary',
     subtitle:
-      'Runs Angle Extractor -> Deadpan Scriptwriter (with winners.json few-shots) -> Ruthless Critic (>= 8/10 quality gate, 1 rewrite max).',
+      'Runs Angle Extractor -> Scriptwriter -> Ruthless Critic (>= 8/10) -> Professional Scriptwriter VO Polish -> Creative Director (Anime/Noir/Brutalist) -> Packager.',
     inputLabel: 'Trending Thread or Tech Drama Topic',
     placeholder: 'e.g. NVIDIA announces $1,999 RTX GPU requiring a nuclear power plant',
     presets: [
@@ -133,11 +159,26 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
     prefillTopic?.community ?? 'Manual Prompt'
   );
   const [bypassDailyCap, setBypassDailyCap] = useState(true);
+  const [qualityTier, setQualityTier] = useState<QualityTier>(
+    state.config.defaultQualityTier ?? 'standard'
+  );
+  const [ideaModelId, setIdeaModelId] = useState<IdeaModelOptionId>(DEFAULT_IDEA_MODEL_ID);
+  const [referenceInput, setReferenceInput] = useState<CampaignReferenceInput>(() =>
+    loadSavedReferenceChain()
+  );
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(
     engineRuns[0]?.id ?? null
   );
+  const [selectedStepIdx, setSelectedStepIdx] = useState<number | null>(null);
+  const [showRawStepJson, setShowRawStepJson] = useState(false);
+  const [copiedStepJson, setCopiedStepJson] = useState(false);
+
+  const handleReferenceChange = (next: CampaignReferenceInput) => {
+    setReferenceInput(next);
+    saveReferenceChain(next);
+  };
 
   useEffect(() => {
     if (prefillTopic) {
@@ -162,18 +203,31 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   const activeRun =
     engineRuns.find((r) => r.id === selectedRunId) ?? engineRuns[0] ?? null;
 
+  useEffect(() => {
+    setSelectedStepIdx(null);
+    setShowRawStepJson(false);
+  }, [activeRun?.id]);
+
+  const inspectedStep =
+    activeRun && selectedStepIdx !== null
+      ? activeRun.agentSteps[selectedStepIdx] ?? null
+      : null;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!topicTitle.trim()) return;
     setRunning(true);
     setError(null);
     try {
+      const hasRefs = countReferenceSignals(referenceInput) > 0;
       const created = await onRunPipeline({
         engineId,
         topicTitle: topicTitle.trim(),
         topicSnippet: topicSnippet.trim() || undefined,
         sourceCommunity,
         bypassDailyCap,
+        qualityTier,
+        referenceInput: hasRefs ? referenceInput : undefined,
       });
       setSelectedRunId(created.id);
     } catch (err) {
@@ -201,49 +255,106 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
         className="space-y-4 rounded-lg border border-slate-800 bg-[#111827] p-5"
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
-          <div className="flex-1">
-            <label className="block text-xs font-medium text-slate-300">
-              {meta.inputLabel}
-            </label>
+          <div className="flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-medium text-slate-300">
+                {meta.inputLabel}
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={ideaModelId}
+                  onChange={(e) => setIdeaModelId(e.target.value as IdeaModelOptionId)}
+                  aria-label="Idea generator model"
+                  className="rounded border border-slate-700 bg-[#0A0E17] px-2 py-0.5 font-mono text-[11px] text-slate-300 focus:border-emerald-500 focus:outline-none"
+                >
+                  {IDEA_MODEL_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      Idea Model: {opt.shortLabel}
+                    </option>
+                  ))}
+                </select>
+                <FieldIdeaButton
+                  fieldType="topic"
+                  label="Auto-Generate Topic"
+                  currentValue={topicTitle}
+                  context={`Engine: ${meta.title}\nContext: ${topicSnippet}`}
+                  engineId={engineId}
+                  modelOptionId={ideaModelId}
+                  onModelChange={setIdeaModelId}
+                  referenceBrief={summarizeReferenceBriefForPrompt(referenceInput)}
+                  onApply={(text) => {
+                    setTopicTitle(text);
+                    setSourceCommunity('Studio Idea Desk');
+                  }}
+                />
+              </div>
+            </div>
             <input
               type="text"
               value={topicTitle}
               onChange={(e) => setTopicTitle(e.target.value)}
               placeholder={meta.placeholder}
-              className="mt-1.5 w-full rounded-md border border-slate-700 bg-[#0A0E17] px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-md border border-slate-700 bg-[#0A0E17] px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
             />
           </div>
-          <button
-            type="submit"
-            disabled={running || !topicTitle.trim()}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            {running ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Running Agents...</span>
-              </>
-            ) : (
-              <>
-                <Play className="h-4 w-4" />
-                <span>Run Agent Pipeline</span>
-              </>
-            )}
-          </button>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <select
+              value={qualityTier}
+              disabled={running}
+              onChange={(e) => setQualityTier(e.target.value as QualityTier)}
+              aria-label="Pipeline quality tier"
+              className="rounded-lg border border-slate-700 bg-[#0A0E17] px-3 py-2.5 font-mono text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+            >
+              <option value="draft">Draft · Lite ($0.00)</option>
+              <option value="standard">Standard · Critic ($0.00)</option>
+              <option value="cinema">Cinema · Deep ($0.00 Free)</option>
+            </select>
+            <button
+              type="submit"
+              disabled={running || !topicTitle.trim()}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              {running ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Running Agents...</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-4 w-4" />
+                  <span>Run Agent Pipeline</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Optional Context Snippet + Presets */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-6">
-            <label className="block text-xs text-slate-400">
-              Thread Context / Additional Notes (optional)
-            </label>
+          <div className="lg:col-span-6 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs text-slate-400">
+                Thread Context / Additional Notes (optional)
+              </label>
+              <FieldIdeaButton
+                fieldType="context"
+                label="Generate Angle Notes"
+                currentValue={topicSnippet}
+                context={`Topic: ${topicTitle}\nEngine: ${meta.title}`}
+                engineId={engineId}
+                modelOptionId={ideaModelId}
+                onModelChange={setIdeaModelId}
+                referenceBrief={summarizeReferenceBriefForPrompt(referenceInput)}
+                onApply={(text) => setTopicSnippet(text)}
+              />
+            </div>
             <input
               type="text"
               value={topicSnippet}
               onChange={(e) => setTopicSnippet(e.target.value)}
               placeholder="Paste thread summary or specific details to anchor the angle..."
-              className="mt-1 w-full rounded-md border border-slate-800 bg-[#0A0E17] px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-md border border-slate-800 bg-[#0A0E17] px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
             />
           </div>
           <div className="flex flex-col justify-end lg:col-span-6">
@@ -263,6 +374,15 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Sub-Agent 0: Reference Input Chain (User Inspiration Materials -> Writers & Creative Director) */}
+        <ReferenceInputChainCard
+          value={referenceInput}
+          onChange={handleReferenceChange}
+          engineId={engineId}
+          ideaModelId={ideaModelId}
+          onIdeaModelChange={setIdeaModelId}
+        />
 
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-3">
           <span className="inline-flex items-center gap-1 text-xs text-slate-400">
@@ -342,31 +462,197 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
               )}
             </div>
 
-            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-              {activeRun.agentSteps.map((step, i) => (
-                <div
-                  key={`${step.agentName}-${i}`}
-                  className="rounded-md border border-slate-800 bg-[#0A0E17] p-3"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-200 truncate">
-                      {step.agentName}
-                    </span>
-                    {step.status === 'aborted' ? (
-                      <XCircle className="h-3.5 w-3.5 shrink-0 text-red-400" />
-                    ) : step.status === 'rewrite_triggered' ? (
-                      <Clock className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                    ) : (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                    )}
+            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {activeRun.agentSteps.map((step, i) => {
+                const isSelected = selectedStepIdx === i;
+                const crewProfile = resolveAgentProfile(step.agentName, step.role);
+                return (
+                  <button
+                    key={`${step.agentName}-${i}`}
+                    type="button"
+                    onClick={() => {
+                      setSelectedStepIdx((prev) => (prev === i ? null : i));
+                      setShowRawStepJson(false);
+                    }}
+                    aria-expanded={isSelected}
+                    className={`group rounded-md border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                      isSelected
+                        ? 'border-emerald-500/70 bg-slate-900/90'
+                        : 'border-slate-800 bg-[#0A0E17] hover:border-slate-600 hover:bg-slate-900/50'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <AgentAvatar agentId={crewProfile.id} size="sm" />
+                        <div className="min-w-0">
+                          <span className="block text-xs font-semibold text-slate-200 truncate">
+                            {step.agentName}
+                          </span>
+                          <span className="block font-mono text-[10px] text-slate-500 truncate">
+                            {crewProfile.fullName} · {crewProfile.department}
+                          </span>
+                        </div>
+                      </div>
+                      {step.status === 'aborted' ? (
+                        <XCircle className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                      ) : step.status === 'rewrite_triggered' ? (
+                        <Clock className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      )}
+                    </div>
+                    <p className="mt-2 text-xs text-slate-400 line-clamp-2">{step.summary}</p>
+                    <div className="mt-2 flex items-center justify-between gap-2 font-mono text-[11px] text-slate-500 tabular-nums">
+                      <span className="truncate">
+                        {step.model} · {step.latencyMs.toLocaleString()} ms
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-0.5 shrink-0 transition-colors ${
+                          isSelected
+                            ? 'text-emerald-400'
+                            : 'text-slate-400 group-hover:text-emerald-300'
+                        }`}
+                      >
+                        <span>{isSelected ? 'Viewing' : 'Inspect'}</span>
+                        <ChevronDown
+                          className={`h-3 w-3 transition-transform ${
+                            isSelected ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Interactive Agent Step Output Inspector */}
+            {inspectedStep && selectedStepIdx !== null && (() => {
+              const inspectedCrew = resolveAgentProfile(inspectedStep.agentName, inspectedStep.role);
+              return (
+              <div className="mt-4 rounded-md border border-emerald-500/40 bg-[#0A0E17] p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <AgentAvatar agentId={inspectedCrew.id} size="md" />
+                    <div className="min-w-0">
+                      <p className="font-mono text-[11px] text-emerald-400 tabular-nums">
+                        Step {selectedStepIdx + 1} of {activeRun.agentSteps.length} ·{' '}
+                        {inspectedStep.model} · {inspectedStep.latencyMs.toLocaleString()} ms
+                      </p>
+                      <h4 className="mt-0.5 text-sm font-semibold text-slate-100">
+                        {inspectedStep.agentName}
+                      </h4>
+                      <p className="text-xs text-slate-400">
+                        {inspectedCrew.fullName} ({inspectedCrew.title}) — "{inspectedCrew.catchphrase}"
+                      </p>
+                    </div>
                   </div>
-                  <p className="mt-1 text-xs text-slate-400 line-clamp-2">{step.summary}</p>
-                  <p className="mt-2 font-mono text-[11px] text-slate-500 tabular-nums">
-                    {step.model} · {step.latencyMs.toLocaleString()} ms
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={selectedStepIdx <= 0}
+                      onClick={() =>
+                        setSelectedStepIdx((prev) => (prev !== null && prev > 0 ? prev - 1 : prev))
+                      }
+                      className="rounded border border-slate-700 bg-[#111827] p-1.5 text-slate-300 hover:text-white disabled:opacity-40"
+                      aria-label="Previous agent step"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedStepIdx >= activeRun.agentSteps.length - 1}
+                      onClick={() =>
+                        setSelectedStepIdx((prev) =>
+                          prev !== null && prev < activeRun.agentSteps.length - 1 ? prev + 1 : prev
+                        )
+                      }
+                      className="rounded border border-slate-700 bg-[#111827] p-1.5 text-slate-300 hover:text-white disabled:opacity-40"
+                      aria-label="Next agent step"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowRawStepJson((v) => !v)}
+                      className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                        showRawStepJson
+                          ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-300'
+                          : 'border-slate-700 bg-[#111827] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <Code2 className="h-3.5 w-3.5" />
+                      <span>{showRawStepJson ? 'Structured' : 'Raw JSON'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(
+                          JSON.stringify(inspectedStep.outputPayload ?? inspectedStep, null, 2)
+                        );
+                        setCopiedStepJson(true);
+                        setTimeout(() => setCopiedStepJson(false), 1600);
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#111827] px-2.5 py-1 text-xs text-slate-300 hover:text-white whitespace-nowrap"
+                    >
+                      {copiedStepJson ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copiedStepJson ? 'Copied' : 'Copy'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStepIdx(null)}
+                      className="rounded border border-slate-700 bg-[#111827] p-1.5 text-slate-400 hover:text-white"
+                      aria-label="Close inspector"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500">Full Agent Summary</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-200">
+                    {inspectedStep.summary}
                   </p>
                 </div>
-              ))}
-            </div>
+
+                {showRawStepJson ? (
+                  <pre className="max-h-72 overflow-auto rounded border border-slate-800 bg-[#070A11] p-3 font-mono text-[11px] leading-relaxed text-slate-300">
+                    {JSON.stringify(inspectedStep.outputPayload ?? {}, null, 2)}
+                  </pre>
+                ) : inspectedStep.outputPayload &&
+                  typeof inspectedStep.outputPayload === 'object' &&
+                  !Array.isArray(inspectedStep.outputPayload) ? (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {Object.entries(inspectedStep.outputPayload as Record<string, unknown>).map(
+                      ([k, v]) => (
+                        <div
+                          key={k}
+                          className="rounded border border-slate-800/80 bg-[#111827]/70 p-2.5 text-xs"
+                        >
+                          <p className="font-mono text-[11px] text-slate-400">{k}</p>
+                          <p className="mt-1 whitespace-pre-wrap break-words text-slate-200 leading-relaxed">
+                            {typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
+                              ? String(v)
+                              : JSON.stringify(v, null, 2)}
+                          </p>
+                        </div>
+                      )
+                    )}
+                  </div>
+                ) : (
+                  <pre className="max-h-72 overflow-auto rounded border border-slate-800 bg-[#070A11] p-3 font-mono text-[11px] leading-relaxed text-slate-300">
+                    {JSON.stringify(inspectedStep.outputPayload ?? {}, null, 2)}
+                  </pre>
+                )}
+              </div>
+              );
+            })()}
           </div>
 
           {/* Quick Social Toggles & Playback Suite Action */}
@@ -421,6 +707,7 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
               run={activeRun}
               artifact={activeRun.artifact}
               onPromoteWinner={onPromoteWinner}
+              onStateUpdate={onStateUpdate}
             />
           )}
           {activeRun.artifact.kind === 'vintage-comic' && (
@@ -431,6 +718,7 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
               run={activeRun}
               artifact={activeRun.artifact}
               onPromoteWinner={onPromoteWinner}
+              onStateUpdate={onStateUpdate}
             />
           )}
           {activeRun.artifact.kind === 'seo-directory' && (

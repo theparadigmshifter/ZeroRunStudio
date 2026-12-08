@@ -56,7 +56,31 @@ interface RedditListingChild {
     selftext?: string;
     subreddit?: string;
     stickied?: boolean;
+    thumbnail?: string;
+    preview?: {
+      images?: Array<{
+        source?: { url?: string };
+      }>;
+    };
   };
+}
+
+function extractSafeThumbUrl(raw?: string | null): string | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const cleaned = raw.replace(/&amp;/g, '&').trim();
+  if (!/^https:\/\//i.test(cleaned)) return undefined;
+  return cleaned;
+}
+
+function extractRedditThumbnail(post: NonNullable<RedditListingChild['data']>): string | undefined {
+  const previewSrc = extractSafeThumbUrl(post.preview?.images?.[0]?.source?.url);
+  if (previewSrc) return previewSrc;
+  const thumb = extractSafeThumbUrl(post.thumbnail);
+  if (thumb) return thumb;
+  if (post.url && /\.(?:png|jpe?g|webp)(?:\?.*)?$/i.test(post.url)) {
+    return extractSafeThumbUrl(post.url);
+  }
+  return undefined;
 }
 
 async function tryFetchRedditJson(endpoint: string): Promise<RedditListingChild[] | null> {
@@ -92,6 +116,7 @@ interface LemmyPostView {
     url?: string;
     ap_id?: string;
     body?: string;
+    thumbnail_url?: string;
   };
   community?: {
     name?: string;
@@ -147,6 +172,7 @@ async function fetchLemmyCandidates(
           topicHash,
           isDuplicate: checkDuplicate(topicHash, history),
           fetchedAt,
+          thumbnailUrl: extractSafeThumbUrl(p.post?.thumbnail_url),
         };
       });
 
@@ -331,6 +357,7 @@ export async function fetchRedditTrends(
           topicHash,
           isDuplicate: checkDuplicate(topicHash, history),
           fetchedAt,
+          thumbnailUrl: extractRedditThumbnail(post),
         };
       });
   }
@@ -448,6 +475,7 @@ export async function searchRedditTopics(
           topicHash,
           isDuplicate: checkDuplicate(topicHash, history),
           fetchedAt,
+          thumbnailUrl: extractRedditThumbnail(post),
         };
       });
   }

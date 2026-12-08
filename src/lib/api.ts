@@ -1,6 +1,9 @@
 import type {
+  CampaignReferenceInput,
   EngineId,
+  FieldIdeaSuggestion,
   GeneratedSearchIdea,
+  IdeaFieldType,
   PipelineRun,
   QualityTier,
   ReviewStatus,
@@ -9,6 +12,7 @@ import type {
   StudioState,
   TrendCandidate,
 } from '../types.ts';
+import type { IdeaModelOptionId } from './ideaModels.ts';
 
 const LOCAL_MIRROR_KEY = 'zerorun_studio_state_mirror_v1';
 
@@ -173,6 +177,7 @@ export async function runEnginePipelineApi(params: {
   sourceCommunity?: string;
   bypassDailyCap?: boolean;
   qualityTier?: QualityTier;
+  referenceInput?: CampaignReferenceInput;
 }): Promise<{ run: PipelineRun; state: StudioState }> {
   const resp = await fetch('/api/agents/run', {
     method: 'POST',
@@ -206,6 +211,7 @@ export async function runAutomatedWorkflowStreamApi(
     engineId: EngineId;
     qualityTier: QualityTier;
     bypassDailyCap?: boolean;
+    referenceInput?: CampaignReferenceInput;
   },
   onEvent: (ev: WorkflowProgressEvent) => void
 ): Promise<{ run: PipelineRun; state: StudioState }> {
@@ -399,3 +405,64 @@ export async function clearAiUsageLogApi(): Promise<StudioState> {
   mirrorStateLocally(json);
   return json;
 }
+
+export interface SynthesizedVoiceoverResult {
+  mimeType: string;
+  audioBase64: string;
+  model: string;
+  voiceName: string;
+  charCount: number;
+  estimatedPaidUsd: number;
+  latencyMs: number;
+}
+
+export async function synthesizeVoiceoverApi(params: {
+  text: string;
+  tierId: 'gemini-flash-lite-tts' | 'gemini-flash-tts';
+  voiceName: string;
+  styleDirection?: string;
+  engineId?: EngineId;
+}): Promise<SynthesizedVoiceoverResult> {
+  const resp = await fetch('/api/voiceover/synthesize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await resp.json()) as SynthesizedVoiceoverResult & { error?: string };
+  if (!resp.ok || !json.audioBase64) {
+    throw new Error(json.error ?? `Voiceover synthesis failed (HTTP ${resp.status})`);
+  }
+  return json;
+}
+
+export interface FieldIdeasResponse {
+  ideas: FieldIdeaSuggestion[];
+  modelUsed: string;
+  thinkingLevel: string;
+  latencyMs: number;
+  state?: StudioState;
+}
+
+export async function generateFieldIdeasApi(params: {
+  fieldType: IdeaFieldType;
+  currentValue?: string;
+  context?: string;
+  engineId?: EngineId;
+  modelOptionId?: IdeaModelOptionId;
+  referenceBrief?: string;
+}): Promise<FieldIdeasResponse> {
+  const resp = await fetch('/api/ideas/field', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await resp.json()) as FieldIdeasResponse & { error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Idea generation failed (HTTP ${resp.status})`);
+  }
+  if (json.state) {
+    mirrorStateLocally(json.state);
+  }
+  return json;
+}
+

@@ -22,6 +22,9 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/drive.photos.readonly',
   'https://www.googleapis.com/auth/drive.readonly',
   'https://www.googleapis.com/auth/drive.scripts',
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.labels',
+  'https://www.googleapis.com/auth/gmail.settings.basic',
 ] as const;
 
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
@@ -64,7 +67,7 @@ export async function googleDriveSignIn(): Promise<{
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('Google sign-in completed, but no Drive access token was returned.');
+      throw new Error('Google sign-in completed, but no Workspace access token was returned.');
     }
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
@@ -81,3 +84,9 @@ export async function driveLogout(): Promise<void> {
   await auth.signOut();
   cachedAccessToken = null;
 }
+
+// Workspace-wide aliases shared by Google Drive and Gmail panels
+export const initWorkspaceAuth = initDriveAuth;
+export const workspaceSignIn = googleDriveSignIn;
+export const getWorkspaceAccessToken = getDriveAccessToken;
+export const workspaceLogout = driveLogout;
