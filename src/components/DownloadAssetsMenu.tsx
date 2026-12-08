@@ -46,7 +46,12 @@ export const DownloadAssetsMenu: React.FC<DownloadAssetsMenuProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const downloadEta = useProcessEta(
     busyMode !== null,
-    busyMode === 'mp4' || busyMode === 'zip' ? 14000 : 4500,
+    busyMode === 'broadcast-mp4' ||
+      busyMode === 'broadcast-zip' ||
+      busyMode === 'full-package' ||
+      busyMode === 'video-only'
+      ? 14000
+      : 4500,
     progress?.percent
   );
 

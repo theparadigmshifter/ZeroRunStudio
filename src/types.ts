@@ -245,6 +245,39 @@ export interface HiredStudioAgent extends RecruitApplicant {
   hiredAt: string;
 }
 
+export type OnlineChannelId =
+  | 'youtubeShorts'
+  | 'xTwitter'
+  | 'threads'
+  | 'tiktok'
+  | 'beehiivNewsletter';
+
+export interface OnlinePublicationRecord {
+  id: string;
+  channel: OnlineChannelId;
+  status: 'live' | 'removed';
+  publishedAt: string;
+  removedAt?: string;
+  postUrl?: string;
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  clicks: number;
+  estimatedRevenueUsd: number;
+  lastSyncedAt: string;
+}
+
+export interface AgentRejectionLesson {
+  id: string;
+  engineId: EngineId;
+  topicTitle: string;
+  reasonTags: string[];
+  note: string;
+  avoidRule: string;
+  createdAt: string;
+}
+
 export interface StudioConfig {
   killSwitchActive: boolean;
   dailyPostCap: number;
@@ -262,6 +295,7 @@ export interface StudioConfig {
   hiredAgents?: HiredStudioAgent[];
   customEngines?: RevenueEngineDefinition[];
   engineOverrides?: Record<string, Partial<RevenueEngineDefinition>>;
+  rejectedLessons?: AgentRejectionLesson[];
 }
 
 export interface TrendCandidate {
@@ -519,6 +553,7 @@ export interface PipelineRun {
   archivedAt?: string;
   trashedAt?: string;
   trashExpiresAt?: string;
+  onlinePosts?: OnlinePublicationRecord[];
   agentSteps: AgentStepTrace[];
   artifact: EngineArtifact;
   createdAt: string;

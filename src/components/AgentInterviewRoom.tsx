@@ -33,6 +33,7 @@ import {
 } from '../lib/ideaModels.ts';
 import { CustomAgentAvatar } from './AgentAvatar.tsx';
 import { AiRewriteButton } from './AiRewriteButton.tsx';
+import { useProcessEta } from '../lib/processEta.ts';
 
 interface AgentInterviewRoomProps {
   config: StudioConfig;

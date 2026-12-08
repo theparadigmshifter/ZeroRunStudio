@@ -16,10 +16,12 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase.ts';
 import type {
+  AgentRejectionLesson,
   AiUsageEntry,
   EngineArtifact,
   EngineId,
   HistoryEntry,
+  OnlinePublicationRecord,
   PipelineRun,
   QualityTier,
   ReviewLogEntry,
@@ -216,6 +218,9 @@ function buildSettingsFields(config: StudioConfig) {
     ...(Array.isArray(config.hiredAgents)
       ? { hiredAgents: stripUndefinedDeep(config.hiredAgents.slice(0, 20)) }
       : {}),
+    ...(Array.isArray(config.rejectedLessons)
+      ? { rejectedLessons: stripUndefinedDeep(config.rejectedLessons.slice(0, 40)) }
+      : {}),
   };
 }
 
@@ -314,6 +319,9 @@ function buildRunCreatePayload(uid: string, run: PipelineRun) {
   }
   if (typeof run.trashExpiresAt === 'string' && run.trashExpiresAt.trim().length > 0) {
     payload.trashExpiresAt = run.trashExpiresAt.trim().slice(0, 40);
+  }
+  if (Array.isArray(run.onlinePosts) && run.onlinePosts.length > 0) {
+    payload.onlinePosts = stripUndefinedDeep(run.onlinePosts.slice(0, 12));
   }
   return payload;
 }
@@ -655,6 +663,9 @@ export async function loadCloudStudioState(
         ...(typeof data.trashExpiresAt === 'string'
           ? { trashExpiresAt: data.trashExpiresAt }
           : {}),
+        ...(Array.isArray(data.onlinePosts)
+          ? { onlinePosts: data.onlinePosts as OnlinePublicationRecord[] }
+          : {}),
         reviewLog: Array.isArray(data.reviewLog) ? (data.reviewLog as ReviewLogEntry[]) : [],
         agentSteps: Array.isArray(data.agentSteps)
           ? (data.agentSteps as PipelineRun['agentSteps'])
@@ -771,6 +782,9 @@ export async function loadCloudStudioState(
     hiredAgents: Array.isArray(s.hiredAgents)
       ? (s.hiredAgents as StudioConfig['hiredAgents'])
       : fallbackState.config.hiredAgents,
+    rejectedLessons: Array.isArray(s.rejectedLessons)
+      ? (s.rejectedLessons as AgentRejectionLesson[])
+      : fallbackState.config.rejectedLessons,
   };
 
   if (needsNarrateCueCloudSync || mergedRoadmapItems.length > roadmapItems.length) {
@@ -970,6 +984,19 @@ export async function syncRunToCloud(
       return;
     }
 
+    // Check if onlinePosts changed (Action 4 in firestore.rules)
+    const onlineChanged =
+      JSON.stringify(existing.onlinePosts ?? []) !== JSON.stringify(run.onlinePosts ?? []);
+    if (onlineChanged) {
+      await updateDoc(ref, {
+        onlinePosts: stripUndefinedDeep((run.onlinePosts ?? []).slice(0, 12)),
+        reviewStatus: validReviewStatus(run.reviewStatus),
+        reviewLog: sanitizeReviewLog(run.reviewLog),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
     // Otherwise check if reviewStatus / reviewLog changed (Action 1 in firestore.rules)
     const nextStatus = validReviewStatus(run.reviewStatus);
     if (
@@ -1109,7 +1136,8 @@ export async function syncStateDeltaToCloud(
       prior.topicTitle !== run.topicTitle ||
       prior.archivedAt !== run.archivedAt ||
       prior.trashedAt !== run.trashedAt ||
-      prior.trashExpiresAt !== run.trashExpiresAt
+      prior.trashExpiresAt !== run.trashExpiresAt ||
+      JSON.stringify(prior.onlinePosts ?? []) !== JSON.stringify(run.onlinePosts ?? [])
     ) {
       tasks.push(syncRunToCloud(uid, run, prior));
     }

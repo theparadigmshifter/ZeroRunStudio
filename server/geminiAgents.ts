@@ -590,6 +590,24 @@ async function callJsonAgent<T>(
     enrichedSystemInstruction = `${enrichedSystemInstruction}\n\n--- ON-DUTY HIRED STUDIO SPECIALISTS COLLABORATING IN THIS ROOM ---\n${crewLines.join('\n')}\nWeave these specialists' domain expertise, references, and creative edge organically into the work.`;
   }
 
+  if (!options?.skipReferenceInjection) {
+    try {
+      const allLessons = loadStudioState().config.rejectedLessons ?? [];
+      if (allLessons.length > 0) {
+        const engineSpecific = allLessons.filter((l) => l.engineId === ctx.engineId);
+        const globalOther = allLessons.filter((l) => l.engineId !== ctx.engineId);
+        const relevant = [...engineSpecific, ...globalOther].slice(0, 8);
+        const lessonLines = relevant.map(
+          (l) =>
+            `- AVOID (${l.reasonTags.join(', ') || 'rejected draft'}): ${l.avoidRule}${l.note ? ` [Director note on "${l.topicTitle.slice(0, 60)}": ${l.note}]` : ''}`
+        );
+        enrichedSystemInstruction = `${enrichedSystemInstruction}\n\n--- STUDIO REJECTION MEMORY (LEARNED FROM REJECTED DRAFTS — NEVER REPEAT THESE MISTAKES) ---\n${lessonLines.join('\n')}\nActively steer away from these rejected patterns in your hooks, phrasing, pacing, and visual direction.`;
+      }
+    } catch {
+      // Ignore state read failures for rejection memory
+    }
+  }
+
   const contentsPayload =
     options?.inlineParts && options.inlineParts.length > 0
       ? { parts: [...options.inlineParts, { text: prompt }] }

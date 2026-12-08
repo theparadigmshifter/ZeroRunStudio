@@ -96,6 +96,10 @@
           "type": "array",
           "description": "Up to 20 custom hired studio specialist agents."
         },
+        "rejectedLessons": {
+          "type": "array",
+          "description": "Up to 40 learned avoidance rules captured from rejected drafts."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -257,6 +261,10 @@
         "trashExpiresAt": {
           "type": "string",
           "maxLength": 40
+        },
+        "onlinePosts": {
+          "type": "array",
+          "description": "Up to 12 live/removed social publication records and performance metrics."
         },
         "reviewLog": {
           "type": "array"

@@ -7,6 +7,7 @@ import type {
   EngineId,
   IdeaFieldType,
   InterviewMessage,
+  OnlineChannelId,
   QualityTier,
   RecruitApplicant,
   ReviewStatus,
@@ -31,6 +32,7 @@ import {
   updateRunAgentStep,
   updateRunContent,
   updateRunLifecycle,
+  updateRunOnlinePosts,
   updateRunReviewStatus,
   updateStudioConfig,
 } from './server/stateStore.ts';
@@ -358,6 +360,87 @@ async function startServer() {
       res.json(updated);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to update project lifecycle.';
+      res.status(message.includes('not found') ? 404 : 400).json({ error: message });
+    }
+  });
+
+  const VALID_ONLINE_CHANNELS = new Set<OnlineChannelId>([
+    'youtubeShorts',
+    'xTwitter',
+    'threads',
+    'tiktok',
+    'beehiivNewsletter',
+  ]);
+
+  app.patch('/api/runs/:id/online', (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        action?: 'publish' | 'remove' | 'update_metrics';
+        channels?: OnlineChannelId[];
+        postId?: string;
+        channel?: OnlineChannelId;
+        postUrl?: string;
+        note?: string;
+        reason?: string;
+        views?: number;
+        likes?: number;
+        comments?: number;
+        shares?: number;
+        clicks?: number;
+        estimatedRevenueUsd?: number;
+      };
+
+      if (body.action === 'publish') {
+        const channels = Array.isArray(body.channels)
+          ? body.channels.filter((c): c is OnlineChannelId => VALID_ONLINE_CHANNELS.has(c))
+          : [];
+        if (channels.length === 0) {
+          res.status(400).json({ error: 'Select at least one valid online social channel.' });
+          return;
+        }
+        const updated = updateRunOnlinePosts(req.params.id, {
+          action: 'publish',
+          channels,
+          postUrl: typeof body.postUrl === 'string' ? body.postUrl.slice(0, 300) : undefined,
+          note: typeof body.note === 'string' ? body.note.slice(0, 220) : undefined,
+        });
+        res.json(updated);
+        return;
+      }
+
+      if (body.action === 'remove') {
+        const updated = updateRunOnlinePosts(req.params.id, {
+          action: 'remove',
+          postId: typeof body.postId === 'string' ? body.postId : undefined,
+          channel:
+            body.channel && VALID_ONLINE_CHANNELS.has(body.channel) ? body.channel : undefined,
+          reason: typeof body.reason === 'string' ? body.reason.slice(0, 200) : undefined,
+        });
+        res.json(updated);
+        return;
+      }
+
+      if (body.action === 'update_metrics' && typeof body.postId === 'string' && body.postId.trim()) {
+        const updated = updateRunOnlinePosts(req.params.id, {
+          action: 'update_metrics',
+          postId: body.postId.trim(),
+          views: body.views,
+          likes: body.likes,
+          comments: body.comments,
+          shares: body.shares,
+          clicks: body.clicks,
+          estimatedRevenueUsd: body.estimatedRevenueUsd,
+          postUrl: typeof body.postUrl === 'string' ? body.postUrl : undefined,
+        });
+        res.json(updated);
+        return;
+      }
+
+      res.status(400).json({
+        error: 'Valid online action required (publish, remove, or update_metrics).',
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to update online status.';
       res.status(message.includes('not found') ? 404 : 400).json({ error: message });
     }
   });

@@ -42,6 +42,7 @@ import {
 } from '../lib/narratecue/pronunciation.ts';
 import { FieldIdeaButton } from './FieldIdeaButton.tsx';
 import { AiRewriteButton } from './AiRewriteButton.tsx';
+import { useProcessEta } from '../lib/processEta.ts';
 
 interface VoiceoverStudioSelectorProps {
   scriptText: string;

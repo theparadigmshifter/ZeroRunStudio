@@ -169,10 +169,11 @@ service cloud.firestore {
     function isValidAiBudgetMap(b) {
       return b is map &&
         b.keys().hasAll(['dailyCallLimit', 'dailyTokenLimit', 'monthlyHardUsdCeiling']) &&
-        b.keys().hasOnly(['dailyCallLimit', 'dailyTokenLimit', 'monthlyHardUsdCeiling']) &&
+        b.keys().hasOnly(['dailyCallLimit', 'dailyTokenLimit', 'monthlyHardUsdCeiling', 'paidFallbackOnFreeFail']) &&
         b.dailyCallLimit is int && b.dailyCallLimit >= 1 && b.dailyCallLimit <= 500 &&
         b.dailyTokenLimit is int && b.dailyTokenLimit >= 5000 && b.dailyTokenLimit <= 5000000 &&
-        b.monthlyHardUsdCeiling is number && b.monthlyHardUsdCeiling >= 0 && b.monthlyHardUsdCeiling <= 1000;
+        b.monthlyHardUsdCeiling is number && b.monthlyHardUsdCeiling >= 0 && b.monthlyHardUsdCeiling <= 1000 &&
+        (!('paidFallbackOnFreeFail' in b) || b.paidFallbackOnFreeFail is bool);
     }
 
     function isValidStudioSettings(data, userId) {
@@ -210,6 +211,7 @@ service cloud.firestore {
           'customEngines',
           'engineOverrides',
           'hiredAgents',
+          'rejectedLessons',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -232,6 +234,7 @@ service cloud.firestore {
         (!('customEngines' in data) || (data.customEngines is list && data.customEngines.size() <= 20 && (data.customEngines.size() == 0 || data.customEngines[0] is map))) &&
         (!('engineOverrides' in data) || (data.engineOverrides is map && data.engineOverrides.keys().size() <= 10)) &&
         (!('hiredAgents' in data) || (data.hiredAgents is list && data.hiredAgents.size() <= 20 && (data.hiredAgents.size() == 0 || data.hiredAgents[0] is map))) &&
+        (!('rejectedLessons' in data) || (data.rejectedLessons is list && data.rejectedLessons.size() <= 40 && (data.rejectedLessons.size() == 0 || data.rejectedLessons[0] is map))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -312,6 +315,7 @@ service cloud.firestore {
           'archivedAt',
           'trashedAt',
           'trashExpiresAt',
+          'onlinePosts',
           'reviewLog',
           'agentSteps',
           'artifact',
@@ -338,6 +342,7 @@ service cloud.firestore {
         (!('archivedAt' in data) || (data.archivedAt is string && data.archivedAt.size() <= 40)) &&
         (!('trashedAt' in data) || (data.trashedAt is string && data.trashedAt.size() <= 40)) &&
         (!('trashExpiresAt' in data) || (data.trashExpiresAt is string && data.trashExpiresAt.size() <= 40)) &&
+        (!('onlinePosts' in data) || (data.onlinePosts is list && data.onlinePosts.size() <= 12 && (data.onlinePosts.size() == 0 || data.onlinePosts[0] is map))) &&
         data.reviewLog is list && data.reviewLog.size() <= 30 &&
         (data.reviewLog.size() == 0 || data.reviewLog[0] is map) &&
         data.agentSteps is list && data.agentSteps.size() <= 12 &&
@@ -561,6 +566,7 @@ service cloud.firestore {
             'customEngines',
             'engineOverrides',
             'hiredAgents',
+            'rejectedLessons',
             'updatedAt'
           ]) &&
           hasValidParentWorkspace(userId);
@@ -646,6 +652,15 @@ service cloud.firestore {
                 'archivedAt',
                 'trashedAt',
                 'trashExpiresAt',
+                'updatedAt'
+              ])
+            ) ||
+            // Action 4: Online Publication, Metrics & Social Takedown Tracking
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'onlinePosts',
+                'reviewStatus',
+                'reviewLog',
                 'updatedAt'
               ])
             )

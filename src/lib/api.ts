@@ -4,6 +4,7 @@ import type {
   FieldIdeaSuggestion,
   GeneratedSearchIdea,
   IdeaFieldType,
+  OnlineChannelId,
   PipelineRun,
   QualityTier,
   ReviewStatus,
@@ -83,6 +84,7 @@ export function readLocalStateMirror(): StudioState | null {
         },
         defaultQualityTier: cfg.defaultQualityTier ?? 'standard',
         roadmapItems: Array.isArray(cfg.roadmapItems) ? cfg.roadmapItems : [],
+        rejectedLessons: Array.isArray(cfg.rejectedLessons) ? cfg.rejectedLessons : [],
       },
       winners: Array.isArray(parsed.winners) ? parsed.winners : [],
       history: Array.isArray(parsed.history) ? parsed.history : [],
@@ -506,6 +508,36 @@ export async function updateRunLifecycleApi(
   const json = (await resp.json()) as StudioState & { error?: string };
   if (!resp.ok) {
     throw new Error(json.error ?? `Failed to ${action} project (HTTP ${resp.status})`);
+  }
+  mirrorStateLocally(json);
+  return json;
+}
+
+export async function updateRunOnlinePostsApi(
+  runId: string,
+  payload:
+    | { action: 'publish'; channels: OnlineChannelId[]; postUrl?: string; note?: string }
+    | { action: 'remove'; postId?: string; channel?: OnlineChannelId; reason?: string }
+    | {
+        action: 'update_metrics';
+        postId: string;
+        views?: number;
+        likes?: number;
+        comments?: number;
+        shares?: number;
+        clicks?: number;
+        estimatedRevenueUsd?: number;
+        postUrl?: string;
+      }
+): Promise<StudioState> {
+  const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}/online`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const json = (await resp.json()) as StudioState & { error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Failed to update online channel tracking (HTTP ${resp.status})`);
   }
   mirrorStateLocally(json);
   return json;

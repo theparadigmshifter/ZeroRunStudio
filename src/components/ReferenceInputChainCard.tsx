@@ -35,6 +35,7 @@ import type { IdeaModelOptionId } from '../lib/ideaModels.ts';
 import { AgentAvatar } from './AgentAvatar.tsx';
 import { FieldIdeaButton } from './FieldIdeaButton.tsx';
 import { InspirationPackPreview } from './InspirationPackPreview.tsx';
+import { useProcessEta } from '../lib/processEta.ts';
 
 interface ReferenceInputChainCardProps {
   value: CampaignReferenceInput;

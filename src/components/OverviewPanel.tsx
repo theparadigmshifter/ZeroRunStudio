@@ -490,6 +490,7 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
         }}
         onOpenEngine={(engineId) => onSelectView(engineId)}
         onStateUpdate={onStateUpdate}
+        onSaveConfig={onSaveConfig}
       />
 
       {/* 1-Click Automated Workflow Runner with Live Progress & Cost */}
