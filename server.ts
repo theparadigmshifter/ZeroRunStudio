@@ -48,6 +48,7 @@ import {
   generateSearchIdeas,
   interviewRecruitApplicant,
   rewriteAgentText,
+  suggestInspirationPacks,
 } from './server/geminiAgents.ts';
 import { synthesizeStudioVoiceover } from './server/ttsService.ts';
 import type { GeminiVoiceName, VoiceoverTierId } from './src/lib/voiceoverCatalog.ts';
@@ -768,6 +769,37 @@ async function startServer() {
       const message = error instanceof Error ? error.message : 'Failed to generate field ideas.';
       const statusCode =
         message.includes('Budget Ceiling') || message.includes('Token Ceiling')
+          ? 429
+          : message.includes('GEMINI_API_KEY') || message.includes('API_KEY_INVALID')
+            ? 400
+            : 500;
+      res.status(statusCode).json({ error: message });
+    }
+  });
+
+  // Nova Moodboard AI Starter Inspiration Pack Suggestions
+  app.post('/api/reference/suggest-packs', async (req, res) => {
+    try {
+      const { moodPrompt, engineId, existingLabels, modelOptionId } = (req.body ?? {}) as {
+        moodPrompt?: string;
+        engineId?: EngineId;
+        existingLabels?: string[];
+        modelOptionId?: IdeaModelOptionId;
+      };
+      const result = await suggestInspirationPacks({
+        moodPrompt,
+        engineId,
+        existingLabels,
+        modelOptionId,
+      });
+      res.json({ ...result, state: loadStudioState() });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to suggest inspiration packs.';
+      const statusCode =
+        message.includes('Budget Ceiling') ||
+        message.includes('Token Ceiling') ||
+        message.includes('quota reached')
           ? 429
           : message.includes('GEMINI_API_KEY') || message.includes('API_KEY_INVALID')
             ? 400

@@ -18,6 +18,14 @@ import type {
   StudioState,
 } from '../types.ts';
 import { getAllStudioEngines } from '../lib/engineRegistry.ts';
+import {
+  computeStudioQuotaSummary,
+  estimatePaidQueueUsd,
+  formatCompactTokensPrecise,
+  formatHoursDuration,
+  formatResetRemaining,
+  getPacificDateKey,
+} from '../lib/studioQuotaMath.ts';
 import { EngineIcon } from './EngineIcon.tsx';
 import { RevenueProjections } from './RevenueProjections.tsx';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
@@ -70,9 +78,9 @@ const INFRA_LAYERS = [
 ];
 
 function computeTelemetry(runs: PipelineRun[]) {
-  const today = new Date().toISOString().slice(0, 10);
+  const todayPt = getPacificDateKey();
   const runsToday = runs.filter(
-    (r) => r.createdAt.startsWith(today) && r.status !== 'aborted'
+    (r) => getPacificDateKey(r.createdAt) === todayPt && r.status !== 'aborted'
   ).length;
   const passed = runs.filter((r) => r.status !== 'aborted').length;
   const passRate = runs.length > 0 ? Math.round((passed / runs.length) * 100) : null;
@@ -106,13 +114,14 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
   }, [state.config]);
 
   const { runsToday, passRate, avgLatency } = computeTelemetry(state.runs);
-  const todayPrefix = new Date().toISOString().slice(0, 10);
-  const todayAiEntries = (state.aiUsageLog ?? []).filter((e) =>
-    e.timestamp.startsWith(todayPrefix)
+  const quotaSummary = computeStudioQuotaSummary(
+    state.config,
+    state.aiUsageLog ?? [],
+    state.modelQuotaLocks ?? {}
   );
-  const aiCallsToday = todayAiEntries.length;
-  const aiTokensToday = todayAiEntries.reduce((sum, e) => sum + (e.totalTokens || 0), 0);
-  const dailyCallCap = state.config.aiBudget?.dailyCallLimit ?? 40;
+  const aiCallsToday = quotaSummary.callsUsedToday;
+  const aiTokensToday = quotaSummary.tokensUsedToday;
+  const dailyCallCap = quotaSummary.dailyCallLimit;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,6 +233,197 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
           </div>
         </div>
       )}
+
+      {/* 4-Column Studio Progress & Daily Balance Strip (Synced with Roadmap · 12am PT) */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => onSelectView('roadmap')}
+          className="rounded-lg border border-slate-800 bg-[#111827] p-4 text-left transition-colors hover:border-emerald-500/50"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-slate-400">Overall Completion</p>
+            <span className="font-mono text-[10px] text-slate-500">Roadmap →</span>
+          </div>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-emerald-400 tabular-nums">
+            {quotaSummary.completionPct}%
+          </p>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+            <div
+              className="h-full bg-emerald-500 transition-all duration-300"
+              style={{ width: `${quotaSummary.completionPct}%` }}
+            />
+          </div>
+          <p className="mt-1.5 text-[11px] text-slate-500 tabular-nums">
+            {quotaSummary.doneCount}/{quotaSummary.totalRoadmapItems} milestones live
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectView('roadmap')}
+          className="rounded-lg border border-cyan-500/30 bg-[#111827] p-4 text-left transition-colors hover:border-cyan-400/70"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-cyan-300">Do Now / In Progress</p>
+            <span className="font-mono text-[10px] text-cyan-400/80">Queue →</span>
+          </div>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-cyan-400 tabular-nums">
+            {quotaSummary.doNowCount}{' '}
+            <span className="text-sm text-amber-400">/ {quotaSummary.inProgressCount} active</span>
+          </p>
+          <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
+            {quotaSummary.doneCount} live · {quotaSummary.pausedCount} paused ·{' '}
+            {quotaSummary.parkedCount} parked
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectView('ledgers')}
+          className={`rounded-lg border p-4 text-left transition-colors ${
+            quotaSummary.isWorkBlocked
+              ? 'border-red-500/60 bg-red-950/20 hover:border-red-400'
+              : quotaSummary.liteHighDemandLock || quotaSummary.hydroQuotaLock
+                ? 'border-amber-500/45 bg-[#111827] hover:border-amber-400'
+                : 'border-slate-800 bg-[#111827] hover:border-emerald-500/50'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p
+              className={`text-xs ${
+                quotaSummary.isWorkBlocked ? 'font-semibold text-red-300' : 'text-slate-400'
+              }`}
+            >
+              {quotaSummary.isPaidWalletMode
+                ? `Daily Credit Cap ($${quotaSummary.monthlyHardUsdCeiling}/mo)`
+                : 'Daily Free Balance ($0.00)'}
+            </p>
+            {quotaSummary.isWorkBlocked ? (
+              <span className="font-mono text-[10px] font-bold uppercase text-red-400">
+                MAXED OUT
+              </span>
+            ) : (
+              <span className="font-mono text-[10px] text-slate-500">Ledger →</span>
+            )}
+          </div>
+          <p
+            className={`mt-1.5 font-mono text-2xl font-semibold tabular-nums ${
+              quotaSummary.isWorkBlocked
+                ? 'text-red-400'
+                : quotaSummary.isPaidWalletMode
+                  ? 'text-amber-300'
+                  : 'text-emerald-400'
+            }`}
+          >
+            {quotaSummary.isWorkBlocked
+              ? '0'
+              : formatCompactTokensPrecise(quotaSummary.tokensRemainingToday)}{' '}
+            <span className="text-xs font-normal text-slate-500">
+              / {formatCompactTokensPrecise(quotaSummary.dailyTokenLimit)}
+            </span>
+          </p>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+            <div
+              className={`h-full transition-all duration-300 ${
+                quotaSummary.isWorkBlocked
+                  ? 'bg-red-500'
+                  : quotaSummary.isPaidWalletMode
+                    ? 'bg-amber-400'
+                    : quotaSummary.tokenBalancePct > 30
+                      ? 'bg-emerald-500'
+                      : 'bg-amber-500'
+              }`}
+              style={{ width: `${quotaSummary.tokenBalancePct}%` }}
+            />
+          </div>
+          <p className="mt-1.5 font-mono text-[10px] text-slate-400 tabular-nums">
+            {quotaSummary.callsRemainingToday}/{quotaSummary.dailyCallLimit} calls left
+            {quotaSummary.isPaidWalletMode ? (
+              ' · Paid tier · resets 12am PT'
+            ) : (
+              <>
+                {' · Lite '}
+                <span
+                  className={
+                    quotaSummary.flashLiteRemainingToday <= 0
+                      ? 'font-semibold text-red-400'
+                      : 'text-slate-300'
+                  }
+                >
+                  {quotaSummary.flashLiteRemainingToday}/500
+                  {quotaSummary.liteQuotaLock ? ' MAXED' : ''}
+                </span>
+                {' · Hydro '}
+                <span
+                  className={
+                    quotaSummary.hydrogenRemainingToday <= 0
+                      ? 'font-semibold text-red-400'
+                      : quotaSummary.hydrogenRemainingToday <= 4
+                        ? 'text-amber-400'
+                        : 'text-slate-300'
+                  }
+                >
+                  {quotaSummary.hydrogenRemainingToday}/20
+                  {quotaSummary.hydroQuotaLock ? ' MAXED' : ''}
+                </span>
+              </>
+            )}
+          </p>
+          {quotaSummary.isWorkBlocked ? (
+            <p className="mt-1 text-[10px] font-medium leading-snug text-red-300">
+              Paused until reset (
+              {formatResetRemaining(
+                quotaSummary.liteQuotaLock?.resetsAt ?? quotaSummary.hydroQuotaLock?.resetsAt
+              )}{' '}
+              · 12am PT)
+            </p>
+          ) : quotaSummary.liteHighDemandLock ? (
+            <p className="mt-1 text-[10px] leading-snug text-amber-300">
+              Flash Lite busy (503) · Quota intact
+            </p>
+          ) : quotaSummary.hydroQuotaLock && !quotaSummary.isPaidWalletMode ? (
+            <p className="mt-1 text-[10px] leading-snug text-amber-300/90">
+              Hydro maxed ({formatResetRemaining(quotaSummary.hydroQuotaLock.resetsAt)}) · Running
+              on Flash Lite ($0)
+            </p>
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectView('roadmap')}
+          className="rounded-lg border border-slate-800 bg-[#111827] p-4 text-left transition-colors hover:border-amber-500/50"
+        >
+          <p className="text-xs text-slate-400">
+            Active Queue Load{' '}
+            {quotaSummary.activeCount > 1 ? `(${quotaSummary.activeCount} parallel)` : ''}
+          </p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-amber-300 tabular-nums">
+            ~{formatCompactTokensPrecise(quotaSummary.activeQueueTokens)}{' '}
+            {quotaSummary.activeMaxWallHours > 0 && (
+              <span className="text-xs font-normal text-cyan-300">
+                · {formatHoursDuration(quotaSummary.activeMaxWallHours)}
+              </span>
+            )}
+          </p>
+          <p
+            className={`mt-1.5 text-xs ${
+              quotaSummary.activeQueueFitsBalance ? 'text-emerald-400' : 'text-amber-400'
+            }`}
+          >
+            {quotaSummary.activeQueueTokens === 0
+              ? 'No active queue load'
+              : quotaSummary.activeQueueFitsBalance
+                ? quotaSummary.isPaidWalletMode
+                  ? `Fits paid cap (~${quotaSummary.activeQueueCalls} calls · ~$${estimatePaidQueueUsd(quotaSummary.activeQueueTokens).toFixed(2)} est.)`
+                  : `Fits shared $0 cap (~${quotaSummary.activeQueueCalls} calls${quotaSummary.hasCrewContention ? ' · crew split' : ''})`
+                : quotaSummary.activeQueueTokens > quotaSummary.tokensRemainingToday
+                  ? `Exceeds daily cap by +${formatCompactTokensPrecise(quotaSummary.activeQueueTokens - quotaSummary.tokensRemainingToday)}`
+                  : `Exceeds daily calls by +${quotaSummary.activeQueueCalls - quotaSummary.callsRemainingToday}`}
+          </p>
+        </button>
+      </div>
 
       {/* Intuitive 3-Step Launch Checklist */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">

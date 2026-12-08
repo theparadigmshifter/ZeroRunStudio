@@ -602,6 +602,34 @@ export async function generateFieldIdeasApi(params: {
   return json;
 }
 
+export interface SuggestInspirationPacksResponse {
+  packs: import('./referenceChainStore.ts').ReferencePresetPack[];
+  modelUsed: string;
+  latencyMs: number;
+  state?: StudioState;
+}
+
+export async function suggestInspirationPacksApi(params: {
+  moodPrompt?: string;
+  engineId?: EngineId;
+  existingLabels?: string[];
+  modelOptionId?: IdeaModelOptionId;
+}): Promise<SuggestInspirationPacksResponse> {
+  const resp = await fetch('/api/reference/suggest-packs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await resp.json()) as SuggestInspirationPacksResponse & { error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `AI pack suggestion failed (HTTP ${resp.status})`);
+  }
+  if (json.state) {
+    mirrorStateLocally(json.state);
+  }
+  return json;
+}
+
 export async function updateRunAgentStepApi(
   runId: string,
   stepIndex: number,

@@ -10,6 +10,7 @@ import {
   Circle,
   Clock,
   Coins,
+  Crosshair,
   Flame,
   Loader2,
   Pause,
@@ -730,6 +731,154 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
       };
     });
     await persistOrder(nextItems, item.id);
+  };
+
+  const handlePauseAllActive = async () => {
+    if (activeStatusItems.length === 0) return;
+    setSupercharging(true);
+    setRefreshAllError(null);
+    try {
+      const nowIso = new Date().toISOString();
+      let pausedNow = 0;
+      const nextItems = items.map((entry) => {
+        if (entry.status !== 'do_now' && entry.status !== 'in_progress') return entry;
+        pausedNow += 1;
+        const resumeTarget: 'do_now' | 'in_progress' =
+          entry.status === 'do_now' ? 'do_now' : 'in_progress';
+        const preservedProgress =
+          typeof entry.progressPercent === 'number'
+            ? entry.progressPercent
+            : entry.status === 'in_progress'
+              ? 35
+              : 15;
+        return {
+          ...entry,
+          status: 'paused' as const,
+          pausedFromStatus: resumeTarget,
+          pausedAt: nowIso,
+          progressPercent: preservedProgress,
+        };
+      });
+      await persistOrder(nextItems);
+      setRefreshAllNotice(
+        `Paused ${pausedNow} active task${pausedNow === 1 ? '' : 's'} (progress saved) — full studio crew & daily balance are now free to route to any selected task.`
+      );
+    } finally {
+      setSupercharging(false);
+    }
+  };
+
+  const handleResumeAllPaused = async () => {
+    if (pausedCount === 0) return;
+    setSupercharging(true);
+    setRefreshAllError(null);
+    try {
+      let resumedNow = 0;
+      const nextItems = items.map((entry) => {
+        if (entry.status !== 'paused') return entry;
+        resumedNow += 1;
+        const resumeTarget: 'do_now' | 'in_progress' = entry.pausedFromStatus ?? 'in_progress';
+        const { pausedFromStatus: _prevFrom, pausedAt: _prevAt, ...rest } = entry;
+        return {
+          ...rest,
+          status: resumeTarget,
+        };
+      });
+      await persistOrder(nextItems);
+      setRefreshAllNotice(
+        `Resumed ${resumedNow} paused task${resumedNow === 1 ? '' : 's'} back into your active queue.`
+      );
+    } finally {
+      setSupercharging(false);
+    }
+  };
+
+  const handleSoloFocusItem = async (target: RoadmapItem) => {
+    if (target.status === 'done') return;
+    setSupercharging(true);
+    setRefreshAllError(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const baseDuration = target.estimatedDuration ?? '2–4 hrs';
+      const baseTokens =
+        typeof target.estimatedTokens === 'number' ? target.estimatedTokens : 35000;
+      const allAgentIds = delegatableAgents.map((a) => a.id);
+
+      // Compute highest speed & crew for this single task with ZERO other active tasks
+      const modesBySpeed: TurnaroundMode[] = ['blitz', 'turbo', 'standard'];
+      let best: {
+        mode: TurnaroundMode;
+        assignedAgents: string[];
+        metrics: ReturnType<typeof computeBoostedMetrics>;
+      } = {
+        mode: 'standard',
+        assignedAgents: [],
+        metrics: computeBoostedMetrics(baseDuration, baseTokens, 'standard', 0, 1),
+      };
+
+      for (const mode of modesBySpeed) {
+        for (let crewCount = allAgentIds.length; crewCount >= 0; crewCount -= 1) {
+          const metrics = computeBoostedMetrics(baseDuration, baseTokens, mode, crewCount, 1);
+          const fits =
+            metrics.effectiveTokens <= tokensRemainingToday &&
+            metrics.estimatedCalls <= callsRemainingToday;
+          if (!fits) continue;
+          if (
+            metrics.speedFactor > best.metrics.speedFactor ||
+            (metrics.speedFactor === best.metrics.speedFactor &&
+              metrics.effectiveTokens < best.metrics.effectiveTokens)
+          ) {
+            best = {
+              mode,
+              assignedAgents: allAgentIds.slice(0, crewCount),
+              metrics,
+            };
+          }
+          break;
+        }
+      }
+
+      let pausedOthers = 0;
+      const nextItems = items.map((entry) => {
+        if (entry.id === target.id) {
+          const { pausedFromStatus: _prevFrom, pausedAt: _prevAt, ...rest } = entry;
+          return {
+            ...rest,
+            status: 'do_now' as const,
+            turnaroundMode: best.mode,
+            assignedAgents: best.assignedAgents,
+          };
+        }
+        if (entry.status === 'do_now' || entry.status === 'in_progress') {
+          pausedOthers += 1;
+          const resumeTarget: 'do_now' | 'in_progress' =
+            entry.status === 'do_now' ? 'do_now' : 'in_progress';
+          const preservedProgress =
+            typeof entry.progressPercent === 'number'
+              ? entry.progressPercent
+              : entry.status === 'in_progress'
+                ? 35
+                : 15;
+          return {
+            ...entry,
+            status: 'paused' as const,
+            pausedFromStatus: resumeTarget,
+            pausedAt: nowIso,
+            progressPercent: preservedProgress,
+          };
+        }
+        return entry;
+      });
+
+      await persistOrder(nextItems, target.id);
+      const modeLabel =
+        best.mode === 'blitz' ? 'Blitz' : best.mode === 'turbo' ? 'Turbo' : 'Standard';
+      setRefreshAllNotice(
+        `${pausedOthers > 0 ? `Paused ${pausedOthers} other active task${pausedOthers === 1 ? '' : 's'} and routed` : 'Routed'} full power to "${target.title}" (${modeLabel} + ${best.assignedAgents.length} crew · ${best.metrics.speedFactor.toFixed(1)}× speed · ~${formatCompactTokens(best.metrics.effectiveTokens)} tokens).`
+      );
+    } finally {
+      setSupercharging(false);
+    }
   };
 
   const handleTogglePark = async (item: RoadmapItem) => {
@@ -2091,6 +2240,20 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
               </button>
             )}
 
+            {/* Solo Focus: Pause all other active tasks & route 100% power to this task */}
+            {!isDone && (
+              <button
+                type="button"
+                disabled={isBusy || supercharging}
+                onClick={() => void handleSoloFocusItem(item)}
+                title="Pause all other active tasks (saving progress) and route full studio crew & max speed inside your cap to this task"
+                className="inline-flex items-center gap-1 rounded-md border border-cyan-500/45 bg-cyan-500/10 px-2 py-1 text-xs font-semibold text-cyan-200 transition-colors hover:border-cyan-400 hover:bg-cyan-500/20 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Crosshair className="h-3 w-3 text-cyan-300" />
+                <span>Solo Focus</span>
+              </button>
+            )}
+
             {/* Do Now Quick Action (hidden for Live / Done items) */}
             {!isDone && (
               <button
@@ -2236,6 +2399,29 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                   : 'Max Wallet (Paid)'}
             </span>
           </button>
+          {activeStatusItems.length > 0 ? (
+            <button
+              type="button"
+              disabled={supercharging || Boolean(mutatingId)}
+              onClick={() => void handlePauseAllActive()}
+              title="Pause every active task (saving progress) so you can reroute full crew & token budget to a single task"
+              className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/50 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition-colors hover:border-indigo-400 hover:bg-indigo-500/25 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Pause className="h-3.5 w-3.5 text-indigo-300" />
+              <span>Pause All ({activeStatusItems.length})</span>
+            </button>
+          ) : pausedCount > 0 ? (
+            <button
+              type="button"
+              disabled={supercharging || Boolean(mutatingId)}
+              onClick={() => void handleResumeAllPaused()}
+              title="Resume all paused tasks back to their saved Do Now / In Progress statuses"
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/50 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-400 hover:bg-emerald-500/25 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Play className="h-3.5 w-3.5 text-emerald-300" />
+              <span>Resume Paused ({pausedCount})</span>
+            </button>
+          ) : null}
           {hasAnyActiveBoost && (
             <button
               type="button"
