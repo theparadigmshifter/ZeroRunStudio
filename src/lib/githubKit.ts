@@ -43,6 +43,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Jitter cron timestamp (anti-bot pattern)
+        if: github.event_name == 'schedule'
         run: |
           DELAY=$((RANDOM % ${jitterSeconds}))
           echo "Sleeping \${DELAY}s before scouting..."
@@ -71,11 +72,15 @@ jobs:
         run: python scripts/render_media.py
 
       - name: Publish to YouTube Shorts and pin affiliate comment
-        if: \${{ secrets.YOUTUBE_TOKEN_JSON != '' }}
         env:
           YOUTUBE_TOKEN_JSON: \${{ secrets.YOUTUBE_TOKEN_JSON }}
           AMAZON_TAG: "${config.affiliates.amazonTag}"
-        run: python scripts/publish_youtube.py
+        run: |
+          if [ -n "$YOUTUBE_TOKEN_JSON" ]; then
+            python scripts/publish_youtube.py
+          else
+            echo "YOUTUBE_TOKEN_JSON not set; skipping YouTube upload."
+          fi
 
       - name: Persist history.json deduplication ledger
         run: |
