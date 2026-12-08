@@ -39,11 +39,36 @@ function formatCurrency(val: number): string {
   }).format(val);
 }
 
+const DEFAULT_GOALS: RevenueGoalsConfig = {
+  monthlyGoalUsd: 1500,
+  earningsByEngine: {
+    satireCommentary: 0,
+    vintageComic: 0,
+    trendJacking: 0,
+    seoDirectory: 0,
+  },
+  projectionScenario: 'base',
+  avgViewsPerPost: 4500,
+  blendedRpmUsd: 2.4,
+};
+
 export const RevenueProjections: React.FC<RevenueProjectionsProps> = ({
   config,
   onSaveConfig,
 }) => {
-  const goals = config.revenueGoals;
+  const rawGoals = config?.revenueGoals;
+  const goals: RevenueGoalsConfig = {
+    monthlyGoalUsd: rawGoals?.monthlyGoalUsd ?? DEFAULT_GOALS.monthlyGoalUsd,
+    earningsByEngine: {
+      satireCommentary: rawGoals?.earningsByEngine?.satireCommentary ?? 0,
+      vintageComic: rawGoals?.earningsByEngine?.vintageComic ?? 0,
+      trendJacking: rawGoals?.earningsByEngine?.trendJacking ?? 0,
+      seoDirectory: rawGoals?.earningsByEngine?.seoDirectory ?? 0,
+    },
+    projectionScenario: rawGoals?.projectionScenario ?? 'base',
+    avgViewsPerPost: rawGoals?.avgViewsPerPost ?? 4500,
+    blendedRpmUsd: rawGoals?.blendedRpmUsd ?? 2.4,
+  };
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedFlag, setSavedFlag] = useState(false);
@@ -65,8 +90,8 @@ export const RevenueProjections: React.FC<RevenueProjectionsProps> = ({
   // Monthly posts = dailyPostCap * 30 across active workflows.
   // Evergreen library retention adds compounding back-catalog views each month.
   const projection = useMemo(() => {
-    const preset = SCENARIO_PRESETS[goals.projectionScenario];
-    const monthlyPosts = Math.max(1, config.dailyPostCap) * 30;
+    const preset = SCENARIO_PRESETS[goals.projectionScenario] ?? SCENARIO_PRESETS.base;
+    const monthlyPosts = Math.max(1, config.dailyPostCap || 3) * 30;
     const baseMonthlyViews = monthlyPosts * goals.avgViewsPerPost;
 
     const months = Array.from({ length: 12 }, (_, idx) => {

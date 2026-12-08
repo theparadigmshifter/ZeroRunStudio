@@ -7,7 +7,9 @@ import type {
   Engine3Artifact,
   Engine4Artifact,
   EngineId,
+  GeneratedSearchIdea,
   PipelineRun,
+  QualityTier,
   SatireDraft,
   StudioConfig,
   WinnerEntry,
@@ -89,6 +91,8 @@ function stripJsonFence(raw: string): string {
     .trim();
 }
 
+let activeQualityTier: QualityTier = 'standard';
+
 async function callJsonAgent<T>(
   ai: GoogleGenAI,
   systemInstruction: string,
@@ -97,12 +101,22 @@ async function callJsonAgent<T>(
   thinkingLevel: ThinkingLevel
 ): Promise<{ data: T; latencyMs: number }> {
   const start = Date.now();
-  const attempts: Array<{ model: string; delayMs: number; useThinking: boolean }> = [
-    { model: MODEL_NAME, delayMs: 0, useThinking: true },
-    { model: MODEL_NAME, delayMs: 1200, useThinking: true },
-    { model: FALLBACK_MODEL, delayMs: 800, useThinking: false },
-    { model: FALLBACK_MODEL, delayMs: 2200, useThinking: false },
-  ];
+  const effectiveThinking =
+    activeQualityTier === 'cinema' && thinkingLevel === ThinkingLevel.LOW
+      ? ThinkingLevel.MEDIUM
+      : thinkingLevel;
+  const attempts: Array<{ model: string; delayMs: number; useThinking: boolean }> =
+    activeQualityTier === 'draft'
+      ? [
+          { model: FALLBACK_MODEL, delayMs: 0, useThinking: false },
+          { model: MODEL_NAME, delayMs: 1000, useThinking: false },
+        ]
+      : [
+          { model: MODEL_NAME, delayMs: 0, useThinking: true },
+          { model: MODEL_NAME, delayMs: 1200, useThinking: true },
+          { model: FALLBACK_MODEL, delayMs: 800, useThinking: false },
+          { model: FALLBACK_MODEL, delayMs: 2200, useThinking: false },
+        ];
 
   let lastError: unknown;
   for (const attempt of attempts) {
@@ -117,7 +131,7 @@ async function callJsonAgent<T>(
           systemInstruction,
           responseMimeType: 'application/json',
           responseSchema: responseSchema as never,
-          ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel } } : {}),
+          ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel: effectiveThinking } } : {}),
         },
       });
       const latencyMs = Date.now() - start;
@@ -890,6 +904,7 @@ export async function executeEnginePipeline(params: {
   topicTitle: string;
   topicSnippet?: string;
   sourceCommunity?: string;
+  qualityTier?: QualityTier;
   config: StudioConfig;
   winners: WinnerEntry[];
 }): Promise<PipelineRun> {
@@ -899,6 +914,8 @@ export async function executeEnginePipeline(params: {
   const topicSnippet = (params.topicSnippet ?? '').trim();
   const sourceCommunity = (params.sourceCommunity ?? 'Manual Input').trim();
   const topicHash = computeTopicHash(topicTitle);
+  const tier: QualityTier = params.qualityTier ?? params.config.defaultQualityTier ?? 'standard';
+  activeQualityTier = tier;
 
   let result:
     | Awaited<ReturnType<typeof runEngine1Satire>>
@@ -906,27 +923,31 @@ export async function executeEnginePipeline(params: {
     | Awaited<ReturnType<typeof runEngine3TrendJack>>
     | Awaited<ReturnType<typeof runEngine4SeoDirectory>>;
 
-  if (params.engineId === 'satire-commentary') {
-    result = await runEngine1Satire(
-      ai,
-      topicTitle,
-      topicSnippet,
-      sourceCommunity,
-      params.config,
-      params.winners
-    );
-  } else if (params.engineId === 'vintage-comic') {
-    result = await runEngine2Comic(ai, topicTitle, topicSnippet, params.config);
-  } else if (params.engineId === 'trend-jacking') {
-    result = await runEngine3TrendJack(
-      ai,
-      topicTitle,
-      topicSnippet,
-      params.config,
-      params.winners
-    );
-  } else {
-    result = await runEngine4SeoDirectory(ai, topicTitle, params.config);
+  try {
+    if (params.engineId === 'satire-commentary') {
+      result = await runEngine1Satire(
+        ai,
+        topicTitle,
+        topicSnippet,
+        sourceCommunity,
+        params.config,
+        params.winners
+      );
+    } else if (params.engineId === 'vintage-comic') {
+      result = await runEngine2Comic(ai, topicTitle, topicSnippet, params.config);
+    } else if (params.engineId === 'trend-jacking') {
+      result = await runEngine3TrendJack(
+        ai,
+        topicTitle,
+        topicSnippet,
+        params.config,
+        params.winners
+      );
+    } else {
+      result = await runEngine4SeoDirectory(ai, topicTitle, params.config);
+    }
+  } finally {
+    activeQualityTier = 'standard';
   }
 
   return {
@@ -938,8 +959,80 @@ export async function executeEnginePipeline(params: {
     status: result.status,
     finalScore: result.finalScore,
     totalLatencyMs: Date.now() - startedAt,
+    qualityTier: tier,
+    estimatedCostUsd: 0,
     agentSteps: result.steps,
     artifact: result.artifact,
     createdAt: new Date().toISOString(),
   };
+}
+
+export async function generateSearchIdeas(params: {
+  seedTopic?: string;
+  targetEngine?: EngineId | 'any';
+  existingSubreddits: string[];
+}): Promise<GeneratedSearchIdea[]> {
+  const ai = getGeminiClient();
+  const seed = (params.seedTopic ?? '').trim() || 'tech drama, weird history, AI tools, gaming value';
+  const engineHint =
+    params.targetEngine && params.targetEngine !== 'any'
+      ? `Focus strictly on engine "${params.targetEngine}".`
+      : 'Mix recommendations cleanly across satire-commentary, vintage-comic, trend-jacking, and seo-directory.';
+
+  const res = await callJsonAgent<{
+    ideas: Array<{
+      subject: string;
+      searchQuery: string;
+      subreddit: string;
+      recommendedEngine: EngineId;
+      hookConcept: string;
+      monetizationNote: string;
+    }>;
+  }>(
+    ai,
+    'You are a viral niche & search intelligence strategist for ZeroRun Studio. Propose 6 fresh, under-exploited subject ideas, Reddit search keywords, and subreddit leads that spark debate or high-intent buyer clicks.',
+    `Seed interest / vibe: ${seed}\nCurrently tracked subreddits (propose NEW adjacent angles): ${params.existingSubreddits.join(', ')}\n${engineHint}\nKeep searchQuery concise (2-4 words ideal for Reddit search) and subreddit clean without r/.`,
+    {
+      type: Type.OBJECT,
+      properties: {
+        ideas: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              subject: { type: Type.STRING },
+              searchQuery: { type: Type.STRING },
+              subreddit: { type: Type.STRING },
+              recommendedEngine: {
+                type: Type.STRING,
+                enum: ['satire-commentary', 'vintage-comic', 'trend-jacking', 'seo-directory'],
+              },
+              hookConcept: { type: Type.STRING },
+              monetizationNote: { type: Type.STRING },
+            },
+            required: [
+              'subject',
+              'searchQuery',
+              'subreddit',
+              'recommendedEngine',
+              'hookConcept',
+              'monetizationNote',
+            ],
+          },
+        },
+      },
+      required: ['ideas'],
+    },
+    ThinkingLevel.LOW
+  );
+
+  return (res.data.ideas ?? []).slice(0, 6).map((item, idx) => ({
+    id: `idea-${Date.now()}-${idx}`,
+    subject: item.subject,
+    searchQuery: item.searchQuery,
+    subreddit: item.subreddit.replace(/^r\//i, '').trim() || 'technology',
+    recommendedEngine: item.recommendedEngine,
+    hookConcept: item.hookConcept,
+    monetizationNote: item.monetizationNote,
+  }));
 }

@@ -44,6 +44,7 @@ interface EngineWorkspaceProps {
   }) => Promise<void>;
   onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
   onOpenPlaybackSuite: () => void;
+  onOpenGates?: () => void;
 }
 
 const ENGINE_META: Record<
@@ -114,6 +115,7 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   onPromoteWinner,
   onSaveConfig,
   onOpenPlaybackSuite,
+  onOpenGates,
 }) => {
   const meta = ENGINE_META[engineId];
   const engineRuns = state.runs.filter((r) => r.engineId === engineId);
@@ -384,15 +386,17 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
             <SocialAutoPostControls
               socialAutoPost={
                 state.config.socialAutoPost ?? {
-                  masterEnabled: true,
-                  youtubeShorts: true,
-                  xTwitter: true,
+                  masterEnabled: false,
+                  youtubeShorts: false,
+                  xTwitter: false,
                   threads: false,
                   tiktok: false,
-                  beehiivNewsletter: true,
+                  beehiivNewsletter: false,
                 }
               }
+              socialGates={state.socialGates}
               onSaveConfig={onSaveConfig}
+              onOpenGates={onOpenGates}
             />
           </div>
 

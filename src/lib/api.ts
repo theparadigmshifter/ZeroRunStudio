@@ -1,6 +1,9 @@
 import type {
   EngineId,
+  GeneratedSearchIdea,
   PipelineRun,
+  QualityTier,
+  SocialGateId,
   StudioConfig,
   StudioState,
   TrendCandidate,
@@ -20,7 +23,61 @@ export function readLocalStateMirror(): StudioState | null {
   try {
     const raw = localStorage.getItem(LOCAL_MIRROR_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as StudioState;
+    const parsed = JSON.parse(raw) as Partial<StudioState>;
+    const cfg = (parsed.config ?? {}) as Partial<StudioConfig>;
+    return {
+      config: {
+        killSwitchActive: cfg.killSwitchActive ?? false,
+        dailyPostCap: cfg.dailyPostCap ?? 3,
+        cronJitterMinutes: cfg.cronJitterMinutes ?? 18,
+        cronIntervalHours: cfg.cronIntervalHours ?? 6,
+        subreddits: Array.isArray(cfg.subreddits)
+          ? cfg.subreddits
+          : ['GTA6', 'gaming', 'nvidia', 'todayilearned'],
+        affiliates: {
+          amazonTag: cfg.affiliates?.amazonTag ?? 'zerorun-20',
+          humblePartnerUrl:
+            cfg.affiliates?.humblePartnerUrl ?? 'https://www.humblebundle.com/?partner=zerorun',
+          beehiivNewsletterUrl:
+            cfg.affiliates?.beehiivNewsletterUrl ?? 'https://zerorun-dispatch.beehiiv.com/subscribe',
+          printfulStoreUrl:
+            cfg.affiliates?.printfulStoreUrl ?? 'https://zerorun-prints.gumroad.com',
+          startupWaitlistUrl:
+            cfg.affiliates?.startupWaitlistUrl ?? 'https://yourstartup.example.com/waitlist',
+        },
+        voiceName: cfg.voiceName ?? 'en-US-ChristopherNeural',
+        voiceRate: cfg.voiceRate ?? '+8%',
+        revenueGoals: {
+          monthlyGoalUsd: cfg.revenueGoals?.monthlyGoalUsd ?? 1500,
+          earningsByEngine: {
+            satireCommentary: cfg.revenueGoals?.earningsByEngine?.satireCommentary ?? 0,
+            vintageComic: cfg.revenueGoals?.earningsByEngine?.vintageComic ?? 0,
+            trendJacking: cfg.revenueGoals?.earningsByEngine?.trendJacking ?? 0,
+            seoDirectory: cfg.revenueGoals?.earningsByEngine?.seoDirectory ?? 0,
+          },
+          projectionScenario: cfg.revenueGoals?.projectionScenario ?? 'base',
+          avgViewsPerPost: cfg.revenueGoals?.avgViewsPerPost ?? 4500,
+          blendedRpmUsd: cfg.revenueGoals?.blendedRpmUsd ?? 2.4,
+        },
+        socialAutoPost: {
+          masterEnabled:
+            (Array.isArray(parsed.socialGates) && parsed.socialGates.some((g) => g.connected)
+              ? cfg.socialAutoPost?.masterEnabled
+              : false) ?? false,
+          youtubeShorts: cfg.socialAutoPost?.youtubeShorts ?? false,
+          xTwitter: cfg.socialAutoPost?.xTwitter ?? false,
+          threads: cfg.socialAutoPost?.threads ?? false,
+          tiktok: cfg.socialAutoPost?.tiktok ?? false,
+          beehiivNewsletter: cfg.socialAutoPost?.beehiivNewsletter ?? false,
+        },
+        defaultQualityTier: cfg.defaultQualityTier ?? 'standard',
+        roadmapItems: Array.isArray(cfg.roadmapItems) ? cfg.roadmapItems : [],
+      },
+      winners: Array.isArray(parsed.winners) ? parsed.winners : [],
+      history: Array.isArray(parsed.history) ? parsed.history : [],
+      runs: Array.isArray(parsed.runs) ? parsed.runs : [],
+      socialGates: Array.isArray(parsed.socialGates) ? parsed.socialGates : [],
+    };
   } catch {
     return null;
   }
@@ -52,12 +109,14 @@ export async function updateConfigApi(config: Partial<StudioConfig>): Promise<St
 }
 
 export async function scoutTrendsApi(params: {
-  source: 'reddit' | 'hackernews';
+  source: 'reddit' | 'hackernews' | 'search';
   subreddit?: string;
+  query?: string;
   sort?: 'hot' | 'rising';
 }): Promise<{ source: string; community: string; items: TrendCandidate[] }> {
   const qs = new URLSearchParams({ source: params.source });
   if (params.subreddit) qs.set('subreddit', params.subreddit);
+  if (params.query) qs.set('q', params.query);
   if (params.sort) qs.set('sort', params.sort);
 
   const resp = await fetch(`/api/trends/scout?${qs.toString()}`);
@@ -77,12 +136,29 @@ export async function scoutTrendsApi(params: {
   };
 }
 
+export async function generateSearchIdeasApi(params: {
+  seedTopic?: string;
+  targetEngine?: EngineId | 'any';
+}): Promise<GeneratedSearchIdea[]> {
+  const resp = await fetch('/api/trends/ideas', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const json = (await resp.json()) as { ideas?: GeneratedSearchIdea[]; error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Failed to generate ideas (HTTP ${resp.status})`);
+  }
+  return json.ideas ?? [];
+}
+
 export async function runEnginePipelineApi(params: {
   engineId: EngineId;
   topicTitle: string;
   topicSnippet?: string;
   sourceCommunity?: string;
   bypassDailyCap?: boolean;
+  qualityTier?: QualityTier;
 }): Promise<{ run: PipelineRun; state: StudioState }> {
   const resp = await fetch('/api/agents/run', {
     method: 'POST',
@@ -99,6 +175,70 @@ export async function runEnginePipelineApi(params: {
   }
   mirrorStateLocally(json.state);
   return { run: json.run, state: json.state };
+}
+
+export interface WorkflowProgressEvent {
+  type: 'progress' | 'complete' | 'error';
+  progress?: number;
+  step?: string;
+  detail?: string;
+  run?: PipelineRun;
+  state?: StudioState;
+  error?: string;
+}
+
+export async function runAutomatedWorkflowStreamApi(
+  params: {
+    engineId: EngineId;
+    qualityTier: QualityTier;
+    bypassDailyCap?: boolean;
+  },
+  onEvent: (ev: WorkflowProgressEvent) => void
+): Promise<{ run: PipelineRun; state: StudioState }> {
+  const resp = await fetch('/api/workflow/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+
+  if (!resp.ok || !resp.body) {
+    throw new Error(`Workflow stream failed (HTTP ${resp.status})`);
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finalResult: { run: PipelineRun; state: StudioState } | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const chunks = buffer.split('\n\n');
+    buffer = chunks.pop() ?? '';
+
+    for (const chunk of chunks) {
+      const line = chunk.trim();
+      if (!line.startsWith('data:')) continue;
+      const rawJson = line.slice(5).trim();
+      if (!rawJson) continue;
+      const ev = JSON.parse(rawJson) as WorkflowProgressEvent;
+      onEvent(ev);
+      if (ev.type === 'error') {
+        throw new Error(ev.error ?? 'Workflow execution failed.');
+      }
+      if (ev.type === 'complete' && ev.run && ev.state) {
+        mirrorStateLocally(ev.state);
+        finalResult = { run: ev.run, state: ev.state };
+      }
+    }
+  }
+
+  if (!finalResult) {
+    throw new Error('Workflow ended before returning final run output.');
+  }
+  return finalResult;
 }
 
 export async function promoteWinnerApi(params: {
@@ -144,4 +284,47 @@ export async function clearAllHistoryApi(): Promise<StudioState> {
   const json = (await resp.json()) as StudioState;
   mirrorStateLocally(json);
   return json;
+}
+
+export async function connectSocialGateApi(
+  gateId: SocialGateId,
+  credentials: Record<string, string>
+): Promise<StudioState> {
+  const resp = await fetch(`/api/social-gates/${encodeURIComponent(gateId)}/connect`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ credentials }),
+  });
+  const json = (await resp.json()) as StudioState & { error?: string; state?: StudioState };
+  if (!resp.ok) {
+    if (json.state) mirrorStateLocally(json.state);
+    throw new Error(json.error ?? `Gate verification failed (HTTP ${resp.status})`);
+  }
+  mirrorStateLocally(json);
+  return json;
+}
+
+export async function disconnectSocialGateApi(gateId: SocialGateId): Promise<StudioState> {
+  const resp = await fetch(`/api/social-gates/${encodeURIComponent(gateId)}`, {
+    method: 'DELETE',
+  });
+  const json = (await resp.json()) as StudioState;
+  mirrorStateLocally(json);
+  return json;
+}
+
+export async function dispatchToSocialGateApi(
+  gateId: SocialGateId,
+  runId?: string
+): Promise<{ status: string; externalUrl?: string }> {
+  const resp = await fetch(`/api/social-gates/${encodeURIComponent(gateId)}/dispatch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ runId }),
+  });
+  const json = (await resp.json()) as { status?: string; externalUrl?: string; error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Publish dispatch failed (HTTP ${resp.status})`);
+  }
+  return { status: json.status ?? 'Dispatched', externalUrl: json.externalUrl };
 }

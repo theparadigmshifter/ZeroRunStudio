@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
-import type { EngineId, StudioConfig } from './src/types.ts';
+import type { EngineId, QualityTier, SocialGateId, StudioConfig, TrendCandidate } from './src/types.ts';
 import {
   addWinnerEntry,
   appendHistoryEntry,
@@ -13,8 +13,19 @@ import {
   removeWinnerEntry,
   updateStudioConfig,
 } from './server/stateStore.ts';
-import { fetchHackerNewsTrends, fetchRedditTrends } from './server/trendsProxy.ts';
-import { executeEnginePipeline } from './server/geminiAgents.ts';
+import {
+  fetchHackerNewsTrends,
+  fetchRedditTrends,
+  searchRedditTopics,
+} from './server/trendsProxy.ts';
+import { executeEnginePipeline, generateSearchIdeas } from './server/geminiAgents.ts';
+import {
+  computeSocialConnectionSummary,
+  connectAndVerifySocialGate,
+  disconnectSocialGate,
+  dispatchRunToGate,
+  getPublicSocialGates,
+} from './server/socialGates.ts';
 
 dotenv.config();
 
@@ -94,17 +105,67 @@ async function startServer() {
     res.json(updated);
   });
 
-  // Live Trend Scout Proxy (Reddit .json & Hacker News Firebase API)
+  // Social & Creator CMS Connection Gates
+  app.get('/api/social-gates', (_req, res) => {
+    res.json({ gates: getPublicSocialGates() });
+  });
+
+  app.post('/api/social-gates/:id/connect', async (req, res) => {
+    try {
+      const id = req.params.id as SocialGateId;
+      const credentials = (req.body?.credentials ?? req.body ?? {}) as Record<string, string>;
+      await connectAndVerifySocialGate(id, credentials);
+      const updatedState = loadStudioState();
+      res.json(updatedState);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to verify gate credentials.';
+      res.status(400).json({ error: message, state: loadStudioState() });
+    }
+  });
+
+  app.delete('/api/social-gates/:id', (req, res) => {
+    const id = req.params.id as SocialGateId;
+    disconnectSocialGate(id);
+    const updatedState = loadStudioState();
+    res.json(updatedState);
+  });
+
+  app.post('/api/social-gates/:id/dispatch', async (req, res) => {
+    try {
+      const id = req.params.id as SocialGateId;
+      const { runId } = (req.body ?? {}) as { runId?: string };
+      const state = loadStudioState();
+      const run = state.runs.find((r) => r.id === runId) ?? state.runs[0];
+      if (!run) {
+        res.status(404).json({ error: 'No generated studio run found to publish.' });
+        return;
+      }
+      const result = await dispatchRunToGate(id, run);
+      res.json(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Dispatch failed.';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  // Live Trend Scout Proxy (Reddit .json, global search, & Hacker News Firebase API)
   app.get('/api/trends/scout', async (req, res) => {
     try {
       const source = String(req.query.source ?? 'reddit').toLowerCase();
       const subreddit = String(req.query.subreddit ?? 'GTA6');
+      const q = String(req.query.q ?? '');
       const sort = String(req.query.sort ?? 'hot') === 'rising' ? 'rising' : 'hot';
       const state = loadStudioState();
 
       if (source === 'hackernews') {
         const items = await fetchHackerNewsTrends(state.history);
         res.json({ source: 'hackernews', community: 'Hacker News', items });
+        return;
+      }
+
+      if (source === 'search') {
+        const items = await searchRedditTopics(q, sort, state.history);
+        res.json({ source: 'search', community: `Search: "${q.trim()}"`, items });
         return;
       }
 
@@ -116,15 +177,36 @@ async function startServer() {
     }
   });
 
+  // AI Search Idea & New Subject Generator
+  app.post('/api/trends/ideas', async (req, res) => {
+    try {
+      const { seedTopic, targetEngine } = (req.body ?? {}) as {
+        seedTopic?: string;
+        targetEngine?: EngineId | 'any';
+      };
+      const state = loadStudioState();
+      const ideas = await generateSearchIdeas({
+        seedTopic,
+        targetEngine,
+        existingSubreddits: state.config.subreddits,
+      });
+      res.json({ ideas });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to generate search ideas.';
+      res.status(500).json({ error: message });
+    }
+  });
+
   // Live Multi-Agent Pipeline Runner
   app.post('/api/agents/run', async (req, res) => {
     try {
-      const { engineId, topicTitle, topicSnippet, sourceCommunity, bypassDailyCap } = req.body as {
+      const { engineId, topicTitle, topicSnippet, sourceCommunity, bypassDailyCap, qualityTier } = req.body as {
         engineId?: EngineId;
         topicTitle?: string;
         topicSnippet?: string;
         sourceCommunity?: string;
         bypassDailyCap?: boolean;
+        qualityTier?: QualityTier;
       };
 
       if (!engineId || !topicTitle || !topicTitle.trim()) {
@@ -155,6 +237,7 @@ async function startServer() {
         topicTitle,
         topicSnippet,
         sourceCommunity,
+        qualityTier,
         config: state.config,
         winners: state.winners,
       });
@@ -166,6 +249,151 @@ async function startServer() {
       const statusCode =
         message.includes('GEMINI_API_KEY') || message.includes('API_KEY_INVALID') ? 400 : 500;
       res.status(statusCode).json({ error: message });
+    }
+  });
+
+  // 1-Click Automated End-to-End Workflow Runner (SSE progress stream)
+  app.post('/api/workflow/run', async (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      const { engineId = 'satire-commentary', qualityTier = 'standard', bypassDailyCap = true } =
+        (req.body ?? {}) as {
+          engineId?: EngineId;
+          qualityTier?: QualityTier;
+          bypassDailyCap?: boolean;
+        };
+
+      const state = loadStudioState();
+      const socialSummary = computeSocialConnectionSummary(state.config.socialAutoPost);
+      const socialDetail =
+        socialSummary.connectedCount === 0
+          ? 'Off (No channels connected)'
+          : socialSummary.isEffectivelyActive
+            ? `Active (${socialSummary.activeConnectedCount} connected)`
+            : 'Draft-Only Mode';
+
+      sendEvent({
+        type: 'progress',
+        progress: 12,
+        step: 'Preflight Guardrails & Social Switches',
+        detail: `Tier: ${qualityTier.toUpperCase()} ($0.00 Free Tier) · Social Auto-Post: ${socialDetail}`,
+      });
+
+      if (state.config.killSwitchActive) {
+        sendEvent({
+          type: 'error',
+          error: 'Kill-Switch is engaged. Disengage it before running workflows.',
+        });
+        res.end();
+        return;
+      }
+
+      const runsToday = countRunsToday(state.runs);
+      if (!bypassDailyCap && runsToday >= state.config.dailyPostCap) {
+        sendEvent({
+          type: 'error',
+          error: `Daily post cap (${state.config.dailyPostCap}/day) reached.`,
+        });
+        res.end();
+        return;
+      }
+
+      sendEvent({
+        type: 'progress',
+        progress: 34,
+        step: 'Scouting Live Reddit & Hacker News Trends',
+        detail: 'Pulling fresh rising discussions and checking 48h history.json deduplication...',
+      });
+
+      let candidates: TrendCandidate[] = [];
+      const firstSub = state.config.subreddits[0] ?? 'GTA6';
+      try {
+        if (engineId === 'trend-jacking' || engineId === 'seo-directory') {
+          candidates = await fetchHackerNewsTrends(state.history);
+        } else {
+          candidates = await fetchRedditTrends(firstSub, 'hot', state.history);
+        }
+      } catch {
+        // Fall back to Hacker News if Reddit rate-limits
+      }
+
+      if (candidates.length === 0) {
+        try {
+          candidates = await fetchHackerNewsTrends(state.history);
+        } catch {
+          // Use resilient fallback topic below if external network blocked
+        }
+      }
+
+      const fresh = candidates.filter((c) => !c.isDuplicate);
+      const picked: TrendCandidate = fresh[0] ??
+        candidates[0] ?? {
+          id: `auto-${Date.now()}`,
+          source: 'hackernews',
+          community: 'Automated Scout',
+          title:
+            engineId === 'vintage-comic'
+              ? 'The 1890s War of the Currents: Tesla vs Edison pettiness escalated to public spectacles'
+              : engineId === 'seo-directory'
+                ? 'Best budget GPUs for 1440p gaming and AI inference under $450'
+                : 'GPU maker announces $1,599 flagship card with AI frame interpolation',
+          url: '',
+          score: 100,
+          comments: 25,
+          snippet: 'Automated workflow fallback topic when live feed queue is quiet.',
+          topicHash: `auto-${Date.now().toString(36)}`,
+          isDuplicate: false,
+          fetchedAt: new Date().toISOString(),
+        };
+
+      sendEvent({
+        type: 'progress',
+        progress: 58,
+        step: `Running ${engineId} Multi-Agent Pipeline`,
+        detail: `Topic locked (${picked.community}): "${picked.title.slice(0, 72)}"`,
+      });
+
+      const run = await executeEnginePipeline({
+        engineId,
+        topicTitle: picked.title,
+        topicSnippet: picked.snippet,
+        sourceCommunity: picked.community,
+        qualityTier,
+        config: state.config,
+        winners: state.winners,
+      });
+
+      sendEvent({
+        type: 'progress',
+        progress: 88,
+        step: 'Packaging Output & Updating History Ledger',
+        detail: `Critic Score ${run.finalScore}/10 · Syncing captions, storyboards, and social routing...`,
+      });
+
+      const updatedState = recordPipelineRun(run);
+
+      sendEvent({
+        type: 'complete',
+        progress: 100,
+        step: socialSummary.isEffectivelyActive
+          ? 'Workflow Complete · Queued for Playback & Connected Publishing'
+          : 'Workflow Complete · Saved to Playback Suite (Draft-Only · No Channels Active)',
+        run,
+        state: updatedState,
+      });
+      res.end();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Automated workflow run failed.';
+      sendEvent({ type: 'error', error: message });
+      res.end();
     }
   });
 

@@ -7,6 +7,7 @@ import type {
   StudioState,
   WinnerEntry,
 } from '../src/types.ts';
+import { computeSocialConnectionSummary, getPublicSocialGates } from './socialGates.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const STATE_FILE = path.join(DATA_DIR, 'studio-state.json');
@@ -25,12 +26,12 @@ const DEFAULT_REVENUE_GOALS = {
 };
 
 const DEFAULT_SOCIAL_AUTO_POST = {
-  masterEnabled: true,
-  youtubeShorts: true,
-  xTwitter: true,
+  masterEnabled: false,
+  youtubeShorts: false,
+  xTwitter: false,
   threads: false,
   tiktok: false,
-  beehiivNewsletter: true,
+  beehiivNewsletter: false,
 };
 
 const DEFAULT_ROADMAP_ITEMS = [
@@ -115,12 +116,20 @@ const DEFAULT_ROADMAP_ITEMS = [
     status: 'planned' as const,
   },
   {
+    id: 'rm-14',
+    phase: 'Phase 1 · Core $0 Engines' as const,
+    title: '1-Click In-App Workflow Automation & Progress Bar (Free Tier)',
+    detail: 'Run Scout -> Multi-Agent -> Playback Queue straight from the app with live SSE progress tracking and $0.00 Free Tier cost telemetry.',
+    railOrStack: 'Express SSE · Gemini Free Tier',
+    status: 'done' as const,
+  },
+  {
     id: 'rm-13',
     phase: 'Phase 4 · Colab & Writers Room' as const,
-    title: 'Quality & Cost Tier Toggles (Manual & Colab Runs)',
-    detail: 'Per-run selector switching between Draft ($0 fast/lite), Standard Critic-Gated, and Flagship Cinema passes to balance generation cost vs polish before publishing.',
+    title: 'Quality & Cost Tier Toggles (Free Tier live · Colab/Paid pending)',
+    detail: 'Draft, Standard, and Cinema quality toggles live for Free Tier workflows; extending per-run token budgets to Colab Writers Room and paid Veo tiers next.',
     railOrStack: 'Model & Render Tier Router · Token Cap',
-    status: 'planned' as const,
+    status: 'in_progress' as const,
   },
   {
     id: 'rm-11',
@@ -157,6 +166,7 @@ const DEFAULT_CONFIG: StudioConfig = {
   voiceRate: '+8%',
   revenueGoals: DEFAULT_REVENUE_GOALS,
   socialAutoPost: DEFAULT_SOCIAL_AUTO_POST,
+  defaultQualityTier: 'standard',
   roadmapItems: DEFAULT_ROADMAP_ITEMS,
 };
 
@@ -199,12 +209,25 @@ export function loadStudioState(): StudioState {
       runs: [],
     };
     fs.writeFileSync(STATE_FILE, JSON.stringify(initial, null, 2), 'utf-8');
-    return initial;
+    return {
+      ...initial,
+      socialGates: getPublicSocialGates(),
+    };
   }
 
   try {
     const raw = fs.readFileSync(STATE_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<StudioState>;
+    const gates = getPublicSocialGates();
+    const anyConnected = gates.some((g) => g.connected);
+    const mergedSocialAutoPost = {
+      ...DEFAULT_SOCIAL_AUTO_POST,
+      ...(parsed.config?.socialAutoPost ?? {}),
+    };
+    if (!anyConnected) {
+      mergedSocialAutoPost.masterEnabled = false;
+    }
+
     return {
       config: {
         ...DEFAULT_CONFIG,
@@ -221,10 +244,7 @@ export function loadStudioState(): StudioState {
             ...(parsed.config?.revenueGoals?.earningsByEngine ?? {}),
           },
         },
-        socialAutoPost: {
-          ...DEFAULT_SOCIAL_AUTO_POST,
-          ...(parsed.config?.socialAutoPost ?? {}),
-        },
+        socialAutoPost: mergedSocialAutoPost,
         roadmapItems: (() => {
           const existing = Array.isArray(parsed.config?.roadmapItems)
             ? parsed.config.roadmapItems
@@ -240,6 +260,7 @@ export function loadStudioState(): StudioState {
       winners: Array.isArray(parsed.winners) ? parsed.winners : DEFAULT_WINNERS,
       history: Array.isArray(parsed.history) ? parsed.history : [],
       runs: Array.isArray(parsed.runs) ? parsed.runs : [],
+      socialGates: gates,
     };
   } catch {
     return {
@@ -247,18 +268,31 @@ export function loadStudioState(): StudioState {
       winners: DEFAULT_WINNERS,
       history: [],
       runs: [],
+      socialGates: getPublicSocialGates(),
     };
   }
 }
 
 export function saveStudioState(state: StudioState): StudioState {
   ensureDataDir();
-  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), 'utf-8');
-  return state;
+  const { socialGates: _omit, ...persistable } = state;
+  fs.writeFileSync(STATE_FILE, JSON.stringify(persistable, null, 2), 'utf-8');
+  return {
+    ...persistable,
+    socialGates: getPublicSocialGates(),
+  };
 }
 
 export function updateStudioConfig(nextConfig: Partial<StudioConfig>): StudioState {
   const current = loadStudioState();
+  const nextSocial = {
+    ...current.config.socialAutoPost,
+    ...(nextConfig.socialAutoPost ?? {}),
+  };
+  const { connectedCount } = computeSocialConnectionSummary(nextSocial);
+  if (connectedCount === 0) {
+    nextSocial.masterEnabled = false;
+  }
   const updated: StudioState = {
     ...current,
     config: {
@@ -276,10 +310,7 @@ export function updateStudioConfig(nextConfig: Partial<StudioConfig>): StudioSta
           ...(nextConfig.revenueGoals?.earningsByEngine ?? {}),
         },
       },
-      socialAutoPost: {
-        ...current.config.socialAutoPost,
-        ...(nextConfig.socialAutoPost ?? {}),
-      },
+      socialAutoPost: nextSocial,
     },
   };
   return saveStudioState(updated);

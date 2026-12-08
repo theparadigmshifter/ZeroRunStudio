@@ -9,8 +9,10 @@ import {
   Flame,
   FolderGit2,
   HardDrive,
+  Home,
   Map,
   Menu,
+  Plug,
   ShieldAlert,
   ShieldCheck,
   Tv,
@@ -36,6 +38,7 @@ import { GithubKitPanel } from './components/GithubKitPanel.tsx';
 import { GoogleDrivePanel } from './components/GoogleDrivePanel.tsx';
 import { RoadmapPanel } from './components/RoadmapPanel.tsx';
 import { VideoPlaybackSuite } from './components/VideoPlaybackSuite.tsx';
+import { SocialGatesPanel } from './components/SocialGatesPanel.tsx';
 
 type StudioView =
   | 'overview'
@@ -46,6 +49,7 @@ type StudioView =
   | 'vintage-comic'
   | 'trend-jacking'
   | 'seo-directory'
+  | 'social-gates'
   | 'ledgers'
   | 'google-drive'
   | 'github-kit';
@@ -64,6 +68,7 @@ const NAV_ITEMS: Array<{
   { id: 'vintage-comic', label: '02. Vintage Comic', group: 'engines', icon: BookOpen },
   { id: 'trend-jacking', label: '03. Trend-Jacking Bot', group: 'engines', icon: Zap },
   { id: 'seo-directory', label: '04. SEO Directories', group: 'engines', icon: FileSpreadsheet },
+  { id: 'social-gates', label: 'Social & CMS Gates', group: 'deploy', icon: Plug },
   { id: 'ledgers', label: 'Winners & History', group: 'deploy', icon: Flame },
   { id: 'google-drive', label: 'Google Drive', group: 'deploy', icon: HardDrive },
   { id: 'github-kit', label: 'GitHub Actions Kit', group: 'deploy', icon: FolderGit2 },
@@ -98,19 +103,65 @@ const DEFAULT_FALLBACK_STATE: StudioState = {
       blendedRpmUsd: 2.4,
     },
     socialAutoPost: {
-      masterEnabled: true,
-      youtubeShorts: true,
-      xTwitter: true,
+      masterEnabled: false,
+      youtubeShorts: false,
+      xTwitter: false,
       threads: false,
       tiktok: false,
-      beehiivNewsletter: true,
+      beehiivNewsletter: false,
     },
     roadmapItems: [],
   },
   winners: [],
   history: [],
   runs: [],
+  socialGates: [],
 };
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class StudioErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  ErrorBoundaryState
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, message: error.message || 'Render error' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="mx-auto my-12 max-w-lg rounded-lg border border-red-500/40 bg-[#111827] p-6 text-slate-100">
+          <h2 className="text-base font-semibold text-red-300">Studio Panel Recovery</h2>
+          <p className="mt-1 text-xs text-slate-400">{this.state.message}</p>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                localStorage.removeItem('zerorun_studio_state_mirror_v1');
+              } catch {
+                // ignore
+              }
+              window.location.reload();
+            }}
+            className="mt-4 rounded-md bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+          >
+            Reset Local Cache & Reload
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export default function App() {
   const [activeView, setActiveView] = useState<StudioView>('overview');
@@ -243,9 +294,17 @@ export default function App() {
       <aside className="hidden w-[248px] shrink-0 flex-col justify-between border-r border-slate-800 bg-[#0D121D] lg:flex">
         <div className="p-4 space-y-6">
           <div className="px-3 pt-1">
-            <span className="font-display text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('overview');
+                setMobileMenuOpen(false);
+              }}
+              className="font-display text-lg font-bold tracking-tight text-slate-100 hover:text-emerald-400 transition-colors whitespace-nowrap text-left"
+              title="Back to Home (Overview & Revenue)"
+            >
               ZeroRun Studio
-            </span>
+            </button>
           </div>
 
           <nav className="space-y-5">
@@ -285,19 +344,26 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Mobile Slide-Over Drawer */}
+      {/* Mobile & Tablet Slide-Over Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
             className="fixed inset-0 bg-black/70"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 flex w-64 flex-col justify-between border-r border-slate-800 bg-[#0D121D] p-4">
+          <aside className="relative z-10 flex h-full w-64 flex-col justify-between overflow-y-auto border-r border-slate-800 bg-[#0D121D] p-4">
             <div className="space-y-6">
               <div className="flex items-center justify-between px-2">
-                <span className="font-display text-lg font-bold text-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView('overview');
+                    setMobileMenuOpen(false);
+                  }}
+                  className="font-display text-lg font-bold text-slate-100 hover:text-emerald-400 transition-colors text-left"
+                >
                   ZeroRun Studio
-                </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
@@ -320,18 +386,41 @@ export default function App() {
       {/* Main Content Shell */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Strict 1-Row Top Bar Contract */}
-        <header className="flex h-14 items-center justify-between gap-8 border-b border-slate-800 bg-[#0A0E17]/95 px-4 sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="flex h-14 items-center justify-between gap-4 border-b border-slate-800 bg-[#0A0E17]/95 px-4 sm:px-6">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="rounded-md border border-slate-800 p-1.5 text-slate-300 hover:text-white lg:hidden"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              className="rounded-md border border-slate-800 p-1.5 text-slate-300 hover:border-slate-600 hover:text-white lg:hidden"
               aria-label="Open navigation"
             >
               <Menu className="h-4 w-4" />
             </button>
+            {activeView !== 'overview' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView('overview');
+                  setMobileMenuOpen(false);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-[#111827] px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-emerald-500/50 hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
+                title="Back to Home"
+              >
+                <Home className="h-3.5 w-3.5" />
+                <span>Home</span>
+              </button>
+            )}
             <div className="flex items-center gap-2 text-xs text-slate-400 truncate">
-              <span className="font-medium text-slate-300 whitespace-nowrap">ZeroRun Studio</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView('overview');
+                  setMobileMenuOpen(false);
+                }}
+                className="font-medium text-slate-300 hover:text-emerald-400 transition-colors whitespace-nowrap"
+              >
+                ZeroRun Studio
+              </button>
               <span aria-hidden="true">/</span>
               <span className="text-slate-100 font-medium truncate">{currentNav.label}</span>
             </div>
@@ -351,6 +440,7 @@ export default function App() {
 
         {/* Active Viewport */}
         <main className="mx-auto w-full max-w-[1240px] flex-1 p-4 sm:p-6 lg:p-8">
+          <StudioErrorBoundary>
           {loadingState && state.runs.length === 0 && state.winners.length === 0 ? (
             <div className="space-y-4 animate-pulse">
               <div className="h-8 w-64 rounded bg-slate-800" />
@@ -365,24 +455,34 @@ export default function App() {
               state={state}
               onSelectView={(v) => setActiveView(v as StudioView)}
               onSaveConfig={handleSaveConfig}
+              onStateUpdate={(next) => setState(next)}
             />
           ) : activeView === 'scout' ? (
             <TrendScoutPanel
               config={state.config}
               onDispatchToEngine={handleDispatchToEngine}
+              onSaveConfig={handleSaveConfig}
             />
           ) : activeView === 'playback-suite' ? (
             <VideoPlaybackSuite
               runs={state.runs}
               config={state.config}
+              socialGates={state.socialGates}
               onSaveConfig={handleSaveConfig}
               onPromoteWinner={handlePromoteWinner}
               onGoToEngine={(eid) => setActiveView(eid)}
+              onOpenGates={() => setActiveView('social-gates')}
             />
           ) : activeView === 'roadmap' ? (
             <RoadmapPanel
               config={state.config}
               onSaveConfig={handleSaveConfig}
+            />
+          ) : activeView === 'social-gates' ? (
+            <SocialGatesPanel
+              gates={state.socialGates ?? []}
+              runs={state.runs}
+              onStateUpdate={(next) => setState(next)}
             />
           ) : activeView === 'ledgers' ? (
             <LedgersPanel
@@ -408,8 +508,10 @@ export default function App() {
               onPromoteWinner={handlePromoteWinner}
               onSaveConfig={handleSaveConfig}
               onOpenPlaybackSuite={() => setActiveView('playback-suite')}
+              onOpenGates={() => setActiveView('social-gates')}
             />
           )}
+          </StudioErrorBoundary>
         </main>
       </div>
     </div>

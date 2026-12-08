@@ -22,6 +22,7 @@ import type {
   Engine2Artifact,
   EngineId,
   PipelineRun,
+  SocialGateStatus,
   StudioConfig,
 } from '../types.ts';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
@@ -30,6 +31,7 @@ interface VideoPlaybackSuiteProps {
   runs: PipelineRun[];
   selectedRunId?: string;
   config: StudioConfig;
+  socialGates?: SocialGateStatus[];
   onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
   onPromoteWinner?: (params: {
     engineId: EngineId;
@@ -39,6 +41,7 @@ interface VideoPlaybackSuiteProps {
     notes: string;
   }) => Promise<void>;
   onGoToEngine?: (engineId: EngineId) => void;
+  onOpenGates?: () => void;
   embedded?: boolean;
 }
 
@@ -101,18 +104,20 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
   runs,
   selectedRunId,
   config,
+  socialGates,
   onSaveConfig,
   onPromoteWinner,
   onGoToEngine,
+  onOpenGates,
   embedded = false,
 }) => {
   const safeSocialAutoPost = config.socialAutoPost ?? {
-    masterEnabled: true,
-    youtubeShorts: true,
-    xTwitter: true,
+    masterEnabled: false,
+    youtubeShorts: false,
+    xTwitter: false,
     threads: false,
     tiktok: false,
-    beehiivNewsletter: true,
+    beehiivNewsletter: false,
   };
   const videoRuns = useMemo(
     () =>
@@ -589,7 +594,9 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
         {!embedded && (
           <SocialAutoPostControls
             socialAutoPost={safeSocialAutoPost}
+            socialGates={socialGates}
             onSaveConfig={onSaveConfig}
+            onOpenGates={onOpenGates}
           />
         )}
         <div className="rounded-lg border border-dashed border-slate-800 bg-[#111827]/60 p-10 text-center">
@@ -854,7 +861,9 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
         <div className="space-y-4 xl:col-span-5">
           <SocialAutoPostControls
             socialAutoPost={safeSocialAutoPost}
+            socialGates={socialGates}
             onSaveConfig={onSaveConfig}
+            onOpenGates={onOpenGates}
             compact
           />
 

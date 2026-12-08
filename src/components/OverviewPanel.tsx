@@ -12,11 +12,13 @@ import {
 import type { EngineId, PipelineRun, StudioConfig, StudioState } from '../types.ts';
 import { RevenueProjections } from './RevenueProjections.tsx';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
+import { WorkflowRunnerCard } from './WorkflowRunnerCard.tsx';
 
 interface OverviewPanelProps {
   state: StudioState;
   onSelectView: (view: string) => void;
   onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
+  onStateUpdate: (nextState: StudioState) => void;
 }
 
 const INFRA_LAYERS = [
@@ -116,6 +118,7 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
   state,
   onSelectView,
   onSaveConfig,
+  onStateUpdate,
 }) => {
   const [draftConfig, setDraftConfig] = useState<StudioConfig>(state.config);
   const [subredditsText, setSubredditsText] = useState(state.config.subreddits.join(', '));
@@ -254,6 +257,15 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
         ))}
       </div>
 
+      {/* 1-Click Automated Workflow Runner with Live Progress & Cost */}
+      <WorkflowRunnerCard
+        config={state.config}
+        socialGates={state.socialGates}
+        onWorkflowComplete={(nextState) => onStateUpdate(nextState)}
+        onOpenView={onSelectView}
+        onSaveConfig={onSaveConfig}
+      />
+
       {/* Earnings, Monthly Goal & 12-Month Projection Curve */}
       <RevenueProjections config={state.config} onSaveConfig={onSaveConfig} />
 
@@ -378,15 +390,17 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
       <SocialAutoPostControls
         socialAutoPost={
           state.config.socialAutoPost ?? {
-            masterEnabled: true,
-            youtubeShorts: true,
-            xTwitter: true,
+            masterEnabled: false,
+            youtubeShorts: false,
+            xTwitter: false,
             threads: false,
             tiktok: false,
-            beehiivNewsletter: true,
+            beehiivNewsletter: false,
           }
         }
+        socialGates={state.socialGates}
         onSaveConfig={onSaveConfig}
+        onOpenGates={() => onSelectView('social-gates')}
       />
 
       {/* Guardrails & Affiliate Funnel Settings */}

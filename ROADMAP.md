@@ -5,6 +5,7 @@
 - 4 parallel Gemini-powered pipelines (Satire Commentary, Vintage Comic History, Trend-Jacking Bot, SEO Directories)
 - Ruthless Critic quality gate (`>= 8/10` threshold with 1 rewrite max) and self-tuning `winners.json` few-shot memory
 - GitHub Actions cron automation (`engine-pipeline.yml`, `weekly-analytics-tune.yml`), Google Drive sync, and Revenue Goal Projections
+- 1-click in-app Workflow Automation (`Run Workflow Now`) with real-time progress bar, Free Tier Quality/Cost selectors (`$0.00`), and per-platform Social Auto-Post ON/OFF switches
 
 ## Phase 2 — Output Chain: Automated Revenue Retrieval & Treasury Aggregation (Planned)
 - **Inbound Payout Webhooks & Ingestion**: Automatically ingest payout and commission events from YouTube AdSense, Amazon Associates, Beehiiv Boosts, Gumroad/Printful, and Stripe into a unified `treasury_ledger.json`.

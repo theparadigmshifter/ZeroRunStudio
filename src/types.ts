@@ -34,6 +34,40 @@ export interface SocialAutoPostConfig {
   beehiivNewsletter: boolean;
 }
 
+export type SocialGateId =
+  | 'youtubeShorts'
+  | 'xTwitter'
+  | 'threads'
+  | 'tiktok'
+  | 'beehiivNewsletter'
+  | 'buffer'
+  | 'metricool'
+  | 'ghostCms'
+  | 'wordpress'
+  | 'webhookBridge';
+
+export interface SocialGateField {
+  key: string;
+  label: string;
+  placeholder: string;
+  secret?: boolean;
+  required?: boolean;
+}
+
+export interface SocialGateStatus {
+  id: SocialGateId;
+  label: string;
+  category: 'direct_api' | 'creator_cms';
+  engines: string;
+  authType: string;
+  docsHint: string;
+  fields: SocialGateField[];
+  connected: boolean;
+  accountLabel?: string;
+  lastVerifiedAt?: string;
+  lastError?: string;
+}
+
 export interface RoadmapItem {
   id: string;
   phase:
@@ -49,6 +83,8 @@ export interface RoadmapItem {
   isCustom?: boolean;
 }
 
+export type QualityTier = 'draft' | 'standard' | 'cinema';
+
 export interface StudioConfig {
   killSwitchActive: boolean;
   dailyPostCap: number;
@@ -60,6 +96,7 @@ export interface StudioConfig {
   voiceRate: string;
   revenueGoals: RevenueGoalsConfig;
   socialAutoPost: SocialAutoPostConfig;
+  defaultQualityTier?: QualityTier;
   roadmapItems: RoadmapItem[];
 }
 
@@ -75,6 +112,16 @@ export interface TrendCandidate {
   topicHash: string;
   isDuplicate: boolean;
   fetchedAt: string;
+}
+
+export interface GeneratedSearchIdea {
+  id: string;
+  subject: string;
+  searchQuery: string;
+  subreddit: string;
+  recommendedEngine: EngineId;
+  hookConcept: string;
+  monetizationNote: string;
 }
 
 export interface AgentStepTrace {
@@ -196,6 +243,8 @@ export interface PipelineRun {
   status: 'passed' | 'rewritten' | 'aborted';
   finalScore: number;
   totalLatencyMs: number;
+  qualityTier?: QualityTier;
+  estimatedCostUsd?: number;
   agentSteps: AgentStepTrace[];
   artifact: EngineArtifact;
   createdAt: string;
@@ -224,4 +273,5 @@ export interface StudioState {
   winners: WinnerEntry[];
   history: HistoryEntry[];
   runs: PipelineRun[];
+  socialGates?: SocialGateStatus[];
 }

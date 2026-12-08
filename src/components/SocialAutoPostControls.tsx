@@ -1,10 +1,12 @@
 import React from 'react';
-import { Radio, ShieldOff } from 'lucide-react';
-import type { SocialAutoPostConfig, StudioConfig } from '../types.ts';
+import { ArrowRight, Plug, Radio, ShieldOff } from 'lucide-react';
+import type { SocialAutoPostConfig, SocialGateStatus, StudioConfig } from '../types.ts';
 
 interface SocialAutoPostControlsProps {
   socialAutoPost: SocialAutoPostConfig;
+  socialGates?: SocialGateStatus[];
   onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
+  onOpenGates?: () => void;
   compact?: boolean;
 }
 
@@ -22,18 +24,27 @@ const CHANNELS: Array<{
 
 export const SocialAutoPostControls: React.FC<SocialAutoPostControlsProps> = ({
   socialAutoPost,
+  socialGates = [],
   onSaveConfig,
+  onOpenGates,
   compact = false,
 }) => {
+  const connectedIds = new Set(socialGates.filter((g) => g.connected).map((g) => g.id));
+  const connectedCms = socialGates.filter((g) => g.connected && g.category === 'creator_cms');
+  const anyGateConnected = connectedIds.size > 0;
+  const masterOn = anyGateConnected && socialAutoPost.masterEnabled;
+
   const toggleField = (key: keyof SocialAutoPostConfig) => {
+    if (key === 'masterEnabled' && !anyGateConnected) {
+      if (onOpenGates) onOpenGates();
+      return;
+    }
     const next: SocialAutoPostConfig = {
       ...socialAutoPost,
       [key]: !socialAutoPost[key],
     };
     void onSaveConfig({ socialAutoPost: next });
   };
-
-  const masterOn = socialAutoPost.masterEnabled;
 
   return (
     <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-4">
@@ -43,43 +54,72 @@ export const SocialAutoPostControls: React.FC<SocialAutoPostControlsProps> = ({
             {masterOn ? (
               <Radio className="h-4 w-4 text-emerald-400" />
             ) : (
-              <ShieldOff className="h-4 w-4 text-amber-400" />
+              <ShieldOff className="h-4 w-4 text-slate-400" />
             )}
             <h3 className="text-sm font-semibold text-slate-100">
               Post to Socials · Publishing Switches
             </h3>
           </div>
           <p className="text-xs text-slate-400">
-            {masterOn
-              ? 'Active channels publish automatically after passing quality gates.'
-              : 'Draft-Only Review Mode: automated social posting is paused across all channels.'}
+            {!anyGateConnected
+              ? 'Off (No social channels or Creator CMS connected). Connect a gate before auto-posting can activate.'
+              : masterOn
+                ? 'Active connected channels publish automatically after passing quality gates.'
+                : 'Draft-Only Review Mode: automated social posting is paused across all channels.'}
           </p>
         </div>
 
-        <button
-          type="button"
-          role="switch"
-          aria-checked={masterOn}
-          onClick={() => toggleField('masterEnabled')}
-          className={`inline-flex items-center gap-2.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-            masterOn
-              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-              : 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-          }`}
-        >
-          <span>{masterOn ? 'Auto-Post: ON' : 'Auto-Post: OFF'}</span>
-          <span
-            className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-              masterOn ? 'bg-emerald-500' : 'bg-slate-700'
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenGates && (
+            <button
+              type="button"
+              onClick={onOpenGates}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0A0E17] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/50 hover:text-emerald-300 transition-colors whitespace-nowrap"
+            >
+              <Plug className="h-3.5 w-3.5" />
+              <span>
+                {anyGateConnected
+                  ? `Gates (${connectedIds.size} connected)`
+                  : 'Connect Social / CMS Gates'}
+              </span>
+              <ArrowRight className="h-3 w-3" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={masterOn}
+            disabled={!anyGateConnected && !onOpenGates}
+            onClick={() => toggleField('masterEnabled')}
+            className={`inline-flex items-center gap-2.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              !anyGateConnected
+                ? 'border-slate-700 bg-slate-900/70 text-slate-400 hover:border-slate-600'
+                : masterOn
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
             }`}
           >
+            <span>
+              {!anyGateConnected
+                ? 'Auto-Post: Off (Unconnected)'
+                : masterOn
+                  ? 'Auto-Post: Active'
+                  : 'Auto-Post: Paused'}
+            </span>
             <span
-              className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
-                masterOn ? 'translate-x-3.5' : 'translate-x-0.5'
+              className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                masterOn ? 'bg-emerald-500' : 'bg-slate-700'
               }`}
-            />
-          </span>
-        </button>
+            >
+              <span
+                className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                  masterOn ? 'translate-x-3.5' : 'translate-x-0.5'
+                }`}
+              />
+            </span>
+          </button>
+        </div>
       </div>
 
       <div
@@ -88,14 +128,16 @@ export const SocialAutoPostControls: React.FC<SocialAutoPostControlsProps> = ({
         }`}
       >
         {CHANNELS.map((ch) => {
+          const isGateConnected = connectedIds.has(ch.key) || connectedCms.length > 0;
           const channelOn = socialAutoPost[ch.key];
-          const effectiveOn = masterOn && channelOn;
+          const effectiveOn = masterOn && isGateConnected && channelOn;
+
           return (
             <button
               key={ch.key}
               type="button"
               role="switch"
-              aria-checked={channelOn}
+              aria-checked={channelOn && isGateConnected}
               onClick={() => toggleField(ch.key)}
               className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-left transition-colors ${
                 effectiveOn
@@ -105,28 +147,48 @@ export const SocialAutoPostControls: React.FC<SocialAutoPostControlsProps> = ({
             >
               <div className="min-w-0">
                 <p className="truncate text-xs font-medium text-slate-100">{ch.label}</p>
-                <p className="truncate font-mono text-[11px] text-slate-500">{ch.engines}</p>
+                <p className="truncate font-mono text-[11px] text-slate-500">
+                  {connectedIds.has(ch.key)
+                    ? 'Direct API connected'
+                    : connectedCms.length > 0
+                      ? `Via ${connectedCms[0].label}`
+                      : ch.engines}
+                </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <span
                   className={`font-mono text-[11px] font-medium ${
-                    effectiveOn
-                      ? 'text-emerald-400'
-                      : channelOn && !masterOn
-                        ? 'text-amber-400'
-                        : 'text-slate-500'
+                    !isGateConnected
+                      ? 'text-slate-500'
+                      : effectiveOn
+                        ? 'text-emerald-400'
+                        : channelOn && !masterOn
+                          ? 'text-amber-400'
+                          : 'text-slate-500'
                   }`}
                 >
-                  {effectiveOn ? 'ON' : channelOn && !masterOn ? 'PAUSED' : 'OFF'}
+                  {!isGateConnected
+                    ? 'UNLINKED'
+                    : effectiveOn
+                      ? 'ACTIVE'
+                      : channelOn && !masterOn
+                        ? 'PAUSED'
+                        : 'OFF'}
                 </span>
                 <span
                   className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                    channelOn ? (masterOn ? 'bg-emerald-500' : 'bg-amber-500/70') : 'bg-slate-700'
+                    !isGateConnected
+                      ? 'bg-slate-800'
+                      : channelOn
+                        ? masterOn
+                          ? 'bg-emerald-500'
+                          : 'bg-amber-500/70'
+                        : 'bg-slate-700'
                   }`}
                 >
                   <span
                     className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
-                      channelOn ? 'translate-x-3.5' : 'translate-x-0.5'
+                      isGateConnected && channelOn ? 'translate-x-3.5' : 'translate-x-0.5'
                     }`}
                   />
                 </span>
