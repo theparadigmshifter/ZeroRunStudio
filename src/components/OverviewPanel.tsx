@@ -1,0 +1,521 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  Save,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
+import type { EngineId, PipelineRun, StudioConfig, StudioState } from '../types.ts';
+
+interface OverviewPanelProps {
+  state: StudioState;
+  onSelectView: (view: string) => void;
+  onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
+}
+
+const INFRA_LAYERS = [
+  {
+    layer: 'Orchestrator & Cron',
+    tooling: 'GitHub Actions / Oracle Free ARM VM',
+    cost: '$0/mo · 2,000+ CI min',
+    role: 'Schedules workflows with randomized jitter and commits JSON state.',
+  },
+  {
+    layer: 'Multi-Agent Brains',
+    tooling: 'Gemini 4 Hydrogen (Free Tier)',
+    cost: '$0/mo · Free API quota',
+    role: 'Runs Angle Extractor, Scriptwriter, Ruthless Critic, and SEO Architect.',
+  },
+  {
+    layer: 'Trend & Data Feeds',
+    tooling: 'Reddit .json & Hacker News API',
+    cost: '$0/mo · Zero-key endpoints',
+    role: 'Pulls rising topics and checks 48-hour semantic deduplication hashes.',
+  },
+  {
+    layer: 'Voice & Visuals',
+    tooling: 'edge-tts, FFmpeg & SVG Halftone',
+    cost: '$0/mo · Headless local render',
+    role: 'Generates neural voiceovers, word timestamps, and 9:16 vertical captions.',
+  },
+  {
+    layer: 'Publishing & Funnel',
+    tooling: 'YouTube Data API v3 & Associates',
+    cost: '$0/mo · ~6 uploads/day',
+    role: 'Uploads clips, pins affiliate comments, and routes Beehiiv/SEO traffic.',
+  },
+];
+
+const ENGINE_CARDS: Array<{
+  id: EngineId;
+  title: string;
+  niche: string;
+  monetization: string;
+  summary: string;
+}> = [
+  {
+    id: 'satire-commentary',
+    title: '01. Satirical Gaming & Tech Commentary',
+    niche: 'r/GTA6 · r/gaming · r/nvidia',
+    monetization: 'YouTube Shorts · Amazon Associates · Waitlist',
+    summary:
+      'Path of least resistance: 3-agent writers room with Ruthless Critic (>= 8/10) quality gate, edge-tts pacing, and pinned affiliate comment.',
+  },
+  {
+    id: 'vintage-comic',
+    title: '02. Vintage Comic History & Science',
+    niche: 'r/todayilearned · Historical Rivalries',
+    monetization: 'Evergreen AdSense · Printful / Gumroad Posters',
+    summary:
+      'Transforms bizarre historical conflicts and evolutionary facts into 6-panel 1890s halftone comic storyboards with pan/zoom directives.',
+  },
+  {
+    id: 'trend-jacking',
+    title: '03. Autonomous Trend-Jacking Bot',
+    niche: 'Hacker News · Breaking Tech Drama',
+    monetization: 'X & Threads · Beehiiv Boosts · Startup Funnel',
+    summary:
+      'Rapid writer plus anti-slop critic filter that discards generic takes and pairs sharp one-liners with a newsletter reply funnel.',
+  },
+  {
+    id: 'seo-directory',
+    title: '04. Programmatic SEO Comparison Directories',
+    niche: 'High-Intent Hardware & SaaS Queries',
+    monetization: 'Cloudflare Pages · Amazon & SaaS Referrals',
+    summary:
+      'Compiles spec matrices, pros/cons verdicts, and FAQs into Astro/Hugo-ready Markdown pages for passive search traffic.',
+  },
+];
+
+function computeTelemetry(runs: PipelineRun[]) {
+  const today = new Date().toISOString().slice(0, 10);
+  const runsToday = runs.filter(
+    (r) => r.createdAt.startsWith(today) && r.status !== 'aborted'
+  ).length;
+  const passed = runs.filter((r) => r.status !== 'aborted').length;
+  const passRate = runs.length > 0 ? Math.round((passed / runs.length) * 100) : null;
+  const avgLatency =
+    runs.length > 0
+      ? Math.round(runs.reduce((acc, r) => acc + r.totalLatencyMs, 0) / runs.length)
+      : null;
+  return { runsToday, passRate, avgLatency };
+}
+
+export const OverviewPanel: React.FC<OverviewPanelProps> = ({
+  state,
+  onSelectView,
+  onSaveConfig,
+}) => {
+  const [draftConfig, setDraftConfig] = useState<StudioConfig>(state.config);
+  const [subredditsText, setSubredditsText] = useState(state.config.subreddits.join(', '));
+  const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const { runsToday, passRate, avgLatency } = computeTelemetry(state.runs);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setSavedNotice(false);
+    try {
+      const parsedSubs = subredditsText
+        .split(',')
+        .map((s) => s.trim().replace(/^r\//i, ''))
+        .filter(Boolean);
+      await onSaveConfig({
+        ...draftConfig,
+        subreddits: parsedSubs.length > 0 ? parsedSubs : ['GTA6', 'gaming', 'nvidia'],
+      });
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 2400);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleQuickKillSwitch = async () => {
+    const nextVal = !state.config.killSwitchActive;
+    setDraftConfig((prev) => ({ ...prev, killSwitchActive: nextVal }));
+    await onSaveConfig({ killSwitchActive: nextVal });
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Hero Header + Kill-Switch Banner */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <p className="text-xs font-medium text-slate-400">
+            Zero-Cost Multi-Agent Automation · GitHub Actions + Gemini Free Tier
+          </p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-100 sm:text-3xl">
+            Parallel Revenue Command Center
+          </h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleQuickKillSwitch}
+            className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              state.config.killSwitchActive
+                ? 'border-red-500/40 bg-red-500/15 text-red-300 hover:bg-red-500/25'
+                : 'border-slate-700 bg-[#111827] text-slate-200 hover:border-slate-600'
+            }`}
+          >
+            {state.config.killSwitchActive ? (
+              <>
+                <ShieldAlert className="h-4 w-4 text-red-400" />
+                <span>Kill-Switch Engaged (Click to Resume)</span>
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                <span>Guardrails Armed</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectView('scout')}
+            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 whitespace-nowrap shrink-0"
+          >
+            <span>Scout Live Trends</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {state.config.killSwitchActive && (
+        <div className="flex items-start gap-3 rounded-lg border border-red-500/30 bg-red-950/30 p-4 text-sm text-red-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+          <div>
+            <p className="font-medium text-red-100">Global Kill-Switch Active</p>
+            <p className="mt-0.5 text-xs text-red-300/90">
+              All live pipeline executions are paused to protect channel quotas. Disengage the
+              Kill-Switch above when ready to run agents.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* 4-Column Telemetry Strip (Real Measured Studio Data) */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
+          <p className="text-xs text-slate-400">Daily Quota Guard</p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-100 tabular-nums">
+            {runsToday} / {state.config.dailyPostCap}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">Published runs today</p>
+        </div>
+
+        <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
+          <p className="text-xs text-slate-400">Critic Quality Gate</p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-100 tabular-nums">
+            {passRate !== null ? `${passRate}%` : '—'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {state.runs.length} total studio executions
+          </p>
+        </div>
+
+        <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
+          <p className="text-xs text-slate-400">Avg Pipeline Latency</p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-100 tabular-nums">
+            {avgLatency !== null ? `${avgLatency.toLocaleString()} ms` : '—'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">Measured server-side Gemini loop</p>
+        </div>
+
+        <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
+          <p className="text-xs text-slate-400">Self-Tuning Memory</p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-100 tabular-nums">
+            {state.winners.length} hooks
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {state.history.length} topic hashes logged
+          </p>
+        </div>
+      </div>
+
+      {/* Four Parallel Revenue Engines */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-slate-100">Four Parallel Revenue Engines</h2>
+          <span className="text-xs text-slate-400">Shared codebase · Swappable prompts</span>
+        </div>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {ENGINE_CARDS.map((card) => {
+            const runCount = state.runs.filter((r) => r.engineId === card.id).length;
+            return (
+              <div
+                key={card.id}
+                className="flex flex-col justify-between rounded-lg border border-slate-800 bg-[#111827] p-5 transition-colors hover:border-slate-700"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-4">
+                    <h3 className="text-base font-semibold text-slate-100">{card.title}</h3>
+                    <span className="font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+                      {runCount} runs
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {card.niche} <span aria-hidden="true">·</span> {card.monetization}
+                  </p>
+                  <p className="mt-3 text-sm leading-relaxed text-slate-300">{card.summary}</p>
+                </div>
+                <div className="mt-4 flex items-center justify-between border-t border-slate-800/80 pt-3">
+                  <span className="font-mono text-xs text-emerald-400">$0/mo Tier</span>
+                  <button
+                    type="button"
+                    onClick={() => onSelectView(card.id)}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200 hover:text-emerald-400 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>Open Engine Studio</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* $0.00 Multi-Agent Architecture Table */}
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold text-slate-100">
+          Zero-Dollar Infrastructure Architecture
+        </h2>
+        <div className="overflow-x-auto rounded-lg border border-slate-800 bg-[#111827]">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-800 text-xs font-medium text-slate-400">
+                <th className="px-4 py-3">Pipeline Layer</th>
+                <th className="px-4 py-3">Free-Tier Tooling</th>
+                <th className="px-4 py-3">Cost & Limits</th>
+                <th className="px-4 py-3">Role in System</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/80 text-xs sm:text-sm">
+              {INFRA_LAYERS.map((row) => (
+                <tr key={row.layer} className="hover:bg-slate-800/30">
+                  <td className="px-4 py-3 font-medium text-slate-100 whitespace-nowrap">
+                    {row.layer}
+                  </td>
+                  <td className="px-4 py-3 font-mono text-xs text-slate-300">{row.tooling}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-emerald-400 whitespace-nowrap">
+                    {row.cost}
+                  </td>
+                  <td className="px-4 py-3 text-slate-400">{row.role}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Guardrails & Affiliate Funnel Settings */}
+      <section className="rounded-lg border border-slate-800 bg-[#111827] p-5">
+        <div className="flex flex-col gap-1 border-b border-slate-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-100">
+              Guardrails & Monetization Endpoints
+            </h2>
+            <p className="text-xs text-slate-400">
+              These parameters govern both live studio runs and your exported GitHub Actions bundle.
+            </p>
+          </div>
+          {savedNotice && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400">
+              <Check className="h-3.5 w-3.5" />
+              <span>Saved to studio state</span>
+            </span>
+          )}
+        </div>
+
+        <form onSubmit={handleSave} className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <label className="block text-xs font-medium text-slate-300">
+              Daily Post Cap (per channel)
+            </label>
+            <select
+              value={draftConfig.dailyPostCap}
+              onChange={(e) =>
+                setDraftConfig((prev) => ({ ...prev, dailyPostCap: Number(e.target.value) }))
+              }
+              className="mt-1.5 w-full rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-2 font-mono text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+            >
+              <option value={1}>1 post / day</option>
+              <option value={2}>2 posts / day</option>
+              <option value={3}>3 posts / day (Recommended)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300">
+              Cron Schedule Interval
+            </label>
+            <select
+              value={draftConfig.cronIntervalHours}
+              onChange={(e) =>
+                setDraftConfig((prev) => ({ ...prev, cronIntervalHours: Number(e.target.value) }))
+              }
+              className="mt-1.5 w-full rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-2 font-mono text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+            >
+              <option value={4}>Every 4 hours</option>
+              <option value={6}>Every 6 hours (Recommended)</option>
+              <option value={12}>Every 12 hours</option>
+              <option value={24}>Every 24 hours</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300">
+              Cron Timestamp Jitter (minutes)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={20}
+              value={draftConfig.cronJitterMinutes}
+              onChange={(e) =>
+                setDraftConfig((prev) => ({
+                  ...prev,
+                  cronJitterMinutes: Math.min(20, Math.max(0, Number(e.target.value))),
+                }))
+              }
+              className="mt-1.5 w-full rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-2 font-mono text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="md:col-span-2 lg:col-span-3">
+            <label className="block text-xs font-medium text-slate-300">
+              Target Subreddits (comma-separated)
+            </label>
+            <input
+              type="text"
+              value={subredditsText}
+              onChange={(e) => setSubredditsText(e.target.value)}
+              placeholder="GTA6, gaming, nvidia, todayilearned"
+              className="mt-1.5 w-full rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-2 font-mono text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300">
+              Amazon Associates Tag
+            </label>
+            <input
+              type="text"
+              value={draftConfig.affiliates.amazonTag}
+              onChange={(e) =>
+                setDraftConfig((prev) => ({
+                  ...prev,
+                  affiliates: { ...prev.affiliates, amazonTag: e.target.value },
+                }))
+              }
+              className="mt-1.5 w-full rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-2 font-mono text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300">
+              Beehiiv / Newsletter Funnel URL
+            </label>
+            <input
+              type="url"
+              value={draftConfig.affiliates.beehiivNewsletterUrl}
+              onChange={(e) =>
+                setDraftConfig((prev) => ({
+                  ...prev,
+                  affiliates: { ...prev.affiliates, beehiivNewsletterUrl: e.target.value },
+                }))
+              }
+              className="mt-1.5 w-full rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-2 font-mono text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300">
+              Startup Waitlist / Storefront URL
+            </label>
+            <input
+              type="url"
+              value={draftConfig.affiliates.startupWaitlistUrl}
+              onChange={(e) =>
+                setDraftConfig((prev) => ({
+                  ...prev,
+                  affiliates: { ...prev.affiliates, startupWaitlistUrl: e.target.value },
+                }))
+              }
+              className="mt-1.5 w-full rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-2 font-mono text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300">
+              Printful / Gumroad Comic Store URL
+            </label>
+            <input
+              type="url"
+              value={draftConfig.affiliates.printfulStoreUrl}
+              onChange={(e) =>
+                setDraftConfig((prev) => ({
+                  ...prev,
+                  affiliates: { ...prev.affiliates, printfulStoreUrl: e.target.value },
+                }))
+              }
+              className="mt-1.5 w-full rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-2 font-mono text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300">
+              edge-tts Neural Voice
+            </label>
+            <select
+              value={draftConfig.voiceName}
+              onChange={(e) =>
+                setDraftConfig((prev) => ({ ...prev, voiceName: e.target.value }))
+              }
+              className="mt-1.5 w-full rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-2 font-mono text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+            >
+              <option value="en-US-ChristopherNeural">en-US-ChristopherNeural (Deadpan)</option>
+              <option value="en-US-GuyNeural">en-US-GuyNeural (Documentary)</option>
+              <option value="en-GB-RyanNeural">en-GB-RyanNeural (Dry British)</option>
+              <option value="en-US-AriaNeural">en-US-AriaNeural (Crisp Editorial)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300">
+              Speech Pacing Rate
+            </label>
+            <select
+              value={draftConfig.voiceRate}
+              onChange={(e) =>
+                setDraftConfig((prev) => ({ ...prev, voiceRate: e.target.value }))
+              }
+              className="mt-1.5 w-full rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-2 font-mono text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+            >
+              <option value="+0%">+0% (Standard)</option>
+              <option value="+8%">+8% (Shorts Recommended)</option>
+              <option value="+12%">+12% (Fast Commentary)</option>
+            </select>
+          </div>
+
+          <div className="flex items-end md:col-span-2 lg:col-span-3">
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Save className="h-3.5 w-3.5" />
+              <span>{saving ? 'Saving...' : 'Save Guardrails & Endpoints'}</span>
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+};

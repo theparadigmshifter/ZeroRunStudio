@@ -1,0 +1,6 @@
+{
+  "name": "ZeroRun Studio",
+  "description": "Zero-cost multi-agent media and affiliate revenue command center with live Reddit and Hacker News scouting, Gemini quality-gate loops, and exportable GitHub Actions workflows.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
