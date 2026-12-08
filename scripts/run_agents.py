@@ -9,7 +9,8 @@ from google.genai import types
 
 MODEL = "gemini-4-hydrogen"
 FALLBACK_MODEL = "gemini-3.1-flash-lite"
-EXTERNAL_FALLBACK_MODEL = "gemini-2.5-flash"
+EXTERNAL_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+QUATERNARY_FALLBACK_MODEL = "gemini-3.5-flash"
 
 
 def load_json(path: str, default):
@@ -37,10 +38,10 @@ def strip_json_fences(raw: str) -> str:
 def call_gemini_json(client: genai.Client, system: str, prompt: str) -> dict:
     attempts = [
         (MODEL, 0),
-        (MODEL, 2.0),
-        (FALLBACK_MODEL, 1.5),
-        (EXTERNAL_FALLBACK_MODEL, 2.0),
-        (EXTERNAL_FALLBACK_MODEL, 6.0),
+        (FALLBACK_MODEL, 0.8),
+        (EXTERNAL_FALLBACK_MODEL, 0.8),
+        (QUATERNARY_FALLBACK_MODEL, 1.5),
+        (EXTERNAL_FALLBACK_MODEL, 4.0),
     ]
     last_err = None
     for model_name, delay in attempts:

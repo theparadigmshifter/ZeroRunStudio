@@ -21,18 +21,24 @@ import type {
   Engine1Artifact,
   Engine2Artifact,
   EngineId,
+  HistoryEntry,
   PipelineRun,
   SocialGateStatus,
   StudioConfig,
+  StudioState,
 } from '../types.ts';
+import { getEffectiveReviewStatus } from '../lib/deliveryValidation.ts';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
+import { RunReviewGateCard } from './RunReviewGateCard.tsx';
 
 interface VideoPlaybackSuiteProps {
   runs: PipelineRun[];
   selectedRunId?: string;
   config: StudioConfig;
   socialGates?: SocialGateStatus[];
+  history?: HistoryEntry[];
   onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
+  onStateUpdate?: (next: StudioState) => void;
   onPromoteWinner?: (params: {
     engineId: EngineId;
     hook: string;
@@ -42,6 +48,7 @@ interface VideoPlaybackSuiteProps {
   }) => Promise<void>;
   onGoToEngine?: (engineId: EngineId) => void;
   onOpenGates?: () => void;
+  onOpenGuardrails?: () => void;
   embedded?: boolean;
 }
 
@@ -105,10 +112,13 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
   selectedRunId,
   config,
   socialGates,
+  history = [],
   onSaveConfig,
+  onStateUpdate,
   onPromoteWinner,
   onGoToEngine,
   onOpenGates,
+  onOpenGuardrails,
   embedded = false,
 }) => {
   const safeSocialAutoPost = config.socialAutoPost ?? {
@@ -854,11 +864,31 @@ export const VideoPlaybackSuite: React.FC<VideoPlaybackSuiteProps> = ({
               </button>
             </div>
             {exportError && <span className="text-xs text-red-400">{exportError}</span>}
+            {activeRun &&
+              getEffectiveReviewStatus(activeRun) !== 'approved' &&
+              getEffectiveReviewStatus(activeRun) !== 'locked' && (
+                <span className="font-mono text-[11px] text-amber-400">
+                  Preview draft · Approve in Review Gate before publishing
+                </span>
+              )}
           </div>
         </div>
 
-        {/* Right: Review Details + Social Publishing Switches */}
+        {/* Right: Review Gate + Social Publishing Switches + Inspection */}
         <div className="space-y-4 xl:col-span-5">
+          {activeRun && onStateUpdate && (
+            <RunReviewGateCard
+              run={activeRun}
+              config={config}
+              socialGates={socialGates}
+              history={history}
+              onStateUpdate={onStateUpdate}
+              onOpenGates={onOpenGates}
+              onOpenGuardrails={onOpenGuardrails}
+              compact
+            />
+          )}
+
           <SocialAutoPostControls
             socialAutoPost={safeSocialAutoPost}
             socialGates={socialGates}

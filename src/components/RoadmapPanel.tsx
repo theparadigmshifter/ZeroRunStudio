@@ -19,6 +19,7 @@ const PHASES: RoadmapItem['phase'][] = [
   'Phase 3 · Funds Management',
   'Phase 4 · Colab & Writers Room',
   'Phase 5 · Cinema Craft & Exit Plan',
+  'Phase 6 · Automated Investment Engine',
 ];
 
 const STATUS_ORDER: Record<RoadmapItem['status'], RoadmapItem['status']> = {

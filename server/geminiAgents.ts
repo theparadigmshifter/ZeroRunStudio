@@ -1,6 +1,7 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type {
   AgentStepTrace,
+  AiUsageEntry,
   CaptionSegment,
   Engine1Artifact,
   Engine2Artifact,
@@ -10,14 +11,23 @@ import type {
   GeneratedSearchIdea,
   PipelineRun,
   QualityTier,
+  ReviewStatus,
   SatireDraft,
   StudioConfig,
   WinnerEntry,
 } from '../src/types.ts';
 import { computeTopicHash } from './trendsProxy.ts';
+import {
+  appendAiUsageEntry,
+  DEFAULT_AI_BUDGET,
+  getTodayAiUsageSummary,
+  loadStudioState,
+} from './stateStore.ts';
 
 const MODEL_NAME = 'gemini-4-hydrogen';
 const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+const TERTIARY_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const QUATERNARY_FALLBACK_MODEL = 'gemini-3.5-flash';
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -59,12 +69,32 @@ function sleep(ms: number): Promise<void> {
 
 function isTransientError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
+  if (
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('API key not valid') ||
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('401') ||
+    msg.includes('403')
+  ) {
+    return false;
+  }
   return (
     msg.includes('503') ||
-    msg.includes('UNAVAILABLE') ||
-    msg.includes('high demand') ||
+    msg.includes('502') ||
+    msg.includes('504') ||
+    msg.includes('500') ||
     msg.includes('429') ||
-    msg.includes('RESOURCE_EXHAUSTED')
+    msg.includes('404') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('NOT_FOUND') ||
+    msg.includes('high demand') ||
+    msg.includes('temporarily') ||
+    msg.includes('empty response payload') ||
+    msg.includes('fetch failed') ||
+    msg.includes('ETIMEDOUT') ||
+    msg.includes('ECONNRESET') ||
+    err instanceof SyntaxError
   );
 }
 
@@ -92,6 +122,52 @@ function stripJsonFence(raw: string): string {
 }
 
 let activeQualityTier: QualityTier = 'standard';
+let activeUsageMeta: { operation: AiUsageEntry['operation']; engineId?: EngineId } = {
+  operation: 'engine-pipeline',
+};
+
+const inFlightRequestKeys = new Set<string>();
+const recentCompletedRequests = new Map<string, number>();
+
+function estimatePaidEquivalentUsd(inputTokens: number, outputTokens: number): number {
+  // Reference paid-tier Flash pricing estimate ($0.10 / 1M input, $0.40 / 1M output); actual Free Tier spend is $0.00
+  return (inputTokens * 0.1 + outputTokens * 0.4) / 1_000_000;
+}
+
+function assertDailyAiBudget(config?: StudioConfig): void {
+  const budget = config?.aiBudget ?? loadStudioState().config.aiBudget ?? DEFAULT_AI_BUDGET;
+  const today = getTodayAiUsageSummary();
+  if (today.callsToday >= budget.dailyCallLimit) {
+    throw new Error(
+      `AI Budget Ceiling reached (${today.callsToday}/${budget.dailyCallLimit} daily Gemini calls). Raise the cap in Ledgers > AI Usage & Budget to continue.`
+    );
+  }
+  if (today.tokensToday >= budget.dailyTokenLimit) {
+    throw new Error(
+      `AI Token Ceiling reached (${today.tokensToday.toLocaleString()}/${budget.dailyTokenLimit.toLocaleString()} daily tokens). Raise the daily token cap in Ledgers > AI Usage & Budget.`
+    );
+  }
+}
+
+function acquireDuplicateGuard(key: string): () => void {
+  const now = Date.now();
+  // Prune stale entries older than 30s
+  for (const [k, ts] of recentCompletedRequests.entries()) {
+    if (now - ts > 30_000) recentCompletedRequests.delete(k);
+  }
+  if (inFlightRequestKeys.has(key)) {
+    throw new Error('Duplicate AI request already in progress for this exact topic. Wait for the active run to finish.');
+  }
+  const lastCompleted = recentCompletedRequests.get(key);
+  if (lastCompleted && now - lastCompleted < 6000) {
+    throw new Error('Duplicate AI request guard: this exact request just completed seconds ago.');
+  }
+  inFlightRequestKeys.add(key);
+  return () => {
+    inFlightRequestKeys.delete(key);
+    recentCompletedRequests.set(key, Date.now());
+  };
+}
 
 async function callJsonAgent<T>(
   ai: GoogleGenAI,
@@ -99,7 +175,8 @@ async function callJsonAgent<T>(
   prompt: string,
   responseSchema: Record<string, unknown>,
   thinkingLevel: ThinkingLevel
-): Promise<{ data: T; latencyMs: number }> {
+): Promise<{ data: T; latencyMs: number; model: string }> {
+  assertDailyAiBudget();
   const start = Date.now();
   const effectiveThinking =
     activeQualityTier === 'cinema' && thinkingLevel === ThinkingLevel.LOW
@@ -109,17 +186,22 @@ async function callJsonAgent<T>(
     activeQualityTier === 'draft'
       ? [
           { model: FALLBACK_MODEL, delayMs: 0, useThinking: false },
-          { model: MODEL_NAME, delayMs: 1000, useThinking: false },
+          { model: TERTIARY_FALLBACK_MODEL, delayMs: 300, useThinking: false },
+          { model: MODEL_NAME, delayMs: 500, useThinking: false },
+          { model: QUATERNARY_FALLBACK_MODEL, delayMs: 800, useThinking: false },
         ]
       : [
           { model: MODEL_NAME, delayMs: 0, useThinking: true },
-          { model: MODEL_NAME, delayMs: 1200, useThinking: true },
-          { model: FALLBACK_MODEL, delayMs: 800, useThinking: false },
-          { model: FALLBACK_MODEL, delayMs: 2200, useThinking: false },
+          { model: FALLBACK_MODEL, delayMs: 400, useThinking: false },
+          { model: TERTIARY_FALLBACK_MODEL, delayMs: 400, useThinking: false },
+          { model: QUATERNARY_FALLBACK_MODEL, delayMs: 700, useThinking: false },
+          { model: TERTIARY_FALLBACK_MODEL, delayMs: 1800, useThinking: false },
         ];
 
   let lastError: unknown;
+  let lastAttemptedModel = attempts[0].model;
   for (const attempt of attempts) {
+    lastAttemptedModel = attempt.model;
     if (attempt.delayMs > 0) {
       await sleep(attempt.delayMs);
     }
@@ -140,16 +222,77 @@ async function callJsonAgent<T>(
         throw new Error('Gemini returned an empty response payload.');
       }
       const parsed = JSON.parse(raw) as T;
-      return { data: parsed, latencyMs };
+      const usage = response.usageMetadata;
+      const inputTokens = usage?.promptTokenCount ?? Math.ceil((systemInstruction.length + prompt.length) / 4);
+      const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(raw.length / 4);
+      const totalTokens = usage?.totalTokenCount ?? inputTokens + outputTokens;
+
+      try {
+        appendAiUsageEntry({
+          operation: activeUsageMeta.operation,
+          engineId: activeUsageMeta.engineId,
+          model: attempt.model,
+          qualityTier: activeQualityTier,
+          inputTokens,
+          outputTokens,
+          totalTokens,
+          latencyMs,
+          actualCostUsd: 0,
+          estimatedPaidEquivalentUsd: estimatePaidEquivalentUsd(inputTokens, outputTokens),
+          status: 'ok',
+        });
+      } catch {
+        // Never fail a completed AI call due to telemetry write error
+      }
+
+      return { data: parsed, latencyMs, model: attempt.model };
     } catch (err) {
       lastError = err;
       if (!isTransientError(err)) {
-        throw formatGeminiError(err);
+        const formatted = formatGeminiError(err);
+        try {
+          appendAiUsageEntry({
+            operation: activeUsageMeta.operation,
+            engineId: activeUsageMeta.engineId,
+            model: attempt.model,
+            qualityTier: activeQualityTier,
+            inputTokens: 0,
+            outputTokens: 0,
+            totalTokens: 0,
+            latencyMs: Date.now() - start,
+            actualCostUsd: 0,
+            estimatedPaidEquivalentUsd: 0,
+            status: 'error',
+            errorMessage: formatted.message.slice(0, 180),
+          });
+        } catch {
+          // Ignore telemetry error
+        }
+        throw formatted;
       }
     }
   }
 
-  throw formatGeminiError(lastError);
+  const formatted = formatGeminiError(lastError);
+  try {
+    appendAiUsageEntry({
+      operation: activeUsageMeta.operation,
+      engineId: activeUsageMeta.engineId,
+      model: lastAttemptedModel,
+      qualityTier: activeQualityTier,
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      latencyMs: Date.now() - start,
+      actualCostUsd: 0,
+      estimatedPaidEquivalentUsd: 0,
+      status: 'error',
+      errorMessage: formatted.message.slice(0, 180),
+    });
+  } catch {
+    // Ignore telemetry error
+  }
+  throw formatted;
 }
 
 async function runEngine1Satire(
@@ -158,7 +301,8 @@ async function runEngine1Satire(
   topicSnippet: string,
   sourceCommunity: string,
   config: StudioConfig,
-  winners: WinnerEntry[]
+  winners: WinnerEntry[],
+  onStepProgress?: (info: { progress: number; step: string; detail: string }) => void
 ): Promise<{
   status: 'passed' | 'rewritten' | 'aborted';
   finalScore: number;
@@ -166,6 +310,12 @@ async function runEngine1Satire(
   artifact: Engine1Artifact;
 }> {
   const steps: AgentStepTrace[] = [];
+
+  onStepProgress?.({
+    progress: 50,
+    step: 'Agent 1 · Extracting Satirical Angle',
+    detail: `Analyzing "${topicTitle.slice(0, 64)}"...`,
+  });
 
   // Step 1: Angle Extractor
   const angleRes = await callJsonAgent<{
@@ -191,7 +341,7 @@ async function runEngine1Satire(
   steps.push({
     agentName: 'Agent 1 · Angle Extractor',
     role: 'Isolates absurd industry irony and specific detail',
-    model: MODEL_NAME,
+    model: angleRes.model,
     latencyMs: angleRes.latencyMs,
     status: 'completed',
     summary: angleRes.data.angle,
@@ -231,6 +381,12 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
     required: ['drafts'],
   };
 
+  onStepProgress?.({
+    progress: 62,
+    step: 'Agent 2 · Writing 3 Deadpan Script Variations',
+    detail: `Angle locked: ${angleRes.data.angle.slice(0, 72)}`,
+  });
+
   const writerRes = await callJsonAgent<{ drafts: Array<{ hook: string; script: string }> }>(
     ai,
     'You are Agent 2 (Deadpan Scriptwriter). You write razor-sharp, deadpan 45-second spoken commentary scripts with zero filler and zero enthusiastic YouTuber clichés.',
@@ -242,7 +398,7 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
   steps.push({
     agentName: 'Agent 2 · Deadpan Scriptwriter',
     role: 'Drafts 3 sub-115-word scripts with winners.json few-shot hooks',
-    model: MODEL_NAME,
+    model: writerRes.model,
     latencyMs: writerRes.latencyMs,
     status: 'completed',
     summary: `Generated ${writerRes.data.drafts.length} deadpan script variations`,
@@ -317,8 +473,15 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
       maxScore: mapped[bestIdx]?.criticScore ?? 0,
       rewriteInstruction: res.data.rewriteInstruction,
       latencyMs: res.latencyMs,
+      model: res.model,
     };
   };
+
+  onStepProgress?.({
+    progress: 72,
+    step: 'Agent 3 · Ruthless Critic Scoring Gate',
+    detail: 'Grading 3 script drafts against >= 8/10 quality threshold...',
+  });
 
   const pass1Critic = await evaluateDrafts(writerRes.data.drafts.slice(0, 3), 1);
   let allDrafts = [...pass1Critic.mapped];
@@ -329,7 +492,7 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
   steps.push({
     agentName: 'Agent 3 · Ruthless Critic (Pass 1)',
     role: 'Scores comedic sting 1–10; enforces >= 8 quality gate',
-    model: MODEL_NAME,
+    model: pass1Critic.model,
     latencyMs: pass1Critic.latencyMs,
     status: finalScore >= 8 ? 'completed' : 'rewrite_triggered',
     summary:
@@ -354,7 +517,7 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
     steps.push({
       agentName: 'Agent 2 · Rewrite Pass',
       role: 'Rewrites scripts addressing Critic feedback',
-      model: MODEL_NAME,
+      model: rewriteRes.model,
       latencyMs: rewriteRes.latencyMs,
       status: 'completed',
       summary: 'Completed mandatory rewrite pass with tighter comedic sting',
@@ -373,7 +536,7 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
       steps.push({
         agentName: 'Agent 3 · Ruthless Critic (Pass 2)',
         role: 'Re-evaluates rewritten scripts against >= 8 threshold',
-        model: MODEL_NAME,
+        model: pass2Critic.model,
         latencyMs: pass2Critic.latencyMs,
         status: 'completed',
         summary: `Rewrite cleared quality gate at ${finalScore}/10`,
@@ -384,7 +547,7 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
       steps.push({
         agentName: 'Agent 3 · Quality Gate Abort',
         role: 'Aborts weak topics that remain below 8/10 after rewrite',
-        model: MODEL_NAME,
+        model: pass2Critic.model,
         latencyMs: pass2Critic.latencyMs,
         status: 'aborted',
         summary: `Aborted topic — highest score remained ${finalScore}/10 (< 8)`,
@@ -392,6 +555,12 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
       });
     }
   }
+
+  onStepProgress?.({
+    progress: 86,
+    step: 'Agent 4 · Packaging Title, Tags & Affiliate Links',
+    detail: `Best score ${finalScore}/10 · Generating Shorts metadata...`,
+  });
 
   // Step 4: Packaging & Affiliate Pinned Comment
   const pkgRes = await callJsonAgent<{
@@ -421,7 +590,7 @@ Startup Waitlist: ${config.affiliates.startupWaitlistUrl}`,
   steps.push({
     agentName: 'Agent 4 · Metadata & Affiliate Packager',
     role: 'Generates title, tags, edge-tts params, and pinned comment hook',
-    model: MODEL_NAME,
+    model: pkgRes.model,
     latencyMs: pkgRes.latencyMs,
     status: 'completed',
     summary: pkgRes.data.youtubeTitle,
@@ -455,7 +624,8 @@ async function runEngine2Comic(
   ai: GoogleGenAI,
   topicTitle: string,
   topicSnippet: string,
-  config: StudioConfig
+  config: StudioConfig,
+  onStepProgress?: (info: { progress: number; step: string; detail: string }) => void
 ): Promise<{
   status: 'passed' | 'rewritten' | 'aborted';
   finalScore: number;
@@ -463,6 +633,12 @@ async function runEngine2Comic(
   artifact: Engine2Artifact;
 }> {
   const steps: AgentStepTrace[] = [];
+
+  onStepProgress?.({
+    progress: 55,
+    step: 'Agent 1 · Researching Historical Facts & Motif',
+    detail: `Digging archival details for "${topicTitle.slice(0, 60)}"...`,
+  });
 
   const researchRes = await callJsonAgent<{
     episodeTitle: string;
@@ -489,11 +665,17 @@ async function runEngine2Comic(
   steps.push({
     agentName: 'Agent 1 · History & Science Researcher',
     role: 'Extracts bizarre historical facts and period motif',
-    model: MODEL_NAME,
+    model: researchRes.model,
     latencyMs: researchRes.latencyMs,
     status: 'completed',
     summary: `${researchRes.data.episodeTitle} · ${researchRes.data.eraAndTheme}`,
     outputPayload: researchRes.data,
+  });
+
+  onStepProgress?.({
+    progress: 74,
+    step: 'Agent 2 · Directing 6-Panel Halftone Storyboard',
+    detail: `Episode: ${researchRes.data.episodeTitle}`,
   });
 
   const storyboardRes = await callJsonAgent<{
@@ -566,7 +748,7 @@ Print Store URL: ${config.affiliates.printfulStoreUrl}`,
   steps.push({
     agentName: 'Agent 2 · Halftone Storyboard Director',
     role: 'Builds 6 vintage comic panels, motion cues, and Printful CTA',
-    model: MODEL_NAME,
+    model: storyboardRes.model,
     latencyMs: storyboardRes.latencyMs,
     status: 'completed',
     summary: `Built 6 halftone comic panels (${countWords(storyboardRes.data.narrationScript)} words)`,
@@ -608,7 +790,8 @@ async function runEngine3TrendJack(
   topicTitle: string,
   topicSnippet: string,
   config: StudioConfig,
-  winners: WinnerEntry[]
+  winners: WinnerEntry[],
+  onStepProgress?: (info: { progress: number; step: string; detail: string }) => void
 ): Promise<{
   status: 'passed' | 'rewritten' | 'aborted';
   finalScore: number;
@@ -621,6 +804,12 @@ async function runEngine3TrendJack(
     .slice(0, 3)
     .map((w) => `- "${w.hook}"`)
     .join('\n');
+
+  onStepProgress?.({
+    progress: 58,
+    step: 'Agent 1 · Drafting Rapid Trend-Jack Takes',
+    detail: `Crafting sharp reactions for "${topicTitle.slice(0, 60)}"...`,
+  });
 
   const writerRes = await callJsonAgent<{
     spikeSummary: string;
@@ -645,7 +834,7 @@ async function runEngine3TrendJack(
   steps.push({
     agentName: 'Agent 1 · Rapid Trend-Jack Writer',
     role: 'Generates 4 sub-230-char takes with zero hashtags',
-    model: MODEL_NAME,
+    model: writerRes.model,
     latencyMs: writerRes.latencyMs,
     status: 'completed',
     summary: writerRes.data.spikeSummary,
@@ -706,7 +895,7 @@ async function runEngine3TrendJack(
   steps.push({
     agentName: 'Agent 2 · Anti-Slop Critic Filter',
     role: 'Rejects generic replies and approves >= 8 takes',
-    model: MODEL_NAME,
+    model: criticRes.model,
     latencyMs: criticRes.latencyMs,
     status: passed ? 'completed' : 'aborted',
     summary: passed
@@ -733,7 +922,8 @@ async function runEngine3TrendJack(
 async function runEngine4SeoDirectory(
   ai: GoogleGenAI,
   topicTitle: string,
-  config: StudioConfig
+  config: StudioConfig,
+  onStepProgress?: (info: { progress: number; step: string; detail: string }) => void
 ): Promise<{
   status: 'passed' | 'rewritten' | 'aborted';
   finalScore: number;
@@ -741,6 +931,12 @@ async function runEngine4SeoDirectory(
   artifact: Engine4Artifact;
 }> {
   const steps: AgentStepTrace[] = [];
+
+  onStepProgress?.({
+    progress: 60,
+    step: 'Agent 1 · Compiling Product Matrix & Buyer FAQs',
+    detail: `Researching specs for "${topicTitle.slice(0, 60)}"...`,
+  });
 
   const researchRes = await callJsonAgent<{
     pageTitle: string;
@@ -825,7 +1021,7 @@ async function runEngine4SeoDirectory(
   steps.push({
     agentName: 'Agent 1 · Spec & Buyer-Intent Researcher',
     role: 'Compiles product matrix, pricing tiers, and FAQs',
-    model: MODEL_NAME,
+    model: researchRes.model,
     latencyMs: researchRes.latencyMs,
     status: 'completed',
     summary: `Compiled ${researchRes.data.products.length} entries for "${researchRes.data.targetKeyword}"`,
@@ -880,7 +1076,7 @@ ${faqBlocks}
   steps.push({
     agentName: 'Agent 2 · Astro/Hugo Markdown Compiler',
     role: 'Builds static-ready Markdown with affiliate links',
-    model: MODEL_NAME,
+    model: researchRes.model,
     latencyMs: Date.now() - mdStart,
     status: 'completed',
     summary: `Compiled ${researchRes.data.slug}.md for Cloudflare Pages`,
@@ -905,9 +1101,12 @@ export async function executeEnginePipeline(params: {
   topicSnippet?: string;
   sourceCommunity?: string;
   qualityTier?: QualityTier;
+  operation?: AiUsageEntry['operation'];
   config: StudioConfig;
   winners: WinnerEntry[];
+  onStepProgress?: (info: { progress: number; step: string; detail: string }) => void;
 }): Promise<PipelineRun> {
+  assertDailyAiBudget(params.config);
   const ai = getGeminiClient();
   const startedAt = Date.now();
   const topicTitle = params.topicTitle.trim();
@@ -915,7 +1114,15 @@ export async function executeEnginePipeline(params: {
   const sourceCommunity = (params.sourceCommunity ?? 'Manual Input').trim();
   const topicHash = computeTopicHash(topicTitle);
   const tier: QualityTier = params.qualityTier ?? params.config.defaultQualityTier ?? 'standard';
+  const releaseLock = acquireDuplicateGuard(
+    `${params.operation ?? 'engine-pipeline'}:${params.engineId}:${topicHash}:${tier}`
+  );
+
   activeQualityTier = tier;
+  activeUsageMeta = {
+    operation: params.operation ?? 'engine-pipeline',
+    engineId: params.engineId,
+  };
 
   let result:
     | Awaited<ReturnType<typeof runEngine1Satire>>
@@ -931,24 +1138,45 @@ export async function executeEnginePipeline(params: {
         topicSnippet,
         sourceCommunity,
         params.config,
-        params.winners
+        params.winners,
+        params.onStepProgress
       );
     } else if (params.engineId === 'vintage-comic') {
-      result = await runEngine2Comic(ai, topicTitle, topicSnippet, params.config);
+      result = await runEngine2Comic(
+        ai,
+        topicTitle,
+        topicSnippet,
+        params.config,
+        params.onStepProgress
+      );
     } else if (params.engineId === 'trend-jacking') {
       result = await runEngine3TrendJack(
         ai,
         topicTitle,
         topicSnippet,
         params.config,
-        params.winners
+        params.winners,
+        params.onStepProgress
       );
     } else {
-      result = await runEngine4SeoDirectory(ai, topicTitle, params.config);
+      result = await runEngine4SeoDirectory(
+        ai,
+        topicTitle,
+        params.config,
+        params.onStepProgress
+      );
     }
   } finally {
     activeQualityTier = 'standard';
+    activeUsageMeta = { operation: 'engine-pipeline' };
+    releaseLock();
   }
+
+  const createdAt = new Date().toISOString();
+  const initialReviewStatus: ReviewStatus =
+    result.status === 'aborted' ? 'draft' : 'needs_review';
+  const isVideoEngine =
+    params.engineId === 'satire-commentary' || params.engineId === 'vintage-comic';
 
   return {
     id: `run-${Date.now()}`,
@@ -961,9 +1189,23 @@ export async function executeEnginePipeline(params: {
     totalLatencyMs: Date.now() - startedAt,
     qualityTier: tier,
     estimatedCostUsd: 0,
+    reviewStatus: initialReviewStatus,
+    revision: 1,
+    editedByHuman: false,
+    syntheticVoiceLabel: isVideoEngine
+      ? `Synthetic Preview TTS (${params.config.voiceName})`
+      : undefined,
+    reviewLog: [
+      {
+        timestamp: createdAt,
+        action: 'generated',
+        toStatus: initialReviewStatus,
+        note: `AI pipeline completed (${result.finalScore}/10 Critic score · ${tier.toUpperCase()} tier). Awaiting human sign-off.`,
+      },
+    ],
     agentSteps: result.steps,
     artifact: result.artifact,
-    createdAt: new Date().toISOString(),
+    createdAt,
   };
 }
 
@@ -972,67 +1214,83 @@ export async function generateSearchIdeas(params: {
   targetEngine?: EngineId | 'any';
   existingSubreddits: string[];
 }): Promise<GeneratedSearchIdea[]> {
+  assertDailyAiBudget();
   const ai = getGeminiClient();
   const seed = (params.seedTopic ?? '').trim() || 'tech drama, weird history, AI tools, gaming value';
+  const releaseLock = acquireDuplicateGuard(
+    `search-ideas:${params.targetEngine ?? 'any'}:${seed.toLowerCase().slice(0, 64)}`
+  );
   const engineHint =
     params.targetEngine && params.targetEngine !== 'any'
       ? `Focus strictly on engine "${params.targetEngine}".`
       : 'Mix recommendations cleanly across satire-commentary, vintage-comic, trend-jacking, and seo-directory.';
 
-  const res = await callJsonAgent<{
-    ideas: Array<{
-      subject: string;
-      searchQuery: string;
-      subreddit: string;
-      recommendedEngine: EngineId;
-      hookConcept: string;
-      monetizationNote: string;
-    }>;
-  }>(
-    ai,
-    'You are a viral niche & search intelligence strategist for ZeroRun Studio. Propose 6 fresh, under-exploited subject ideas, Reddit search keywords, and subreddit leads that spark debate or high-intent buyer clicks.',
-    `Seed interest / vibe: ${seed}\nCurrently tracked subreddits (propose NEW adjacent angles): ${params.existingSubreddits.join(', ')}\n${engineHint}\nKeep searchQuery concise (2-4 words ideal for Reddit search) and subreddit clean without r/.`,
-    {
-      type: Type.OBJECT,
-      properties: {
-        ideas: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              subject: { type: Type.STRING },
-              searchQuery: { type: Type.STRING },
-              subreddit: { type: Type.STRING },
-              recommendedEngine: {
-                type: Type.STRING,
-                enum: ['satire-commentary', 'vintage-comic', 'trend-jacking', 'seo-directory'],
+  activeQualityTier = 'draft';
+  activeUsageMeta = {
+    operation: 'search-ideas',
+    engineId: params.targetEngine && params.targetEngine !== 'any' ? params.targetEngine : undefined,
+  };
+
+  try {
+    const res = await callJsonAgent<{
+      ideas: Array<{
+        subject: string;
+        searchQuery: string;
+        subreddit: string;
+        recommendedEngine: EngineId;
+        hookConcept: string;
+        monetizationNote: string;
+      }>;
+    }>(
+      ai,
+      'You are a viral niche & search intelligence strategist for ZeroRun Studio. Propose 6 fresh, under-exploited subject ideas, Reddit search keywords, and subreddit leads that spark debate or high-intent buyer clicks.',
+      `Seed interest / vibe: ${seed}\nCurrently tracked subreddits (propose NEW adjacent angles): ${params.existingSubreddits.join(', ')}\n${engineHint}\nKeep searchQuery concise (2-4 words ideal for Reddit search) and subreddit clean without r/.`,
+      {
+        type: Type.OBJECT,
+        properties: {
+          ideas: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                subject: { type: Type.STRING },
+                searchQuery: { type: Type.STRING },
+                subreddit: { type: Type.STRING },
+                recommendedEngine: {
+                  type: Type.STRING,
+                  enum: ['satire-commentary', 'vintage-comic', 'trend-jacking', 'seo-directory'],
+                },
+                hookConcept: { type: Type.STRING },
+                monetizationNote: { type: Type.STRING },
               },
-              hookConcept: { type: Type.STRING },
-              monetizationNote: { type: Type.STRING },
+              required: [
+                'subject',
+                'searchQuery',
+                'subreddit',
+                'recommendedEngine',
+                'hookConcept',
+                'monetizationNote',
+              ],
             },
-            required: [
-              'subject',
-              'searchQuery',
-              'subreddit',
-              'recommendedEngine',
-              'hookConcept',
-              'monetizationNote',
-            ],
           },
         },
+        required: ['ideas'],
       },
-      required: ['ideas'],
-    },
-    ThinkingLevel.LOW
-  );
+      ThinkingLevel.LOW
+    );
 
-  return (res.data.ideas ?? []).slice(0, 6).map((item, idx) => ({
-    id: `idea-${Date.now()}-${idx}`,
-    subject: item.subject,
-    searchQuery: item.searchQuery,
-    subreddit: item.subreddit.replace(/^r\//i, '').trim() || 'technology',
-    recommendedEngine: item.recommendedEngine,
-    hookConcept: item.hookConcept,
-    monetizationNote: item.monetizationNote,
-  }));
+    return (res.data.ideas ?? []).slice(0, 6).map((item, idx) => ({
+      id: `idea-${Date.now()}-${idx}`,
+      subject: item.subject,
+      searchQuery: item.searchQuery,
+      subreddit: item.subreddit.replace(/^r\//i, '').trim() || 'technology',
+      recommendedEngine: item.recommendedEngine,
+      hookConcept: item.hookConcept,
+      monetizationNote: item.monetizationNote,
+    }));
+  } finally {
+    activeQualityTier = 'standard';
+    activeUsageMeta = { operation: 'engine-pipeline' };
+    releaseLock();
+  }
 }

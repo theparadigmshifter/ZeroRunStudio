@@ -226,7 +226,8 @@ import re
 
 MODEL = "gemini-4-hydrogen"
 FALLBACK_MODEL = "gemini-3.1-flash-lite"
-EXTERNAL_FALLBACK_MODEL = "gemini-2.5-flash"
+EXTERNAL_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+QUATERNARY_FALLBACK_MODEL = "gemini-3.5-flash"
 
 def load_json(path: str, default):
     if not os.path.exists(path):
@@ -242,7 +243,7 @@ def save_json(path: str, payload):
         json.dump(payload, f, indent=2)
 
 def call_gemini_json(client: genai.Client, system: str, prompt: str) -> dict:
-    attempts = [(MODEL, 0), (MODEL, 2.0), (FALLBACK_MODEL, 1.5), (EXTERNAL_FALLBACK_MODEL, 2.0)]
+    attempts = [(MODEL, 0), (FALLBACK_MODEL, 0.8), (EXTERNAL_FALLBACK_MODEL, 0.8), (QUATERNARY_FALLBACK_MODEL, 1.5), (EXTERNAL_FALLBACK_MODEL, 4.0)]
     last_err = None
     for model_name, delay in attempts:
         if delay > 0:
@@ -556,6 +557,16 @@ Generated from **ZeroRun Studio**. Runs a $0/month multi-agent trend scouting, q
 4. Trigger **Actions > ZeroRun Autonomous Pipeline > Run workflow** or let the \`${cronHours}\` schedule run automatically with randomized ${config.cronJitterMinutes}-minute jitter.
 `;
 
+  const claudeMd = `# ZeroRun Autonomous Pipeline — Operating Rules (CLAUDE.md)
+
+## Non-Negotiables
+1. **Zero Recurring Infrastructure Cost ($0/mo)**: Stay within GitHub Actions free minutes, Gemini Free Tier, edge-tts, and FFmpeg. Never introduce paid servers or subscriptions silently.
+2. **Human Review Before Automated Publishing**: Generated drafts enter \`needs_review\` (or \`draft\` when below the Critic >= 8/10 threshold). Do not auto-publish unapproved drafts unless explicitly armed in \`config/engine_config.json\`.
+3. **Protect Approved Copy**: Never silently overwrite human-approved scripts or hooks. Any revision resets approval status to \`needs_review\`.
+4. **No Secrets in Code**: Read \`GEMINI_API_KEY\` and \`YOUTUBE_TOKEN_JSON\` exclusively from GitHub Actions Secrets / environment variables.
+5. **Respect Kill-Switch & Daily Caps**: Honor \`KILL_SWITCH=true\` and \`dailyPostCap\` in \`config/engine_config.json\` before every run.
+`;
+
   return [
     {
       path: '.github/workflows/engine-pipeline.yml',
@@ -628,6 +639,12 @@ Generated from **ZeroRun Studio**. Runs a $0/month multi-agent trend scouting, q
       language: 'markdown',
       description: 'GitHub Secrets & Kill-Switch setup guide',
       content: readmeMd,
+    },
+    {
+      path: 'CLAUDE.md',
+      language: 'markdown',
+      description: 'Operating manual and safety guardrails for contributors and AI sessions',
+      content: claudeMd,
     },
   ];
 }

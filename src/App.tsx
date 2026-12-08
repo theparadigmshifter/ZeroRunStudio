@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { EngineId, StudioConfig, StudioState, TrendCandidate } from './types.ts';
 import {
+  clearAiUsageLogApi,
   clearAllHistoryApi,
   deleteHistoryApi,
   deleteWinnerApi,
@@ -69,7 +70,7 @@ const NAV_ITEMS: Array<{
   { id: 'trend-jacking', label: '03. Trend-Jacking Bot', group: 'engines', icon: Zap },
   { id: 'seo-directory', label: '04. SEO Directories', group: 'engines', icon: FileSpreadsheet },
   { id: 'social-gates', label: 'Social & CMS Gates', group: 'deploy', icon: Plug },
-  { id: 'ledgers', label: 'Winners & History', group: 'deploy', icon: Flame },
+  { id: 'ledgers', label: 'Ledgers & AI Usage', group: 'deploy', icon: Flame },
   { id: 'google-drive', label: 'Google Drive', group: 'deploy', icon: HardDrive },
   { id: 'github-kit', label: 'GitHub Actions Kit', group: 'deploy', icon: FolderGit2 },
 ];
@@ -110,12 +111,18 @@ const DEFAULT_FALLBACK_STATE: StudioState = {
       tiktok: false,
       beehiivNewsletter: false,
     },
+    aiBudget: {
+      dailyCallLimit: 40,
+      dailyTokenLimit: 250000,
+      monthlyHardUsdCeiling: 0,
+    },
     roadmapItems: [],
   },
   winners: [],
   history: [],
   runs: [],
   socialGates: [],
+  aiUsageLog: [],
 };
 
 interface ErrorBoundaryState {
@@ -257,6 +264,11 @@ export default function App() {
 
   const handleClearHistory = async () => {
     const updated = await clearAllHistoryApi();
+    setState(updated);
+  };
+
+  const handleClearAiUsage = async () => {
+    const updated = await clearAiUsageLogApi();
     setState(updated);
   };
 
@@ -468,10 +480,13 @@ export default function App() {
               runs={state.runs}
               config={state.config}
               socialGates={state.socialGates}
+              history={state.history}
               onSaveConfig={handleSaveConfig}
+              onStateUpdate={(next) => setState(next)}
               onPromoteWinner={handlePromoteWinner}
               onGoToEngine={(eid) => setActiveView(eid)}
               onOpenGates={() => setActiveView('social-gates')}
+              onOpenGuardrails={() => setActiveView('overview')}
             />
           ) : activeView === 'roadmap' ? (
             <RoadmapPanel
@@ -482,6 +497,8 @@ export default function App() {
             <SocialGatesPanel
               gates={state.socialGates ?? []}
               runs={state.runs}
+              config={state.config}
+              history={state.history}
               onStateUpdate={(next) => setState(next)}
             />
           ) : activeView === 'ledgers' ? (
@@ -491,6 +508,8 @@ export default function App() {
               onDeleteWinner={handleDeleteWinner}
               onDeleteHistory={handleDeleteHistory}
               onClearHistory={handleClearHistory}
+              onSaveConfig={handleSaveConfig}
+              onClearAiUsage={handleClearAiUsage}
             />
           ) : activeView === 'google-drive' ? (
             <GoogleDrivePanel
@@ -507,8 +526,10 @@ export default function App() {
               onRunPipeline={handleRunPipeline}
               onPromoteWinner={handlePromoteWinner}
               onSaveConfig={handleSaveConfig}
+              onStateUpdate={(next) => setState(next)}
               onOpenPlaybackSuite={() => setActiveView('playback-suite')}
               onOpenGates={() => setActiveView('social-gates')}
+              onOpenGuardrails={() => setActiveView('overview')}
             />
           )}
           </StudioErrorBoundary>

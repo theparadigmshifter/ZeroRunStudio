@@ -3,6 +3,7 @@ import type {
   GeneratedSearchIdea,
   PipelineRun,
   QualityTier,
+  ReviewStatus,
   SocialGateId,
   StudioConfig,
   StudioState,
@@ -70,6 +71,11 @@ export function readLocalStateMirror(): StudioState | null {
           tiktok: cfg.socialAutoPost?.tiktok ?? false,
           beehiivNewsletter: cfg.socialAutoPost?.beehiivNewsletter ?? false,
         },
+        aiBudget: {
+          dailyCallLimit: cfg.aiBudget?.dailyCallLimit ?? 40,
+          dailyTokenLimit: cfg.aiBudget?.dailyTokenLimit ?? 250000,
+          monthlyHardUsdCeiling: cfg.aiBudget?.monthlyHardUsdCeiling ?? 0,
+        },
         defaultQualityTier: cfg.defaultQualityTier ?? 'standard',
         roadmapItems: Array.isArray(cfg.roadmapItems) ? cfg.roadmapItems : [],
       },
@@ -77,6 +83,7 @@ export function readLocalStateMirror(): StudioState | null {
       history: Array.isArray(parsed.history) ? parsed.history : [],
       runs: Array.isArray(parsed.runs) ? parsed.runs : [],
       socialGates: Array.isArray(parsed.socialGates) ? parsed.socialGates : [],
+      aiUsageLog: Array.isArray(parsed.aiUsageLog) ? parsed.aiUsageLog : [],
     };
   } catch {
     return null;
@@ -145,9 +152,16 @@ export async function generateSearchIdeasApi(params: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
-  const json = (await resp.json()) as { ideas?: GeneratedSearchIdea[]; error?: string };
+  const json = (await resp.json()) as {
+    ideas?: GeneratedSearchIdea[];
+    state?: StudioState;
+    error?: string;
+  };
   if (!resp.ok) {
     throw new Error(json.error ?? `Failed to generate ideas (HTTP ${resp.status})`);
+  }
+  if (json.state) {
+    mirrorStateLocally(json.state);
   }
   return json.ideas ?? [];
 }
@@ -210,33 +224,45 @@ export async function runAutomatedWorkflowStreamApi(
   let buffer = '';
   let finalResult: { run: PipelineRun; state: StudioState } | null = null;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const chunks = buffer.split('\n\n');
-    buffer = chunks.pop() ?? '';
-
-    for (const chunk of chunks) {
-      const line = chunk.trim();
-      if (!line.startsWith('data:')) continue;
-      const rawJson = line.slice(5).trim();
-      if (!rawJson) continue;
-      const ev = JSON.parse(rawJson) as WorkflowProgressEvent;
-      onEvent(ev);
-      if (ev.type === 'error') {
-        throw new Error(ev.error ?? 'Workflow execution failed.');
-      }
-      if (ev.type === 'complete' && ev.run && ev.state) {
-        mirrorStateLocally(ev.state);
-        finalResult = { run: ev.run, state: ev.state };
+  const processChunks = (rawChunks: string[]) => {
+    for (const chunk of rawChunks) {
+      const lines = chunk.split(/\r?\n/);
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith(':') || !line.startsWith('data:')) continue;
+        const rawJson = line.slice(5).trim();
+        if (!rawJson) continue;
+        const ev = JSON.parse(rawJson) as WorkflowProgressEvent;
+        onEvent(ev);
+        if (ev.type === 'error') {
+          throw new Error(ev.error ?? 'Workflow execution failed.');
+        }
+        if (ev.type === 'complete' && ev.run && ev.state) {
+          mirrorStateLocally(ev.state);
+          finalResult = { run: ev.run, state: ev.state };
+        }
       }
     }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        processChunks(buffer.split(/\r?\n\r?\n/));
+      }
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+
+    const chunks = buffer.split(/\r?\n\r?\n/);
+    buffer = chunks.pop() ?? '';
+    processChunks(chunks);
   }
 
   if (!finalResult) {
-    throw new Error('Workflow ended before returning final run output.');
+    throw new Error('Workflow stream interrupted before final output. Please try Draft tier or retry.');
   }
   return finalResult;
 }
@@ -327,4 +353,49 @@ export async function dispatchToSocialGateApi(
     throw new Error(json.error ?? `Publish dispatch failed (HTTP ${resp.status})`);
   }
   return { status: json.status ?? 'Dispatched', externalUrl: json.externalUrl };
+}
+
+export async function updateRunReviewStatusApi(
+  runId: string,
+  status: ReviewStatus,
+  note?: string
+): Promise<StudioState> {
+  const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}/review`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status, note }),
+  });
+  const json = (await resp.json()) as StudioState & { error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Failed to update review status (HTTP ${resp.status})`);
+  }
+  mirrorStateLocally(json);
+  return json;
+}
+
+export async function updateRunContentApi(
+  runId: string,
+  patch: { title?: string; hook?: string; body?: string }
+): Promise<StudioState> {
+  const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}/content`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const json = (await resp.json()) as StudioState & { error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Failed to save human edit (HTTP ${resp.status})`);
+  }
+  mirrorStateLocally(json);
+  return json;
+}
+
+export async function clearAiUsageLogApi(): Promise<StudioState> {
+  const resp = await fetch('/api/usage', { method: 'DELETE' });
+  const json = (await resp.json()) as StudioState & { error?: string };
+  if (!resp.ok) {
+    throw new Error(json.error ?? `Failed to clear AI usage ledger (HTTP ${resp.status})`);
+  }
+  mirrorStateLocally(json);
+  return json;
 }

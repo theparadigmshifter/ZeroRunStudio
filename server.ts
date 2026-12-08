@@ -1,16 +1,26 @@
 import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
-import type { EngineId, QualityTier, SocialGateId, StudioConfig, TrendCandidate } from './src/types.ts';
+import type {
+  EngineId,
+  QualityTier,
+  ReviewStatus,
+  SocialGateId,
+  StudioConfig,
+  TrendCandidate,
+} from './src/types.ts';
 import {
   addWinnerEntry,
   appendHistoryEntry,
+  clearAiUsageLog,
   clearHistoryEntries,
   countRunsToday,
   loadStudioState,
   recordPipelineRun,
   removeHistoryEntry,
   removeWinnerEntry,
+  updateRunContent,
+  updateRunReviewStatus,
   updateStudioConfig,
 } from './server/stateStore.ts';
 import {
@@ -26,6 +36,7 @@ import {
   dispatchRunToGate,
   getPublicSocialGates,
 } from './server/socialGates.ts';
+import { evaluatePreDeliveryReport } from './src/lib/deliveryValidation.ts';
 
 dotenv.config();
 
@@ -105,6 +116,67 @@ async function startServer() {
     res.json(updated);
   });
 
+  // Human Review Lifecycle & Safe Edit Endpoints
+  const VALID_REVIEW_STATUSES = new Set<ReviewStatus>([
+    'draft',
+    'needs_review',
+    'approved',
+    'locked',
+  ]);
+
+  app.patch('/api/runs/:id/review', (req, res) => {
+    try {
+      const { status, note } = (req.body ?? {}) as { status?: ReviewStatus; note?: string };
+      if (!status || !VALID_REVIEW_STATUSES.has(status)) {
+        res.status(400).json({
+          error: 'Valid review status required (draft, needs_review, approved, or locked).',
+        });
+        return;
+      }
+      if (note !== undefined && (typeof note !== 'string' || note.length > 240)) {
+        res.status(400).json({ error: 'Review note must be a string under 240 characters.' });
+        return;
+      }
+      const updated = updateRunReviewStatus(req.params.id, status, note);
+      res.json(updated);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to update review status.';
+      res.status(message.includes('not found') ? 404 : 400).json({ error: message });
+    }
+  });
+
+  app.patch('/api/runs/:id/content', (req, res) => {
+    try {
+      const { title, hook, body } = (req.body ?? {}) as {
+        title?: string;
+        hook?: string;
+        body?: string;
+      };
+      if (title !== undefined && (typeof title !== 'string' || title.length > 200)) {
+        res.status(400).json({ error: 'Title must be a string up to 200 characters.' });
+        return;
+      }
+      if (hook !== undefined && (typeof hook !== 'string' || hook.length > 500)) {
+        res.status(400).json({ error: 'Hook / CTA must be a string up to 500 characters.' });
+        return;
+      }
+      if (body !== undefined && (typeof body !== 'string' || body.length > 20000)) {
+        res.status(400).json({ error: 'Body copy must be a string up to 20,000 characters.' });
+        return;
+      }
+      const updated = updateRunContent(req.params.id, { title, hook, body });
+      res.json(updated);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to save human edit.';
+      res.status(message.includes('not found') ? 404 : 400).json({ error: message });
+    }
+  });
+
+  app.delete('/api/usage', (_req, res) => {
+    const updated = clearAiUsageLog();
+    res.json(updated);
+  });
+
   // Social & Creator CMS Connection Gates
   app.get('/api/social-gates', (_req, res) => {
     res.json({ gates: getPublicSocialGates() });
@@ -138,6 +210,24 @@ async function startServer() {
       const run = state.runs.find((r) => r.id === runId) ?? state.runs[0];
       if (!run) {
         res.status(404).json({ error: 'No generated studio run found to publish.' });
+        return;
+      }
+      const report = evaluatePreDeliveryReport({
+        run,
+        config: state.config,
+        socialGates: state.socialGates,
+        history: state.history,
+        requireConnectedGate: true,
+      });
+      if (!report.canPublish) {
+        const blockingReasons = report.findings
+          .filter((f) => f.severity === 'block')
+          .map((f) => f.title)
+          .join('; ');
+        res.status(400).json({
+          error: `Pre-Delivery Gate blocked publishing: ${blockingReasons}.`,
+          report,
+        });
         return;
       }
       const result = await dispatchRunToGate(id, run);
@@ -190,10 +280,14 @@ async function startServer() {
         targetEngine,
         existingSubreddits: state.config.subreddits,
       });
-      res.json({ ideas });
+      res.json({ ideas, state: loadStudioState() });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to generate search ideas.';
-      res.status(500).json({ error: message });
+      const statusCode =
+        message.includes('Budget Ceiling') || message.includes('Token Ceiling') || message.includes('Duplicate AI')
+          ? 429
+          : 500;
+      res.status(statusCode).json({ error: message });
     }
   });
 
@@ -238,6 +332,7 @@ async function startServer() {
         topicSnippet,
         sourceCommunity,
         qualityTier,
+        operation: 'engine-pipeline',
         config: state.config,
         winners: state.winners,
       });
@@ -247,21 +342,36 @@ async function startServer() {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Pipeline execution failed.';
       const statusCode =
-        message.includes('GEMINI_API_KEY') || message.includes('API_KEY_INVALID') ? 400 : 500;
+        message.includes('GEMINI_API_KEY') || message.includes('API_KEY_INVALID')
+          ? 400
+          : message.includes('Budget Ceiling') || message.includes('Token Ceiling') || message.includes('Duplicate AI')
+            ? 429
+            : 500;
       res.status(statusCode).json({ error: message });
     }
   });
 
   // 1-Click Automated End-to-End Workflow Runner (SSE progress stream)
   app.post('/api/workflow/run', async (req, res) => {
+    req.setTimeout?.(0);
+    res.setTimeout?.(0);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
     const sendEvent = (payload: Record<string, unknown>) => {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
     };
+
+    const keepaliveTimer = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 4000);
 
     try {
       const { engineId = 'satire-commentary', qualityTier = 'standard', bypassDailyCap = true } =
@@ -356,7 +466,7 @@ async function startServer() {
 
       sendEvent({
         type: 'progress',
-        progress: 58,
+        progress: 44,
         step: `Running ${engineId} Multi-Agent Pipeline`,
         detail: `Topic locked (${picked.community}): "${picked.title.slice(0, 72)}"`,
       });
@@ -367,13 +477,21 @@ async function startServer() {
         topicSnippet: picked.snippet,
         sourceCommunity: picked.community,
         qualityTier,
+        operation: 'workflow-run',
         config: state.config,
         winners: state.winners,
+        onStepProgress: (info) =>
+          sendEvent({
+            type: 'progress',
+            progress: info.progress,
+            step: info.step,
+            detail: info.detail,
+          }),
       });
 
       sendEvent({
         type: 'progress',
-        progress: 88,
+        progress: 92,
         step: 'Packaging Output & Updating History Ledger',
         detail: `Critic Score ${run.finalScore}/10 · Syncing captions, storyboards, and social routing...`,
       });
@@ -394,6 +512,8 @@ async function startServer() {
       const message = error instanceof Error ? error.message : 'Automated workflow run failed.';
       sendEvent({ type: 'error', error: message });
       res.end();
+    } finally {
+      clearInterval(keepaliveTimer);
     }
   });
 

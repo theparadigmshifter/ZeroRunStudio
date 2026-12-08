@@ -70,9 +70,14 @@ export const RevenueProjections: React.FC<RevenueProjectionsProps> = ({
     blendedRpmUsd: rawGoals?.blendedRpmUsd ?? 2.4,
   };
   const [editing, setEditing] = useState(false);
+  const [editingAssumptions, setEditingAssumptions] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedFlag, setSavedFlag] = useState(false);
   const [draft, setDraft] = useState<RevenueGoalsConfig>(goals);
+  const [assumptionsDraft, setAssumptionsDraft] = useState({
+    avgViewsPerPost: goals.avgViewsPerPost,
+    blendedRpmUsd: goals.blendedRpmUsd,
+  });
   const [hoveredMonth, setHoveredMonth] = useState<number | null>(null);
 
   const totalLogged =
@@ -137,7 +142,27 @@ export const RevenueProjections: React.FC<RevenueProjectionsProps> = ({
       blendedRpmUsd: preset.blendedRpmUsd,
     };
     setDraft(nextGoals);
+    setAssumptionsDraft({
+      avgViewsPerPost: preset.avgViewsPerPost,
+      blendedRpmUsd: preset.blendedRpmUsd,
+    });
     await onSaveConfig({ revenueGoals: nextGoals });
+  };
+
+  const handleSaveAssumptions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const nextGoals: RevenueGoalsConfig = {
+        ...goals,
+        avgViewsPerPost: Math.max(100, Math.round(assumptionsDraft.avgViewsPerPost)),
+        blendedRpmUsd: Math.max(0.1, Number(assumptionsDraft.blendedRpmUsd.toFixed(2))),
+      };
+      await onSaveConfig({ revenueGoals: nextGoals });
+      setEditingAssumptions(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSaveEarnings = async (e: React.FormEvent) => {
@@ -194,15 +219,15 @@ export const RevenueProjections: React.FC<RevenueProjectionsProps> = ({
         <div className="space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-medium text-slate-400">
-                Monthly Revenue Target · $0.00 Infra Cost
+              <p className="text-xs font-medium text-emerald-400">
+                Realized Logged Revenue · Actual Payouts
               </p>
               <div className="mt-1 flex items-baseline gap-2.5">
                 <span className="font-mono text-3xl font-bold text-slate-100 tabular-nums">
                   {formatCurrency(totalLogged)}
                 </span>
                 <span className="font-mono text-xs text-slate-400 tabular-nums">
-                  / {formatCurrency(goals.monthlyGoalUsd)} goal
+                  / {formatCurrency(goals.monthlyGoalUsd)} target
                 </span>
               </div>
             </div>
@@ -406,37 +431,106 @@ export const RevenueProjections: React.FC<RevenueProjectionsProps> = ({
 
       {/* Right 7 cols: Interactive 12-Month Compounding Projection */}
       <div className="flex flex-col justify-between rounded-lg border border-slate-800 bg-[#111827] p-5 xl:col-span-7">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <TrendingUp className="h-4 w-4 text-emerald-400" />
               <h2 className="text-base font-semibold text-slate-100">
-                12-Month Compounding Projection
+                12-Month Modeled Projection
               </h2>
+              <span className="font-mono text-[11px] text-amber-400">
+                · Hypothesis (Not Actual Revenue)
+              </span>
             </div>
-            <p className="mt-0.5 font-mono text-xs text-slate-400 tabular-nums">
-              {config.dailyPostCap * 30} posts/mo · {goals.avgViewsPerPost.toLocaleString()} avg
-              views · ${goals.blendedRpmUsd.toFixed(2)} blended RPM
+            <p className="mt-1 font-mono text-[11px] text-slate-400 tabular-nums">
+              Formula: ({config.dailyPostCap * 30} posts/mo × {goals.avgViewsPerPost.toLocaleString()}{' '}
+              views × Evergreen Factor ÷ 1,000) × ${goals.blendedRpmUsd.toFixed(2)} RPM
             </p>
           </div>
 
-          <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0A0E17] p-1 shrink-0">
-            {(['conservative', 'base', 'breakout'] as const).map((key) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => void handleScenarioChange(key)}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  goals.projectionScenario === key
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-400 hover:text-slate-100'
-                }`}
-              >
-                {SCENARIO_PRESETS[key].label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0A0E17] p-1">
+              {(['conservative', 'base', 'breakout'] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => void handleScenarioChange(key)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    goals.projectionScenario === key
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {SCENARIO_PRESETS[key].label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAssumptionsDraft({
+                  avgViewsPerPost: goals.avgViewsPerPost,
+                  blendedRpmUsd: goals.blendedRpmUsd,
+                });
+                setEditingAssumptions((v) => !v);
+              }}
+              className="rounded-md border border-slate-700 bg-[#0A0E17] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-emerald-500/60 hover:text-emerald-300 whitespace-nowrap"
+            >
+              {editingAssumptions ? 'Close Inputs' : 'Edit Assumptions'}
+            </button>
           </div>
         </div>
+
+        {editingAssumptions && (
+          <form
+            onSubmit={handleSaveAssumptions}
+            className="mt-3 grid grid-cols-1 gap-3 rounded-md border border-slate-800 bg-[#0A0E17] p-3 sm:grid-cols-3 sm:items-end"
+          >
+            <div>
+              <label className="block text-[11px] text-slate-400">
+                Assumed Avg Views / Post
+              </label>
+              <input
+                type="number"
+                min={100}
+                step={250}
+                value={assumptionsDraft.avgViewsPerPost}
+                onChange={(e) =>
+                  setAssumptionsDraft((prev) => ({
+                    ...prev,
+                    avgViewsPerPost: Math.max(100, Number(e.target.value)),
+                  }))
+                }
+                className="mt-1 w-full rounded border border-slate-700 bg-[#111827] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400">
+                Assumed Blended RPM ($)
+              </label>
+              <input
+                type="number"
+                min={0.1}
+                step={0.1}
+                value={assumptionsDraft.blendedRpmUsd}
+                onChange={(e) =>
+                  setAssumptionsDraft((prev) => ({
+                    ...prev,
+                    blendedRpmUsd: Math.max(0.1, Number(e.target.value)),
+                  }))
+                }
+                className="mt-1 w-full rounded border border-slate-700 bg-[#111827] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 whitespace-nowrap"
+            >
+              {saving ? 'Updating...' : 'Apply Assumptions'}
+            </button>
+          </form>
+        )}
 
         {/* SVG Area + Line Chart */}
         <div className="mt-4">
@@ -558,27 +652,71 @@ export const RevenueProjections: React.FC<RevenueProjectionsProps> = ({
           </svg>
         </div>
 
-        {/* Summary Metrics & Interactive Sliders */}
-        <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-800 pt-4 sm:grid-cols-3">
-          <div>
-            <p className="text-[11px] text-slate-400">Month 12 Run-Rate</p>
-            <p className="mt-0.5 font-mono text-lg font-semibold text-emerald-400 tabular-nums">
-              {formatCurrency(projection.month12RunRate)}/mo
-            </p>
+        {/* Summary Metrics & Scenario Assumption Table */}
+        <div className="mt-4 space-y-4 border-t border-slate-800 pt-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <p className="text-[11px] text-slate-400">Modeled M12 Run-Rate</p>
+              <p className="mt-0.5 font-mono text-lg font-semibold text-emerald-400 tabular-nums">
+                {formatCurrency(projection.month12RunRate)}/mo
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-400">Modeled 12-Mo Total</p>
+              <p className="mt-0.5 font-mono text-lg font-semibold text-slate-100 tabular-nums">
+                {formatCurrency(projection.cumulative12m)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-400">Modeled Target Hit</p>
+              <p className="mt-0.5 font-mono text-lg font-semibold text-slate-100 tabular-nums">
+                {projection.goalHitMonth
+                  ? `Month ${projection.goalHitMonth}`
+                  : 'Scale Cadence'}
+              </p>
+            </div>
           </div>
-          <div>
-            <p className="text-[11px] text-slate-400">12-Month Cumulative</p>
-            <p className="mt-0.5 font-mono text-lg font-semibold text-slate-100 tabular-nums">
-              {formatCurrency(projection.cumulative12m)}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] text-slate-400">Target Milestone</p>
-            <p className="mt-0.5 font-mono text-lg font-semibold text-slate-100 tabular-nums">
-              {projection.goalHitMonth
-                ? `Month ${projection.goalHitMonth}`
-                : 'Scale Cadence'}
-            </p>
+
+          <div className="overflow-x-auto rounded-md border border-slate-800 bg-[#0A0E17]">
+            <table className="w-full border-collapse text-left font-mono text-[11px] tabular-nums">
+              <thead>
+                <tr className="border-b border-slate-800 text-slate-500">
+                  <th className="px-3 py-1.5 font-medium">Scenario Case</th>
+                  <th className="px-3 py-1.5 font-medium text-right">Avg Views</th>
+                  <th className="px-3 py-1.5 font-medium text-right">RPM</th>
+                  <th className="px-3 py-1.5 font-medium text-right">Catalog Lift</th>
+                  <th className="px-3 py-1.5 font-medium text-right">M12 Est.</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {(['conservative', 'base', 'breakout'] as const).map((key) => {
+                  const p = SCENARIO_PRESETS[key];
+                  const monthlyPosts = Math.max(1, config.dailyPostCap || 3) * 30;
+                  const m12Est = Math.round(
+                    ((monthlyPosts * p.avgViewsPerPost * (1 + 11 * p.compoundingRate)) / 1000) *
+                      p.blendedRpmUsd
+                  );
+                  const active = goals.projectionScenario === key;
+                  return (
+                    <tr
+                      key={key}
+                      className={active ? 'bg-emerald-950/20 text-slate-100' : 'text-slate-400'}
+                    >
+                      <td className="px-3 py-1.5 font-sans font-medium">
+                        {p.label}
+                        {active ? <span className="ml-1.5 text-emerald-400">· active</span> : null}
+                      </td>
+                      <td className="px-3 py-1.5 text-right">{p.avgViewsPerPost.toLocaleString()}</td>
+                      <td className="px-3 py-1.5 text-right">${p.blendedRpmUsd.toFixed(2)}</td>
+                      <td className="px-3 py-1.5 text-right">+{Math.round(p.compoundingRate * 100)}%/mo</td>
+                      <td className="px-3 py-1.5 text-right font-semibold text-slate-200">
+                        {formatCurrency(m12Est)}/mo
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
       </div>

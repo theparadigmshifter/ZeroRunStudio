@@ -126,6 +126,13 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
   const [savedNotice, setSavedNotice] = useState(false);
 
   const { runsToday, passRate, avgLatency } = computeTelemetry(state.runs);
+  const todayPrefix = new Date().toISOString().slice(0, 10);
+  const todayAiEntries = (state.aiUsageLog ?? []).filter((e) =>
+    e.timestamp.startsWith(todayPrefix)
+  );
+  const aiCallsToday = todayAiEntries.length;
+  const aiTokensToday = todayAiEntries.reduce((sum, e) => sum + (e.totalTokens || 0), 0);
+  const dailyCallCap = state.config.aiBudget?.dailyCallLimit ?? 40;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -289,21 +296,27 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
           </p>
         </div>
 
-        <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
-          <p className="text-xs text-slate-400">Avg Pipeline Latency</p>
+        <button
+          type="button"
+          onClick={() => onSelectView('ledgers')}
+          className="rounded-lg border border-slate-800 bg-[#111827] p-4 text-left transition-colors hover:border-emerald-500/50"
+        >
+          <p className="text-xs text-slate-400">AI Budget Ledger (Today)</p>
           <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-100 tabular-nums">
-            {avgLatency !== null ? `${avgLatency.toLocaleString()} ms` : '—'}
+            {aiCallsToday} / {dailyCallCap}
           </p>
-          <p className="mt-1 text-xs text-slate-500">Measured server-side Gemini loop</p>
-        </div>
+          <p className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums">
+            {aiTokensToday.toLocaleString()} tokens · $0.00 Free Tier
+          </p>
+        </button>
 
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-4">
           <p className="text-xs text-slate-400">Self-Tuning Memory</p>
           <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-100 tabular-nums">
             {state.winners.length} hooks
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {state.history.length} topic hashes logged
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+            {state.history.length} hashes · {avgLatency !== null ? `${avgLatency.toLocaleString()} ms avg` : 'no runs yet'}
           </p>
         </div>
       </div>

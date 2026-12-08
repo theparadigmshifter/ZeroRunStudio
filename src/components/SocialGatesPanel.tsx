@@ -10,27 +10,41 @@ import {
   Send,
   Unplug,
 } from 'lucide-react';
-import type { PipelineRun, SocialGateId, SocialGateStatus, StudioState } from '../types.ts';
+import type {
+  HistoryEntry,
+  PipelineRun,
+  SocialGateId,
+  SocialGateStatus,
+  StudioConfig,
+  StudioState,
+} from '../types.ts';
 import {
   connectSocialGateApi,
   disconnectSocialGateApi,
   dispatchToSocialGateApi,
+  updateRunReviewStatusApi,
 } from '../lib/api.ts';
+import { evaluatePreDeliveryReport, getEffectiveReviewStatus } from '../lib/deliveryValidation.ts';
 
 interface SocialGatesPanelProps {
   gates: SocialGateStatus[];
   runs: PipelineRun[];
+  config: StudioConfig;
+  history: HistoryEntry[];
   onStateUpdate: (nextState: StudioState) => void;
 }
 
 export const SocialGatesPanel: React.FC<SocialGatesPanelProps> = ({
   gates,
   runs,
+  config,
+  history,
   onStateUpdate,
 }) => {
   const [expandedGateId, setExpandedGateId] = useState<SocialGateId | null>(null);
   const [formValues, setFormValues] = useState<Record<string, Record<string, string>>>({});
   const [busyGateId, setBusyGateId] = useState<SocialGateId | null>(null);
+  const [approvingRun, setApprovingRun] = useState(false);
   const [gateFeedback, setGateFeedback] = useState<
     Record<string, { ok: boolean; message: string; url?: string }>
   >({});
@@ -39,6 +53,18 @@ export const SocialGatesPanel: React.FC<SocialGatesPanelProps> = ({
   const connectedGates = gates.filter((g) => g.connected);
   const directGates = gates.filter((g) => g.category === 'direct_api');
   const cmsGates = gates.filter((g) => g.category === 'creator_cms');
+
+  const selectedRun = runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
+  const selectedRunReport = selectedRun
+    ? evaluatePreDeliveryReport({
+        run: selectedRun,
+        config,
+        socialGates: gates,
+        history,
+        requireConnectedGate: true,
+      })
+    : null;
+  const selectedReviewStatus = selectedRun ? getEffectiveReviewStatus(selectedRun) : null;
 
   const updateField = (gateId: SocialGateId, key: string, value: string) => {
     setFormValues((prev) => ({
@@ -174,16 +200,21 @@ export const SocialGatesPanel: React.FC<SocialGatesPanelProps> = ({
             {gate.connected && runs.length > 0 && (
               <button
                 type="button"
-                disabled={isBusy}
+                disabled={isBusy || Boolean(selectedRunReport && !selectedRunReport.canPublish)}
                 onClick={() => void handleDispatch(gate.id)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 whitespace-nowrap"
+                title={
+                  selectedRunReport && !selectedRunReport.canPublish
+                    ? 'Approve the selected run above to clear the Pre-Delivery Gate'
+                    : 'Send approved run payload to this connected gate'
+                }
+                className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-45 whitespace-nowrap"
               >
                 {isBusy ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Send className="h-3.5 w-3.5" />
                 )}
-                <span>Push Run Draft</span>
+                <span>Push Approved Run</span>
               </button>
             )}
 
@@ -333,23 +364,66 @@ export const SocialGatesPanel: React.FC<SocialGatesPanelProps> = ({
         </div>
       )}
 
-      {runs.length > 0 && connectedGates.length > 0 && (
-        <div className="flex flex-col gap-2 rounded-lg border border-slate-800 bg-[#111827] p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="text-xs text-slate-300">
-            <span className="font-semibold text-slate-100">Manual Push Target:</span> Choose which
-            generated studio run to send when clicking "Push Run Draft" on any connected gate.
+      {runs.length > 0 && connectedGates.length > 0 && selectedRun && selectedRunReport && (
+        <div className="space-y-2.5 rounded-lg border border-slate-800 bg-[#111827] p-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="text-xs text-slate-300">
+              <span className="font-semibold text-slate-100">Manual Push Target:</span> Server
+              enforces Pre-Delivery Gate before dispatching to any connected channel.
+            </div>
+            <select
+              value={selectedRun.id}
+              onChange={(e) => setSelectedRunId(e.target.value)}
+              className="rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none max-w-sm"
+            >
+              {runs.slice(0, 15).map((r) => (
+                <option key={r.id} value={r.id}>
+                  [{getEffectiveReviewStatus(r)}] {r.topicTitle.slice(0, 48)} ({r.engineId})
+                </option>
+              ))}
+            </select>
           </div>
-          <select
-            value={selectedRunId || runs[0]?.id}
-            onChange={(e) => setSelectedRunId(e.target.value)}
-            className="rounded-md border border-slate-700 bg-[#0A0E17] px-3 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none max-w-sm"
-          >
-            {runs.slice(0, 15).map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.topicTitle.slice(0, 58)} ({r.engineId})
-              </option>
-            ))}
-          </select>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5 text-xs">
+            <span className="font-mono text-[11px] tabular-nums">
+              Pre-Delivery Gate:{' '}
+              {selectedRunReport.canPublish ? (
+                <span className="text-emerald-400 font-semibold">
+                  Ready to Publish ({selectedReviewStatus})
+                </span>
+              ) : (
+                <span className="text-red-400 font-semibold">
+                  Blocked ({selectedRunReport.blockCount} blocking check
+                  {selectedRunReport.blockCount === 1 ? '' : 's'})
+                </span>
+              )}
+            </span>
+
+            {!selectedRunReport.canPublish &&
+              (selectedReviewStatus === 'draft' || selectedReviewStatus === 'needs_review') && (
+                <button
+                  type="button"
+                  disabled={approvingRun}
+                  onClick={async () => {
+                    setApprovingRun(true);
+                    try {
+                      const updated = await updateRunReviewStatusApi(
+                        selectedRun.id,
+                        'approved',
+                        'Approved from Social & CMS Gates dispatch check'
+                      );
+                      onStateUpdate(updated);
+                    } finally {
+                      setApprovingRun(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>{approvingRun ? 'Approving...' : 'Approve Selected Run'}</span>
+                </button>
+              )}
+          </div>
         </div>
       )}
 

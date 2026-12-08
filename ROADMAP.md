@@ -27,4 +27,9 @@
 - **How to Create Awesome AI Videos Guide**: Built-in production guide and reusable templates for high-impact video quality: locking subject/lighting continuity across multi-shot clips, pacing 2-second pattern interrupts, layering riser/whoosh SFX, and pairing high-contrast color grades with kinetic captions.
 - **Autonomous Sales Agent & Monetization Exit Plan**: Triggered once the engines demonstrate audited 90-day revenue generation—packages live MRR/CPM metrics, traffic analytics, and automation SOPs into a buyer-ready dossier, runs targeted SaaS/asset outreach, and prepares Acquire.com / Flippa / private acquisition handoffs.
 
+## Phase 6 — Automated Investment Engine: Trend-Fed Capital Compounding (Planned)
+- **Content-to-Investment Signal Pipeline**: Consumes curated hardware, AI, gaming release, and consumer velocity spikes surfaced by Live Trend Scout and the Content Agents—scoring sentiment, hype-vs-reality gaps, and recurring sector catalysts into structured investment briefs.
+- **Revenue-Sliced Portfolio Modeling**: Models disciplined investment plans funded strictly by a configurable percentage of realized net studio revenue (e.g. `10%–25%` after Owner Reserve and Ad Reinvestment), balancing broad index/treasury ETFs with bounded trend-driven sleeves.
+- **Paper Validation & Guarded Execution**: Runs simulated paper-trading backtests and risk/drawdown gates before routing any order via brokerage APIs (e.g. Alpaca), with human approval thresholds and instant Global Kill-Switch freeze controls.
+
 

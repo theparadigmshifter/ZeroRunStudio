@@ -75,7 +75,8 @@ export interface RoadmapItem {
     | 'Phase 2 · Revenue Retrieval'
     | 'Phase 3 · Funds Management'
     | 'Phase 4 · Colab & Writers Room'
-    | 'Phase 5 · Cinema Craft & Exit Plan';
+    | 'Phase 5 · Cinema Craft & Exit Plan'
+    | 'Phase 6 · Automated Investment Engine';
   title: string;
   detail: string;
   railOrStack: string;
@@ -84,6 +85,58 @@ export interface RoadmapItem {
 }
 
 export type QualityTier = 'draft' | 'standard' | 'cinema';
+
+export type ReviewStatus = 'draft' | 'needs_review' | 'approved' | 'locked';
+
+export interface ReviewLogEntry {
+  timestamp: string;
+  action: 'generated' | 'edited' | 'status_changed';
+  fromStatus?: ReviewStatus;
+  toStatus: ReviewStatus;
+  note: string;
+}
+
+export interface AiBudgetConfig {
+  dailyCallLimit: number;
+  dailyTokenLimit: number;
+  monthlyHardUsdCeiling: number;
+}
+
+export interface AiUsageEntry {
+  id: string;
+  timestamp: string;
+  operation: 'engine-pipeline' | 'workflow-run' | 'search-ideas';
+  engineId?: EngineId;
+  model: string;
+  qualityTier: QualityTier;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  latencyMs: number;
+  actualCostUsd: number;
+  estimatedPaidEquivalentUsd: number;
+  status: 'ok' | 'error';
+  errorMessage?: string;
+}
+
+export type ValidationSeverity = 'block' | 'review' | 'pass';
+
+export interface ValidationFinding {
+  id: string;
+  severity: ValidationSeverity;
+  title: string;
+  detail: string;
+  targetAction?: 'approve_run' | 'open_gates' | 'open_guardrails' | 'review_script';
+  actionLabel?: string;
+}
+
+export interface PreDeliveryReport {
+  canPublish: boolean;
+  blockCount: number;
+  reviewCount: number;
+  passCount: number;
+  findings: ValidationFinding[];
+}
 
 export interface StudioConfig {
   killSwitchActive: boolean;
@@ -96,6 +149,7 @@ export interface StudioConfig {
   voiceRate: string;
   revenueGoals: RevenueGoalsConfig;
   socialAutoPost: SocialAutoPostConfig;
+  aiBudget?: AiBudgetConfig;
   defaultQualityTier?: QualityTier;
   roadmapItems: RoadmapItem[];
 }
@@ -245,6 +299,11 @@ export interface PipelineRun {
   totalLatencyMs: number;
   qualityTier?: QualityTier;
   estimatedCostUsd?: number;
+  reviewStatus?: ReviewStatus;
+  revision?: number;
+  editedByHuman?: boolean;
+  syntheticVoiceLabel?: string;
+  reviewLog?: ReviewLogEntry[];
   agentSteps: AgentStepTrace[];
   artifact: EngineArtifact;
   createdAt: string;
@@ -274,4 +333,5 @@ export interface StudioState {
   history: HistoryEntry[];
   runs: PipelineRun[];
   socialGates?: SocialGateStatus[];
+  aiUsageLog?: AiUsageEntry[];
 }

@@ -23,6 +23,7 @@ import {
   Engine4Preview,
 } from './EnginePreviews.tsx';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
+import { RunReviewGateCard } from './RunReviewGateCard.tsx';
 
 interface EngineWorkspaceProps {
   engineId: EngineId;
@@ -43,8 +44,10 @@ interface EngineWorkspaceProps {
     notes: string;
   }) => Promise<void>;
   onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
+  onStateUpdate: (next: StudioState) => void;
   onOpenPlaybackSuite: () => void;
   onOpenGates?: () => void;
+  onOpenGuardrails?: () => void;
 }
 
 const ENGINE_META: Record<
@@ -114,8 +117,10 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   onRunPipeline,
   onPromoteWinner,
   onSaveConfig,
+  onStateUpdate,
   onOpenPlaybackSuite,
   onOpenGates,
+  onOpenGuardrails,
 }) => {
   const meta = ENGINE_META[engineId];
   const engineRuns = state.runs.filter((r) => r.engineId === engineId);
@@ -399,6 +404,16 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
               onOpenGates={onOpenGates}
             />
           </div>
+
+          <RunReviewGateCard
+            run={activeRun}
+            config={state.config}
+            socialGates={state.socialGates}
+            history={state.history}
+            onStateUpdate={onStateUpdate}
+            onOpenGates={onOpenGates}
+            onOpenGuardrails={onOpenGuardrails}
+          />
 
           {/* Engine-Specific Preview */}
           {activeRun.artifact.kind === 'satire-commentary' && (
