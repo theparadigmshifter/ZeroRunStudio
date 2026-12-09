@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "85f0e8a2085e",
+    "title": "Theta \u2013 A foundation model trained on neural network weights directly",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-09T19:14:12.199616+00:00"
+  },
+  {
+    "topicHash": "218d262b714c",
+    "title": "Kodak Revives Microfilm for Long-Term Records Preservation",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-09T19:13:52.354918+00:00"
+  },
+  {
+    "topicHash": "69004ab77a85",
+    "title": "Anneal \u2013 Formal verification for Rust programs in Lean 4",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-09T19:13:33.520808+00:00"
+  },
+  {
     "topicHash": "0b147a04adc5",
     "title": "Vega",
     "engineId": "satire-commentary",
