@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "0b147a04adc5",
+    "title": "Vega",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-09T01:08:50.895007+00:00"
+  },
+  {
+    "topicHash": "7769b45cefd0",
+    "title": "After the Lead Detonation in Iowa",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-09T01:08:27.412797+00:00"
+  },
+  {
+    "topicHash": "b70e739d58ba",
+    "title": "State of AI, 2026",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-09T01:08:06.577835+00:00"
+  },
+  {
     "topicHash": "8402a290958b",
     "title": "On Donald Knuth\u2019s lecture \u201cClaude and The Art of Computer Programming\u201d",
     "engineId": "satire-commentary",
