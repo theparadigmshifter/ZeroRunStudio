@@ -101,9 +101,17 @@ const DEFAULT_REVENUE_GOALS = {
     trendJacking: 0,
     seoDirectory: 0,
   },
+  customEngineEarnings: {} as Record<string, number>,
   projectionScenario: 'base' as const,
   avgViewsPerPost: 4500,
   blendedRpmUsd: 2.4,
+  streamAssumptions: {
+    musicMonthlyStreams: 18000,
+    musicBandcampUnits: 14,
+    musicSyncDealsPerYear: 2,
+    pluginMonthlyUnits: 18,
+    pluginPriceUsd: 39,
+  },
 };
 
 const DEFAULT_SOCIAL_AUTO_POST = {
@@ -506,6 +514,78 @@ const DEFAULT_ROADMAP_ITEMS = [
     railOrStack: 'Cross-Trained Agent Personas · Shared Handoff Protocol · Token-Lean Multi-Hat Routing',
     status: 'do_now' as const,
   },
+  {
+    id: 'rm-32',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    clientId: 'zerorun-core',
+    title: 'Client-Scoped Roadmaps & Main ZeroRun Client Filter View',
+    detail: 'Separate client-specific roadmap milestones into dedicated Client Roadmap tabs inside each client workspace while keeping every item visible and filterable by client on the main ZeroRun App Roadmap.',
+    railOrStack: 'Client Roadmap Tabs · Main Roadmap Client Filter · Firestore clientId Sync',
+    status: 'done' as const,
+  },
+  {
+    id: 'rm-sonic-studioone',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    clientId: 'sonic-architects',
+    title: 'Vibe Selectha × PreSonus Studio One VST3/AU Integration Plan',
+    detail: 'Compile the JUCE 8 VST3/AU scaffold from Sonic Architects, validate insert-chain audio routing & host APVTS automation inside PreSonus Studio One, verify .mid arrangement marker drag-and-drop, and test .vibe session checkpoint handoff.',
+    railOrStack: 'JUCE 8 CMake VST3/AU · PreSonus Studio One Host Matrix · APVTS & .vibe Manifest',
+    status: 'do_now' as const,
+  },
+  {
+    id: 'rm-sonic-beta',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    clientId: 'sonic-architects',
+    title: 'Sonic Architects · 30-Producer DnB Beta Cohort & "Stop Adding Stuff" Launch',
+    detail: 'Recruit 30 Drum & Bass producers across Studio One, Ableton, and FL Studio to validate Vibe Selectha Live clutter detection, fair loudness-matched A/B, and OBS Clean Capture clips.',
+    railOrStack: 'Sonic Architects Marketing Engine · OBS Clean Capture · Beta Intake',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-dnb-chain',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    clientId: 'paradigm-shifter-dnb',
+    title: 'Paradigm Shifter DnB · Full Release Chain (Spotify Editorial, TikTok Hooks, Bandcamp VIP & Sync)',
+    detail: 'Run every upcoming 174 BPM release through the 4-pillar readiness checklist, 28-day Spotify for Artists pitch window, 3 short-form hook clips, Bandcamp VIP stems, and one-stop sync outreach CRM.',
+    railOrStack: 'Distribution Chain · Gemini Release Pack · Playlist & Sync Outreach CRM',
+    status: 'in_progress' as const,
+  },
+  {
+    id: 'rm-33',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    clientId: 'zerorun-core',
+    title: 'Code & MD Hygiene, App Responsiveness, Lean Token Usage & Studio Ops Triggers',
+    detail: 'Audit and prune redundant or unnecessarily loaded Markdown/prototype assets, lazy-load heavy panels for snappy responsiveness, trim AI prompt token payloads, and add quick-action triggers (Health Check / Optimize / Bug Report) to run diagnostics and capture structured issue bundles.',
+    railOrStack: 'React.lazy Code Splitting · Prompt Token Trimmer · MD Asset Audit · Studio Ops Bar',
+    status: 'done' as const,
+  },
+  {
+    id: 'rm-34',
+    phase: 'Phase 2 · Revenue Retrieval' as const,
+    clientId: 'zerorun-core',
+    title: 'Update 12-Month Modeled Projections for New Live Dev Features',
+    detail: 'Upgrade the 12-Month Modeled Projection engine and Earnings Tracker to incorporate all live studio revenue streams—05. MUSIC gear affiliates, 06. Paradigm Shifter DnB (Spotify streams, Bandcamp VIPs, sync placements), 07. Sonic Architects (Vibe Selectha VST3/AU plugin licenses), and custom client engines.',
+    railOrStack: 'Multi-Stream RevenueProjections · Live Release & Engine Sync · Scenario Matrix',
+    status: 'done' as const,
+  },
+  {
+    id: 'rm-35',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    clientId: 'zerorun-core',
+    title: 'Video Watch-Folder Ideation & Integration Planner (Dev & Production)',
+    detail: 'Point ZeroRun Studio at a local or Drive folder of user-downloaded videos as a live watch folder; automatically detect new clips, analyze them with multimodal Gemini video understanding, extract both product/dev ideas and content-production concepts, and present a prioritized integration plan ready to promote into client roadmaps or engines.',
+    railOrStack: 'Watch Folder Scanner · Gemini Multimodal Video Analysis · Dev & Production Plan Generator',
+    status: 'planned' as const,
+  },
+  {
+    id: 'rm-36',
+    phase: 'Phase 4 · Colab & Writers Room' as const,
+    clientId: 'paradigm-shifter-dnb',
+    title: '"Make Music While I Make Money" · DAW Command Center & Studio One Archive Track Builder',
+    detail: 'Turn PreSonus Studio One into the studio command center: index archived Studio One projects & stems from local/Drive archives to assemble owned tracks for Paradigm Shifter DnB and ZeroRun content beds while monitoring live content & revenue workflows alongside Vibe Selectha.',
+    railOrStack: 'Studio One Archive Indexer · Owned Catalog Stem Builder · DAW Companion Bridge',
+    status: 'planned' as const,
+  },
 ];
 
 const DEFAULT_ROADMAP_ESTIMATES: Record<
@@ -549,6 +629,14 @@ const DEFAULT_ROADMAP_ESTIMATES: Record<
   'rm-29': { estimatedDuration: '1–2 days', estimatedTokens: 88000 },
   'rm-30': { estimatedDuration: '6–10 hrs', estimatedTokens: 64000 },
   'rm-31': { estimatedDuration: '4–6 hrs', estimatedTokens: 52000 },
+  'rm-32': { estimatedDuration: 'Shipped', estimatedTokens: 0, progressPercent: 100 },
+  'rm-sonic-studioone': { estimatedDuration: '1–2 days', estimatedTokens: 60000, progressPercent: 35 },
+  'rm-sonic-beta': { estimatedDuration: '1–2 days', estimatedTokens: 55000 },
+  'rm-dnb-chain': { estimatedDuration: '4–6 hrs', estimatedTokens: 42000, progressPercent: 55 },
+  'rm-33': { estimatedDuration: 'Shipped', estimatedTokens: 0, progressPercent: 100 },
+  'rm-34': { estimatedDuration: 'Shipped', estimatedTokens: 0, progressPercent: 100 },
+  'rm-35': { estimatedDuration: '1–2 days', estimatedTokens: 85000 },
+  'rm-36': { estimatedDuration: '2–3 days', estimatedTokens: 95000 },
 };
 
 const ENRICHED_DEFAULT_ROADMAP_ITEMS = DEFAULT_ROADMAP_ITEMS.map((item) => {
@@ -643,7 +731,17 @@ function clampAiBudget(input?: Partial<AiBudgetConfig>, fallback: AiBudgetConfig
     typeof input?.paidFallbackOnFreeFail === 'boolean'
       ? input.paidFallbackOnFreeFail
       : Boolean(fallback.paidFallbackOnFreeFail);
-  return { dailyCallLimit, dailyTokenLimit, monthlyHardUsdCeiling, paidFallbackOnFreeFail };
+  const leanTokenMode =
+    typeof input?.leanTokenMode === 'boolean'
+      ? input.leanTokenMode
+      : Boolean(fallback.leanTokenMode);
+  return {
+    dailyCallLimit,
+    dailyTokenLimit,
+    monthlyHardUsdCeiling,
+    paidFallbackOnFreeFail,
+    leanTokenMode,
+  };
 }
 
 function normalizePipelineRun(run: PipelineRun, voiceName: string): PipelineRun {
@@ -733,6 +831,13 @@ export function loadStudioState(): StudioState {
           ...DEFAULT_REVENUE_GOALS.earningsByEngine,
           ...(parsed.config?.revenueGoals?.earningsByEngine ?? {}),
         },
+        customEngineEarnings: {
+          ...(parsed.config?.revenueGoals?.customEngineEarnings ?? {}),
+        },
+        streamAssumptions: {
+          ...DEFAULT_REVENUE_GOALS.streamAssumptions,
+          ...(parsed.config?.revenueGoals?.streamAssumptions ?? {}),
+        },
       },
       socialAutoPost: mergedSocialAutoPost,
       aiBudget: (() => {
@@ -792,6 +897,12 @@ export function loadStudioState(): StudioState {
             next.estimatedTokens =
               est?.estimatedTokens ?? (next.status === 'done' ? 0 : 35000);
           }
+          if ((next.id === 'rm-33' || next.id === 'rm-34') && next.status === 'planned') {
+            next.status = 'done';
+            next.progressPercent = 100;
+            next.estimatedDuration = 'Shipped';
+            next.estimatedTokens = 0;
+          }
           return next;
         });
         const existingIds = new Set(hydrated.map((item) => item.id));
@@ -812,6 +923,11 @@ export function loadStudioState(): StudioState {
         parsed.config?.engineOverrides && typeof parsed.config.engineOverrides === 'object'
           ? parsed.config.engineOverrides
           : {},
+      engineOrder: Array.isArray(parsed.config?.engineOrder)
+        ? parsed.config.engineOrder
+            .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+            .slice(0, 30)
+        : [],
       rejectedLessons: Array.isArray(parsed.config?.rejectedLessons)
         ? parsed.config.rejectedLessons.slice(0, 40)
         : [],
@@ -894,6 +1010,15 @@ export function updateStudioConfig(nextConfig: Partial<StudioConfig>): StudioSta
           ...current.config.revenueGoals.earningsByEngine,
           ...(nextConfig.revenueGoals?.earningsByEngine ?? {}),
         },
+        customEngineEarnings: {
+          ...(current.config.revenueGoals.customEngineEarnings ?? {}),
+          ...(nextConfig.revenueGoals?.customEngineEarnings ?? {}),
+        },
+        streamAssumptions: {
+          ...DEFAULT_REVENUE_GOALS.streamAssumptions,
+          ...(current.config.revenueGoals.streamAssumptions ?? {}),
+          ...(nextConfig.revenueGoals?.streamAssumptions ?? {}),
+        },
       },
       socialAutoPost: nextSocial,
       aiBudget: clampAiBudget(nextConfig.aiBudget, current.config.aiBudget ?? DEFAULT_AI_BUDGET),
@@ -902,6 +1027,13 @@ export function updateStudioConfig(nextConfig: Partial<StudioConfig>): StudioSta
         : {}),
       ...(nextConfig.customEngines !== undefined
         ? { customEngines: nextConfig.customEngines }
+        : {}),
+      ...(nextConfig.engineOrder !== undefined
+        ? {
+            engineOrder: nextConfig.engineOrder
+              .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+              .slice(0, 30),
+          }
         : {}),
       ...(nextConfig.rejectedLessons !== undefined
         ? { rejectedLessons: nextConfig.rejectedLessons.slice(0, 40) }

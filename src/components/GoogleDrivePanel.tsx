@@ -49,6 +49,7 @@ interface GoogleDrivePanelProps {
     detail: string;
     railOrStack: string;
     status: RoadmapItem['status'];
+    clientId?: string;
   }) => Promise<void>;
 }
 

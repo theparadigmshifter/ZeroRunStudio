@@ -9,7 +9,12 @@ import type {
   QualityTier,
   ReviewStatus,
   SocialGateId,
+  StudioAiDeepScanResult,
+  StudioBugReportPayload,
   StudioConfig,
+  StudioHealthReport,
+  StudioOptimizeRequest,
+  StudioOptimizeResult,
   StudioState,
   TrendCandidate,
 } from '../types.ts';
@@ -61,9 +66,11 @@ export function readLocalStateMirror(): StudioState | null {
             trendJacking: cfg.revenueGoals?.earningsByEngine?.trendJacking ?? 0,
             seoDirectory: cfg.revenueGoals?.earningsByEngine?.seoDirectory ?? 0,
           },
+          customEngineEarnings: cfg.revenueGoals?.customEngineEarnings ?? {},
           projectionScenario: cfg.revenueGoals?.projectionScenario ?? 'base',
           avgViewsPerPost: cfg.revenueGoals?.avgViewsPerPost ?? 4500,
           blendedRpmUsd: cfg.revenueGoals?.blendedRpmUsd ?? 2.4,
+          streamAssumptions: cfg.revenueGoals?.streamAssumptions,
         },
         socialAutoPost: {
           masterEnabled:
@@ -77,13 +84,17 @@ export function readLocalStateMirror(): StudioState | null {
           beehiivNewsletter: cfg.socialAutoPost?.beehiivNewsletter ?? false,
         },
         aiBudget: {
-          dailyCallLimit: cfg.aiBudget?.dailyCallLimit ?? 40,
-          dailyTokenLimit: cfg.aiBudget?.dailyTokenLimit ?? 250000,
+          dailyCallLimit: cfg.aiBudget?.dailyCallLimit ?? 200,
+          dailyTokenLimit: cfg.aiBudget?.dailyTokenLimit ?? 500000,
           monthlyHardUsdCeiling: cfg.aiBudget?.monthlyHardUsdCeiling ?? 0,
           paidFallbackOnFreeFail: cfg.aiBudget?.paidFallbackOnFreeFail ?? true,
+          leanTokenMode: cfg.aiBudget?.leanTokenMode ?? false,
         },
         defaultQualityTier: cfg.defaultQualityTier ?? 'standard',
         roadmapItems: Array.isArray(cfg.roadmapItems) ? cfg.roadmapItems : [],
+        customEngines: Array.isArray(cfg.customEngines) ? cfg.customEngines : undefined,
+        engineOverrides: cfg.engineOverrides ?? {},
+        engineOrder: Array.isArray(cfg.engineOrder) ? cfg.engineOrder : [],
         rejectedLessons: Array.isArray(cfg.rejectedLessons) ? cfg.rejectedLessons : [],
       },
       winners: Array.isArray(parsed.winners) ? parsed.winners : [],
@@ -1021,4 +1032,51 @@ export async function renderBroadcastMp4Api(params: {
   const blob = await resp.blob();
   return { blob, durationMs, loudnessLufs, audioMastered };
 }
+
+export async function fetchStudioHealthApi(): Promise<StudioHealthReport> {
+  const resp = await fetch('/api/studio/health');
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Health Check failed (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as StudioHealthReport;
+}
+
+export async function runStudioHealthAiScanApi(): Promise<StudioAiDeepScanResult> {
+  const resp = await fetch('/api/studio/health/ai-scan', { method: 'POST' });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `AI Deep Scan failed (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as StudioAiDeepScanResult;
+}
+
+export async function runStudioOptimizeApi(
+  req: StudioOptimizeRequest
+): Promise<StudioOptimizeResult> {
+  const resp = await fetch('/api/studio/optimize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Studio Optimize failed (HTTP ${resp.status})`);
+  }
+  const data = (await resp.json()) as StudioOptimizeResult;
+  if (data.state) {
+    mirrorStateLocally(data.state);
+  }
+  return data;
+}
+
+export async function fetchStudioBugReportApi(): Promise<StudioBugReportPayload> {
+  const resp = await fetch('/api/studio/bug-report');
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Bug Report generation failed (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as StudioBugReportPayload;
+}
+
 

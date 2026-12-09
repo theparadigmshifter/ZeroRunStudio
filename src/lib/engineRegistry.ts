@@ -299,6 +299,10 @@ export function isBuiltInEngineId(id: string): id is BuiltInEngineId {
   return (BUILT_IN_ENGINE_IDS as string[]).includes(id);
 }
 
+export function stripEngineCodePrefix(label: string): string {
+  return label.replace(/^\s*\d{1,2}\.\s*/, '').trim();
+}
+
 export function getAllStudioEngines(config?: StudioConfig): RevenueEngineDefinition[] {
   const overrides = config?.engineOverrides ?? {};
   const builtIns = BUILT_IN_ENGINES.map((eng) => {
@@ -312,16 +316,46 @@ export function getAllStudioEngines(config?: StudioConfig): RevenueEngineDefinit
     };
   });
 
-  const customs = mergeCoreClientEngines(config?.customEngines);
+  const customs = mergeCoreClientEngines(config?.customEngines).map((eng) => ({
+    ...eng,
+    isBuiltIn: false,
+    enabled: eng.enabled ?? true,
+  }));
 
-  return [
-    ...builtIns,
-    ...customs.map((eng) => ({
+  const combined = [...builtIns, ...customs];
+  const order = Array.isArray(config?.engineOrder) ? config.engineOrder : [];
+
+  let ordered: RevenueEngineDefinition[];
+  if (order.length > 0) {
+    const byId = new Map(combined.map((e) => [e.id, e]));
+    const seen = new Set<string>();
+    ordered = [];
+    for (const id of order) {
+      const match = byId.get(id);
+      if (match && !seen.has(match.id)) {
+        ordered.push(match);
+        seen.add(match.id);
+      }
+    }
+    for (const eng of combined) {
+      if (!seen.has(eng.id)) {
+        ordered.push(eng);
+        seen.add(eng.id);
+      }
+    }
+  } else {
+    ordered = combined;
+  }
+
+  return ordered.map((eng, idx) => {
+    const nextCode = String(idx + 1).padStart(2, '0');
+    const cleanShort = stripEngineCodePrefix(eng.shortLabel || eng.name) || eng.name;
+    return {
       ...eng,
-      isBuiltIn: false,
-      enabled: eng.enabled ?? true,
-    })),
-  ];
+      code: nextCode,
+      shortLabel: `${nextCode}. ${cleanShort}`,
+    };
+  });
 }
 
 export function resolveStudioEngine(

@@ -14,6 +14,7 @@ import {
 import type {
   PipelineRun,
   RevenueEngineDefinition,
+  RoadmapItem,
   StudioConfig,
   StudioState,
 } from '../types.ts';
@@ -31,6 +32,7 @@ import { EngineIcon } from './EngineIcon.tsx';
 import { RevenueProjections } from './RevenueProjections.tsx';
 import { SocialAutoPostControls } from './SocialAutoPostControls.tsx';
 import { StudioCrewRosterCard } from './StudioCrewRosterCard.tsx';
+import { StudioOpsBar } from './StudioOpsBar.tsx';
 import { VideoLibrarySection } from './VideoLibrarySection.tsx';
 import { WorkflowRunnerCard } from './WorkflowRunnerCard.tsx';
 
@@ -43,6 +45,14 @@ interface OverviewPanelProps {
   onOpenCastingRoom?: () => void;
   onCreateEngine?: () => void;
   onEditEngine?: (engine: RevenueEngineDefinition) => void;
+  onLogBugToRoadmap?: (item: {
+    phase: RoadmapItem['phase'];
+    title: string;
+    detail: string;
+    railOrStack: string;
+    status: RoadmapItem['status'];
+    clientId?: string;
+  }) => Promise<void>;
 }
 
 const INFRA_LAYERS = [
@@ -101,6 +111,7 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
   onOpenCastingRoom,
   onCreateEngine,
   onEditEngine,
+  onLogBugToRoadmap,
 }) => {
   const studioEngines = getAllStudioEngines(state.config);
   const [draftConfig, setDraftConfig] = useState<StudioConfig>(state.config);
@@ -234,6 +245,31 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
           </div>
         </div>
       )}
+
+      {/* Studio Maintenance Bar (Health Check · Optimize · Bug Report) */}
+      <StudioOpsBar
+        activeView="overview"
+        leanTokenMode={Boolean(state.config.aiBudget?.leanTokenMode)}
+        onStateUpdate={onStateUpdate}
+        onLogBugToRoadmap={
+          onLogBugToRoadmap ??
+          (async (item) => {
+            const existing = state.config.roadmapItems ?? [];
+            const created: RoadmapItem = {
+              id: `rm-bug-${Date.now().toString(36)}`,
+              phase: item.phase,
+              title: item.title,
+              detail: item.detail,
+              railOrStack: item.railOrStack,
+              status: item.status,
+              clientId: item.clientId ?? 'zerorun-core',
+              isCustom: true,
+              sortOrder: 0,
+            };
+            await onSaveConfig({ roadmapItems: [created, ...existing] });
+          })
+        }
+      />
 
       {/* 4-Column Studio Progress & Daily Balance Strip (Synced with Roadmap · 12am PT) */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

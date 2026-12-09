@@ -29,7 +29,9 @@ import type {
   SatireDraft,
   SceneVisualCue,
   ScriptPolishMeta,
+  StudioAiDeepScanResult,
   StudioConfig,
+  StudioHealthReport,
   VisualMotif,
   VisualStylePillar,
   WinnerEntry,
@@ -537,7 +539,15 @@ async function callJsonAgent<T>(
     effectiveThinking = ThinkingLevel.MEDIUM;
   }
 
-  let enrichedSystemInstruction = `${systemInstruction}\n\n--- PRODUCTION CRAFT TARGET ---\n${dialRuntime.craftDirective}`;
+  const budgetNow = loadStudioState().config.aiBudget ?? DEFAULT_AI_BUDGET;
+  const leanTokenMode = Boolean(budgetNow.leanTokenMode);
+  if (leanTokenMode && ctx.qualityTier !== 'cinema' && effectiveThinking === ThinkingLevel.MEDIUM) {
+    effectiveThinking = ThinkingLevel.LOW;
+  }
+
+  let enrichedSystemInstruction = leanTokenMode
+    ? `${systemInstruction}\n\nCraft target: ${dialRuntime.label}. Keep output crisp, tight, and token-lean.`
+    : `${systemInstruction}\n\n--- PRODUCTION CRAFT TARGET ---\n${dialRuntime.craftDirective}`;
   const refCtx = ctx.referenceContext;
   if (refCtx && !options?.skipReferenceInjection) {
     const isVisualAgent =
@@ -548,34 +558,39 @@ async function callJsonAgent<T>(
         ? `Campaign: ${refCtx.campaignName}`
         : null,
       isVisualAgent
-        ? `Visual Direction Anchor: ${refCtx.visualBrief}`
-        : `Writer & Voice Anchor: ${refCtx.writerBrief}`,
+        ? `Visual Direction Anchor: ${leanTokenMode ? refCtx.visualBrief.slice(0, 220) : refCtx.visualBrief}`
+        : `Writer & Voice Anchor: ${leanTokenMode ? refCtx.writerBrief.slice(0, 220) : refCtx.writerBrief}`,
       refCtx.toneAnchors.length > 0
-        ? `Tone Anchors: ${refCtx.toneAnchors.join(', ')}`
+        ? `Tone Anchors: ${refCtx.toneAnchors.slice(0, leanTokenMode ? 4 : 8).join(', ')}`
         : null,
       refCtx.visualKeywords.length > 0
-        ? `Visual Motifs & Vibe: ${refCtx.visualKeywords.join(', ')}`
+        ? `Visual Motifs & Vibe: ${refCtx.visualKeywords.slice(0, leanTokenMode ? 4 : 8).join(', ')}`
         : null,
       refCtx.mustAvoid
-        ? `Strict Avoid List: ${refCtx.mustAvoid}`
+        ? `Strict Avoid List: ${leanTokenMode ? refCtx.mustAvoid.slice(0, 140) : refCtx.mustAvoid}`
         : null,
       'Honor these user-supplied inspiration materials naturally without sounding robotic.',
     ].filter(Boolean);
-    enrichedSystemInstruction = `${systemInstruction}${refLines.join('\n')}`;
+    enrichedSystemInstruction = `${enrichedSystemInstruction}${refLines.join('\n')}`;
   }
 
   if (ctx.engineDefinition && !options?.skipReferenceInjection) {
     const eng = ctx.engineDefinition;
     const isCustomOrOverridden = !eng.isBuiltIn || Boolean(eng.teamVoiceDirective?.trim());
     if (isCustomOrOverridden) {
+      const voiceDir = eng.teamVoiceDirective
+        ? leanTokenMode
+          ? eng.teamVoiceDirective.slice(0, 220)
+          : eng.teamVoiceDirective
+        : null;
       const engineBriefLines = [
         `\n\n--- ACTIVE MODULAR REVENUE ENGINE: ${eng.code}. ${eng.name.toUpperCase()} ---`,
         `Niche Focus: ${eng.niche}`,
         eng.topicsCovered.length > 0 ? `Core Topics Covered: ${eng.topicsCovered.join(', ')}` : null,
         `Monetization & CTA Focus: ${eng.monetization}`,
-        eng.teamVoiceDirective ? `Team Voice & Domain Directive: ${eng.teamVoiceDirective}` : null,
+        voiceDir ? `Team Voice & Domain Directive: ${voiceDir}` : null,
         !eng.isBuiltIn
-          ? 'IMPORTANT: Override any generic gaming/history examples from the base template and tailor 100% of your terminology, references, hooks, titles, tags, and affiliate/funnel angles to this engine’s domain.'
+          ? 'IMPORTANT: Tailor 100% of terminology, references, hooks, titles, tags, and CTAs to this engine domain.'
           : null,
       ].filter(Boolean);
       enrichedSystemInstruction = `${enrichedSystemInstruction}${engineBriefLines.join('\n')}`;
@@ -583,11 +598,13 @@ async function callJsonAgent<T>(
   }
 
   if (ctx.hiredCrew && ctx.hiredCrew.length > 0 && !options?.skipReferenceInjection) {
-    const crewLines = ctx.hiredCrew.map(
-      (agent) =>
-        `- ${agent.fullName} (${agent.title} · ${agent.department}): ${agent.systemPromptDirective} [Voice/Taste: ${agent.personality}]`
+    const crewSlice = leanTokenMode ? ctx.hiredCrew.slice(0, 3) : ctx.hiredCrew;
+    const crewLines = crewSlice.map((agent) =>
+      leanTokenMode
+        ? `- ${agent.fullName} (${agent.title}): ${agent.systemPromptDirective.slice(0, 140)}`
+        : `- ${agent.fullName} (${agent.title} · ${agent.department}): ${agent.systemPromptDirective} [Voice/Taste: ${agent.personality}]`
     );
-    enrichedSystemInstruction = `${enrichedSystemInstruction}\n\n--- ON-DUTY HIRED STUDIO SPECIALISTS COLLABORATING IN THIS ROOM ---\n${crewLines.join('\n')}\nWeave these specialists' domain expertise, references, and creative edge organically into the work.`;
+    enrichedSystemInstruction = `${enrichedSystemInstruction}\n\n--- ON-DUTY HIRED STUDIO SPECIALISTS ---\n${crewLines.join('\n')}`;
   }
 
   if (!options?.skipReferenceInjection) {
@@ -596,12 +613,13 @@ async function callJsonAgent<T>(
       if (allLessons.length > 0) {
         const engineSpecific = allLessons.filter((l) => l.engineId === ctx.engineId);
         const globalOther = allLessons.filter((l) => l.engineId !== ctx.engineId);
-        const relevant = [...engineSpecific, ...globalOther].slice(0, 8);
-        const lessonLines = relevant.map(
-          (l) =>
-            `- AVOID (${l.reasonTags.join(', ') || 'rejected draft'}): ${l.avoidRule}${l.note ? ` [Director note on "${l.topicTitle.slice(0, 60)}": ${l.note}]` : ''}`
+        const relevant = [...engineSpecific, ...globalOther].slice(0, leanTokenMode ? 4 : 8);
+        const lessonLines = relevant.map((l) =>
+          leanTokenMode
+            ? `- AVOID (${l.reasonTags.slice(0, 2).join(', ') || 'rejected'}): ${l.avoidRule.slice(0, 110)}`
+            : `- AVOID (${l.reasonTags.join(', ') || 'rejected draft'}): ${l.avoidRule}${l.note ? ` [Director note on "${l.topicTitle.slice(0, 60)}": ${l.note}]` : ''}`
         );
-        enrichedSystemInstruction = `${enrichedSystemInstruction}\n\n--- STUDIO REJECTION MEMORY (LEARNED FROM REJECTED DRAFTS — NEVER REPEAT THESE MISTAKES) ---\n${lessonLines.join('\n')}\nActively steer away from these rejected patterns in your hooks, phrasing, pacing, and visual direction.`;
+        enrichedSystemInstruction = `${enrichedSystemInstruction}\n\n--- STUDIO REJECTION MEMORY ---\n${lessonLines.join('\n')}`;
       }
     } catch {
       // Ignore state read failures for rejection memory
@@ -4412,6 +4430,134 @@ Sonic & Mood Notes: ${release.moodNotes || 'High-energy 174 BPM Drum & Bass with
   }
   throw formatGeminiError(lastError);
 }
+
+export async function runStudioHealthAiScan(
+  report: StudioHealthReport
+): Promise<StudioAiDeepScanResult> {
+  assertDailyAiBudget();
+  const compactTelemetry = {
+    overallStatus: report.overallStatus,
+    markdownFiles: report.markdownFiles.items.slice(0, 6).map((m) => ({
+      path: m.path,
+      lines: m.lines,
+      kb: Math.round(m.bytes / 1024),
+    })),
+    unreferencedPublicAssets: report.publicArtifacts.unreferencedCount,
+    reclaimableAssetKb: Math.round(report.publicArtifacts.reclaimableBytes / 1024),
+    tokenEfficiency: report.tokenEfficiency,
+    runtimeState: {
+      runsCount: report.runtimeState.runsCount,
+      oversizedRunTracesCount: report.runtimeState.oversizedRunTracesCount,
+      stateFileKb: Math.round(report.runtimeState.stateFileBytes / 1024),
+      enginesCount: report.runtimeState.enginesCount,
+      roadmapCount: report.runtimeState.roadmapCount,
+    },
+  };
+
+  const schema = {
+    type: Type.OBJECT,
+    properties: {
+      summary: { type: Type.STRING },
+      topFixes: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            impact: { type: Type.STRING, enum: ['high', 'medium', 'low'] },
+            action: { type: Type.STRING },
+          },
+          required: ['title', 'impact', 'action'],
+        },
+      },
+    },
+    required: ['summary', 'topFixes'],
+  };
+
+  const prompt = `Audit this compact ZeroRun Studio health snapshot and return 3 to 4 crisp, high-leverage engineering fixes for responsiveness, lean token usage, and workspace hygiene:\n${JSON.stringify(compactTelemetry)}`;
+
+  const attempts = [
+    { model: MODEL_NAME, paid: false },
+    { model: FALLBACK_MODEL, paid: false },
+    ...(isPaidFallbackEnabled() ? [{ model: PAID_FALLBACK_MODEL, paid: true }] : []),
+  ];
+
+  let lastError: unknown;
+  for (const attempt of attempts) {
+    const start = Date.now();
+    try {
+      const ai = getGeminiClient(attempt.paid);
+      const response = await ai.models.generateContent({
+        model: attempt.model,
+        contents: prompt,
+        config: {
+          systemInstruction:
+            'You are a pragmatic staff performance engineer. Be direct, concrete, and concise (under 220 words total).',
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+          maxOutputTokens: 700,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+      const text = response.text?.trim();
+      if (!text) throw new Error('Empty AI Deep Scan response.');
+      const parsed = JSON.parse(text) as {
+        summary?: string;
+        topFixes?: Array<{ title?: string; impact?: string; action?: string }>;
+      };
+      const latencyMs = Date.now() - start;
+      const usage = response.usageMetadata;
+      const inputTokens = usage?.promptTokenCount ?? Math.ceil(prompt.length / 4);
+      const outputTokens = usage?.candidatesTokenCount ?? Math.ceil(text.length / 4);
+      const paidEquiv = estimatePaidEquivalentUsd(inputTokens, outputTokens, attempt.model);
+      try {
+        appendAiUsageEntry({
+          operation: 'workflow-run',
+          model: attempt.model,
+          qualityTier: 'draft',
+          inputTokens,
+          outputTokens,
+          totalTokens: usage?.totalTokenCount ?? inputTokens + outputTokens,
+          latencyMs,
+          actualCostUsd: attempt.paid ? paidEquiv : 0,
+          estimatedPaidEquivalentUsd: paidEquiv,
+          status: 'ok',
+        });
+      } catch {
+        // Non-fatal
+      }
+
+      return {
+        scannedAt: new Date().toISOString(),
+        model: attempt.model,
+        summary: String(parsed.summary ?? 'Studio diagnostic scan completed.').trim().slice(0, 400),
+        topFixes: (Array.isArray(parsed.topFixes) ? parsed.topFixes : [])
+          .slice(0, 5)
+          .map((f) => ({
+            title: String(f.title ?? 'Optimization').trim().slice(0, 120),
+            impact:
+              f.impact === 'high' || f.impact === 'medium' || f.impact === 'low'
+                ? f.impact
+                : 'medium',
+            action: String(f.action ?? '').trim().slice(0, 260),
+          })),
+      };
+    } catch (err) {
+      lastError = err;
+      if (isDailyQuotaError(err)) {
+        markModelDailyQuotaExhausted(attempt.model, err);
+        continue;
+      }
+      if (isHighDemandError(err)) {
+        markModelHighDemand(attempt.model, err);
+        continue;
+      }
+      if (!isTransientError(err)) throw formatGeminiError(err);
+    }
+  }
+  throw formatGeminiError(lastError);
+}
+
 
 
 

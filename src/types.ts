@@ -48,6 +48,14 @@ export interface AffiliateConfig {
   startupWaitlistUrl: string;
 }
 
+export interface RevenueStreamAssumptions {
+  musicMonthlyStreams: number;
+  musicBandcampUnits: number;
+  musicSyncDealsPerYear: number;
+  pluginMonthlyUnits: number;
+  pluginPriceUsd: number;
+}
+
 export interface RevenueGoalsConfig {
   monthlyGoalUsd: number;
   earningsByEngine: {
@@ -56,9 +64,11 @@ export interface RevenueGoalsConfig {
     trendJacking: number;
     seoDirectory: number;
   };
+  customEngineEarnings?: Record<string, number>;
   projectionScenario: 'conservative' | 'base' | 'breakout';
   avgViewsPerPost: number;
   blendedRpmUsd: number;
+  streamAssumptions?: RevenueStreamAssumptions;
 }
 
 export interface SocialAutoPostConfig {
@@ -119,6 +129,7 @@ export interface RoadmapItem {
   detail: string;
   railOrStack: string;
   status: 'do_now' | 'done' | 'in_progress' | 'paused' | 'planned' | 'parked';
+  clientId?: string;
   isCustom?: boolean;
   localOnly?: boolean;
   sortOrder?: number;
@@ -153,6 +164,7 @@ export interface AiBudgetConfig {
   dailyTokenLimit: number;
   monthlyHardUsdCeiling: number;
   paidFallbackOnFreeFail?: boolean;
+  leanTokenMode?: boolean;
 }
 
 export interface AiUsageEntry {
@@ -297,6 +309,7 @@ export interface StudioConfig {
   hiredAgents?: HiredStudioAgent[];
   customEngines?: RevenueEngineDefinition[];
   engineOverrides?: Record<string, Partial<RevenueEngineDefinition>>;
+  engineOrder?: string[];
   rejectedLessons?: AgentRejectionLesson[];
 }
 
@@ -785,4 +798,122 @@ export interface VibePluginMeta {
   };
   useHybridWebViewUi: boolean;
 }
+
+// ============================================================================
+// Studio Maintenance: Health Check · Optimize · Bug Report
+// ============================================================================
+
+export interface StudioHealthAssetItem {
+  relativePath: string;
+  sizeBytes: number;
+  kind: 'markdown' | 'prototype_html' | 'screenshot_png' | 'other';
+  referencedInCode: boolean;
+  canSafelyPrune: boolean;
+  reason: string;
+}
+
+export interface StudioHealthReport {
+  checkedAt: string;
+  tokenCost: 0;
+  overallStatus: 'healthy' | 'attention' | 'action_needed';
+  markdownFiles: {
+    count: number;
+    totalBytes: number;
+    items: Array<{ path: string; lines: number; bytes: number; note: string }>;
+  };
+  publicArtifacts: {
+    totalCount: number;
+    unreferencedCount: number;
+    reclaimableBytes: number;
+    items: StudioHealthAssetItem[];
+  };
+  tokenEfficiency: {
+    leanTokenMode: boolean;
+    callsToday: number;
+    tokensToday: number;
+    avgTokensPerCall: number;
+    activeQuotaLocks: number;
+    injectedLessonsCount: number;
+    activeHiredCrewCount: number;
+  };
+  runtimeState: {
+    runsCount: number;
+    oversizedRunTracesCount: number;
+    reclaimableRunBytes: number;
+    historyCount: number;
+    enginesCount: number;
+    roadmapCount: number;
+    stateFileBytes: number;
+  };
+  recommendations: Array<{
+    id: string;
+    severity: 'info' | 'warn';
+    title: string;
+    detail: string;
+    optimizeAction?: 'pruneUnreferencedAssets' | 'enableLeanTokenMode' | 'compactRunHistory';
+  }>;
+}
+
+export interface StudioAiDeepScanResult {
+  scannedAt: string;
+  model: string;
+  summary: string;
+  topFixes: Array<{
+    title: string;
+    impact: 'high' | 'medium' | 'low';
+    action: string;
+  }>;
+}
+
+export interface StudioOptimizeRequest {
+  pruneUnreferencedAssets?: boolean;
+  enableLeanTokenMode?: boolean;
+  compactRunHistory?: boolean;
+}
+
+export interface StudioOptimizeResult {
+  appliedAt: string;
+  prunedFilesCount: number;
+  prunedBytes: number;
+  compactedRunsCount: number;
+  compactedRunBytes: number;
+  leanTokenModeEnabled: boolean;
+  summary: string;
+  state: StudioState;
+}
+
+export interface ClientRuntimeErrorEntry {
+  id: string;
+  timestamp: string;
+  source: 'window_error' | 'unhandled_rejection' | 'api_error';
+  message: string;
+  detail?: string;
+  view?: string;
+}
+
+export interface StudioBugReportPayload {
+  generatedAt: string;
+  appVersion: string;
+  nodeVersion: string;
+  uptimeSec: number;
+  activeEnginesCount: number;
+  runsCount: number;
+  roadmapCount: number;
+  leanTokenMode: boolean;
+  dailyQuota: {
+    callsToday: number;
+    tokensToday: number;
+    dailyCallLimit: number;
+    dailyTokenLimit: number;
+  };
+  activeQuotaLocks: Array<{ model: string; reason: string; resetsAt: string }>;
+  recentFailedAiCalls: Array<{
+    timestamp: string;
+    operation: string;
+    model: string;
+    errorMessage: string;
+  }>;
+  connectedSocialGatesCount: number;
+}
+
 

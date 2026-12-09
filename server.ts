@@ -55,9 +55,15 @@ import {
   generateSearchIdeas,
   interviewRecruitApplicant,
   rewriteAgentText,
+  runStudioHealthAiScan,
   suggestInspirationPacks,
   triageDriveDocuments,
 } from './server/geminiAgents.ts';
+import {
+  buildStudioBugReport,
+  buildStudioHealthReport,
+  runStudioOptimize,
+} from './server/studioOps.ts';
 import { synthesizeStudioVoiceover } from './server/ttsService.ts';
 import type { GeminiVoiceName, VoiceoverTierId } from './src/lib/voiceoverCatalog.ts';
 import {
@@ -1883,6 +1889,53 @@ async function startServer() {
     }
     const saved = saveVibeCheckpoints(body.checkpoints);
     res.json({ checkpoints: saved });
+  });
+
+  // Studio Maintenance: Health Check (0-token), Opt-In AI Deep Scan, Safe Optimize, Bug Report
+  app.get('/api/studio/health', (_req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(buildStudioHealthReport());
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to run studio health check.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/studio/health/ai-scan', async (_req, res) => {
+    try {
+      const report = buildStudioHealthReport();
+      const result = await runStudioHealthAiScan(report);
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to run AI Deep Scan.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/studio/optimize', (req, res) => {
+    try {
+      const body = (req.body ?? {}) as import('./src/types.ts').StudioOptimizeRequest;
+      const result = runStudioOptimize({
+        pruneUnreferencedAssets: Boolean(body.pruneUnreferencedAssets),
+        enableLeanTokenMode: Boolean(body.enableLeanTokenMode),
+        compactRunHistory: Boolean(body.compactRunHistory),
+      });
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to apply studio optimizations.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/studio/bug-report', (_req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(buildStudioBugReport());
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to generate bug report.';
+      res.status(500).json({ error: message });
+    }
   });
 
   // Vite dev middleware or static production build

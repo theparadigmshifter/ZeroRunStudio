@@ -9,6 +9,7 @@ import {
   Disc3,
   Film,
   Loader2,
+  Map,
   Pencil,
   Play,
   Radio,
@@ -30,6 +31,8 @@ import type {
   VibeMasterParams,
 } from '../types.ts';
 import { resolveStudioEngine } from '../lib/engineRegistry.ts';
+import { resolveRoadmapClientId } from '../lib/roadmapClients.ts';
+import { ClientRoadmapPanel } from './ClientRoadmapPanel.tsx';
 import { ParadigmShifterChainPanel } from './ParadigmShifterChainPanel.tsx';
 import { VibeSelecthaLivePanel } from './VibeSelecthaLivePanel.tsx';
 import { JucePluginKitPanel } from './JucePluginKitPanel.tsx';
@@ -112,6 +115,7 @@ interface EngineWorkspaceProps {
   onOpenGuardrails?: () => void;
   onOpenCastingRoom?: () => void;
   onEditEngine?: (engine: RevenueEngineDefinition) => void;
+  onOpenMainRoadmapForClient?: (clientId: string) => void;
 }
 
 export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
@@ -128,12 +132,14 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   onOpenGuardrails,
   onOpenCastingRoom,
   onEditEngine,
+  onOpenMainRoadmapForClient,
 }) => {
   const isParadigmShifter = engineId === 'paradigm-shifter-dnb';
   const isSonicArchitects = engineId === 'sonic-architects';
 
-  const [musicTab, setMusicTab] = useState<'chain' | 'content'>('chain');
-  const [sonicTab, setSonicTab] = useState<'vibe-live' | 'juce-kit' | 'content'>('vibe-live');
+  const [musicTab, setMusicTab] = useState<'chain' | 'content' | 'roadmap'>('chain');
+  const [sonicTab, setSonicTab] = useState<'vibe-live' | 'juce-kit' | 'content' | 'roadmap'>('vibe-live');
+  const [customClientTab, setCustomClientTab] = useState<'content' | 'roadmap'>('content');
   const [vibeMasterParams, setVibeMasterParams] = useState<VibeMasterParams>(
     DEFAULT_VIBE_MASTER_PARAMS
   );
@@ -143,9 +149,11 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
     if (prefillTopic) {
       if (isParadigmShifter) setMusicTab('content');
       if (isSonicArchitects) setSonicTab('content');
+      setCustomClientTab('content');
     } else {
       if (isParadigmShifter) setMusicTab('chain');
       if (isSonicArchitects) setSonicTab('vibe-live');
+      setCustomClientTab('content');
     }
   }, [engineId, prefillTopic, isParadigmShifter, isSonicArchitects]);
 
@@ -209,6 +217,10 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   };
 
   const engineDef = resolveStudioEngine(engineId, state.config);
+  const isOtherClientEngine = !engineDef.isBuiltIn && !isParadigmShifter && !isSonicArchitects;
+  const clientRoadmapCount = (state.config.roadmapItems ?? []).filter(
+    (item) => resolveRoadmapClientId(item) === engineId
+  ).length;
   const meta = {
     title: `Engine ${engineDef.code} · ${engineDef.name}`,
     subtitle: engineDef.summary,
@@ -523,7 +535,7 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
             }`}
           >
             <Disc3 className="h-3.5 w-3.5" />
-            <span>Distribution & Placement Chain</span>
+            <span>Distribution &amp; Placement Chain</span>
           </button>
           <button
             type="button"
@@ -535,7 +547,19 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" />
-            <span>Content & Campaign Engine</span>
+            <span>Content &amp; Campaign Engine</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMusicTab('roadmap')}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              musicTab === 'roadmap'
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                : 'border-slate-800 bg-[#111827] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Map className="h-3.5 w-3.5" />
+            <span>Client Roadmap ({clientRoadmapCount})</span>
           </button>
         </div>
       )}
@@ -576,7 +600,48 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" />
-            <span>Marketing & Beta Engine</span>
+            <span>Marketing &amp; Beta Engine</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSonicTab('roadmap')}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              sonicTab === 'roadmap'
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-[#3cff6e]'
+                : 'border-slate-800 bg-[#111827] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Map className="h-3.5 w-3.5" />
+            <span>Client Roadmap ({clientRoadmapCount})</span>
+          </button>
+        </div>
+      )}
+
+      {isOtherClientEngine && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
+          <button
+            type="button"
+            onClick={() => setCustomClientTab('content')}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              customClientTab === 'content'
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                : 'border-slate-800 bg-[#111827] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Content &amp; Campaign Engine</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCustomClientTab('roadmap')}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              customClientTab === 'roadmap'
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                : 'border-slate-800 bg-[#111827] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Map className="h-3.5 w-3.5" />
+            <span>Client Roadmap ({clientRoadmapCount})</span>
           </button>
         </div>
       )}
@@ -606,6 +671,15 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
             setViewMode('start');
             setMusicTab('content');
           }}
+        />
+      ) : (isParadigmShifter && musicTab === 'roadmap') ||
+        (isSonicArchitects && sonicTab === 'roadmap') ||
+        (isOtherClientEngine && customClientTab === 'roadmap') ? (
+        <ClientRoadmapPanel
+          engine={engineDef}
+          config={state.config}
+          onSaveConfig={onSaveConfig}
+          onOpenMasterRoadmap={onOpenMainRoadmapForClient}
         />
       ) : isSonicArchitects && sonicTab === 'vibe-live' ? (
         <VibeSelecthaLivePanel

@@ -58,9 +58,17 @@ import {
 } from './PersonalClientMockupView.tsx';
 import { LiveStorefrontMockup } from './LiveStorefrontMockup.tsx';
 import { VideoChainBlueprint } from './VideoChainBlueprint.tsx';
+import {
+  getRoadmapClientLabel,
+  getRoadmapClientOptions,
+  GLORIOSAS_AREPAS_CLIENT_ID,
+  resolveRoadmapClientId,
+  ZERORUN_CORE_CLIENT_ID,
+} from '../lib/roadmapClients.ts';
 
 interface RoadmapPanelProps {
   config: StudioConfig;
+  initialClientFilter?: string;
   aiUsageLog?: AiUsageEntry[];
   modelQuotaLocks?: Record<string, ModelQuotaLock>;
   onSaveConfig: (next: Partial<StudioConfig>) => Promise<void>;
@@ -453,6 +461,7 @@ function computeBestNowScore(
 
 export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   config,
+  initialClientFilter = 'all',
   aiUsageLog = [],
   modelQuotaLocks = {},
   onSaveConfig,
@@ -460,6 +469,8 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   onOpenCastingRoom,
 }) => {
   const items = useMemo(() => config.roadmapItems ?? [], [config.roadmapItems]);
+  const clientOptions = useMemo(() => getRoadmapClientOptions(config), [config]);
+  const [clientFilter, setClientFilter] = useState<string>(initialClientFilter || 'all');
   const [filter, setFilter] = useState<'all' | RoadmapItem['status']>('all');
   const [sortMode, setSortMode] = useState<RoadmapSortMode>('manual');
   const [newTitle, setNewTitle] = useState('');
@@ -467,10 +478,24 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const [newPhase, setNewPhase] = useState<RoadmapItem['phase']>(
     'Phase 0 · Top Priority · Video Instead of Slides'
   );
+  const [newClientId, setNewClientId] = useState<string>(
+    initialClientFilter && initialClientFilter !== 'all'
+      ? initialClientFilter
+      : ZERORUN_CORE_CLIENT_ID
+  );
   const [newRail, setNewRail] = useState('');
   const [newDuration, setNewDuration] = useState('');
   const [newTokens, setNewTokens] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (initialClientFilter) {
+      setClientFilter(initialClientFilter);
+      if (initialClientFilter !== 'all') {
+        setNewClientId(initialClientFilter);
+      }
+    }
+  }, [initialClientFilter]);
   const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [refreshingAll, setRefreshingAll] = useState(false);
@@ -592,7 +617,17 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     return map;
   }, [delegatableAgents]);
 
-  const doNowItems = useMemo(() => items.filter((i) => i.status === 'do_now'), [items]);
+  const clientScopedItems = useMemo(
+    () =>
+      clientFilter === 'all'
+        ? items
+        : items.filter((i) => resolveRoadmapClientId(i) === clientFilter),
+    [items, clientFilter]
+  );
+  const doNowItems = useMemo(
+    () => clientScopedItems.filter((i) => i.status === 'do_now'),
+    [clientScopedItems]
+  );
   const activeStatusItems = useMemo(
     () => items.filter((i) => i.status === 'do_now' || i.status === 'in_progress'),
     [items]
@@ -601,13 +636,13 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     refreshingAll,
     3500 + Math.max(1, activeStatusItems.length) * 1400
   );
-  const doneCount = items.filter((i) => i.status === 'done').length;
-  const inProgressCount = items.filter((i) => i.status === 'in_progress').length;
-  const pausedCount = items.filter((i) => i.status === 'paused').length;
-  const plannedCount = items.filter((i) => i.status === 'planned').length;
-  const parkedCount = items.filter((i) => i.status === 'parked').length;
+  const doneCount = clientScopedItems.filter((i) => i.status === 'done').length;
+  const inProgressCount = clientScopedItems.filter((i) => i.status === 'in_progress').length;
+  const pausedCount = clientScopedItems.filter((i) => i.status === 'paused').length;
+  const plannedCount = clientScopedItems.filter((i) => i.status === 'planned').length;
+  const parkedCount = clientScopedItems.filter((i) => i.status === 'parked').length;
   const completionPct =
-    items.length > 0 ? Math.round((doneCount / items.length) * 100) : 0;
+    clientScopedItems.length > 0 ? Math.round((doneCount / clientScopedItems.length) * 100) : 0;
 
   // Live daily token & Free Tier request quota calculation (aligned to midnight Pacific Time)
   const monthlyHardUsdCeiling = config.aiBudget?.monthlyHardUsdCeiling ?? 0;
@@ -1699,21 +1734,39 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     await persistOrder(nextItems, id);
   };
 
+  const handleChangeClient = async (id: string, nextClientId: string) => {
+    const nextItems = items.map((item) =>
+      item.id === id
+        ? {
+            ...item,
+            clientId: nextClientId,
+            ...(nextClientId === GLORIOSAS_AREPAS_CLIENT_ID ? { localOnly: true } : {}),
+          }
+        : item
+    );
+    await persistOrder(nextItems, id);
+  };
+
   const handleAddItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
     setSaving(true);
     try {
       const parsedTokens = Number(newTokens.replace(/[^0-9]/g, ''));
+      const effectiveClientId =
+        newPhase === 'Personal' ? GLORIOSAS_AREPAS_CLIENT_ID : newClientId || ZERORUN_CORE_CLIENT_ID;
       const created: RoadmapItem = {
         id: `rm-custom-${Date.now()}`,
         phase: newPhase,
+        clientId: effectiveClientId,
         title: newTitle.trim(),
         detail: newDetail.trim() || 'Custom development task or revenue milestone.',
-        railOrStack: newRail.trim() || 'ZeroRun Studio',
+        railOrStack: newRail.trim() || getRoadmapClientLabel(effectiveClientId, clientOptions),
         status: 'planned',
         isCustom: true,
-        ...(newPhase === 'Personal' ? { localOnly: true } : {}),
+        ...(newPhase === 'Personal' || effectiveClientId === GLORIOSAS_AREPAS_CLIENT_ID
+          ? { localOnly: true }
+          : {}),
         sortOrder: items.length,
         estimatedDuration: newDuration.trim() || '2–4 hrs',
         estimatedTokens:
@@ -1751,7 +1804,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   };
 
   const sortedFlatEntries = useMemo(() => {
-    const filtered = items.filter((i) => filter === 'all' || i.status === filter);
+    const filtered = clientScopedItems.filter((i) => filter === 'all' || i.status === filter);
     const enriched = filtered.map((item) => {
       const isDone = item.status === 'done';
       const isActive = item.status === 'do_now' || item.status === 'in_progress';
@@ -1802,7 +1855,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
 
     return enriched;
   }, [
-    items,
+    clientScopedItems,
     filter,
     sortMode,
     studioWorkload,
@@ -1973,6 +2026,31 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
                 {(scope === 'do_now' || scope === 'sorted') && (
                   <span className="font-mono text-[10px] text-slate-500">{item.phase}</span>
                 )}
+                {(() => {
+                  const rowClientId = resolveRoadmapClientId(item);
+                  const rowClientOpt = clientOptions.find((c) => c.id === rowClientId);
+                  return (
+                    <select
+                      value={rowClientId}
+                      disabled={isBusy}
+                      onChange={(e) => void handleChangeClient(item.id, e.target.value)}
+                      aria-label={`Assign client for ${item.title}`}
+                      title="Assign or move this milestone to a specific client"
+                      className="rounded border border-slate-800 bg-[#0A0E17] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 focus:border-emerald-500 focus:outline-none"
+                      style={
+                        rowClientId !== ZERORUN_CORE_CLIENT_ID && rowClientOpt?.accentColor
+                          ? { color: rowClientOpt.accentColor }
+                          : undefined
+                      }
+                    >
+                      {clientOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id} className="text-slate-100">
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  );
+                })()}
                 {(item.localOnly || item.phase === 'Personal') && (
                   <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
                     <Lock className="h-2.5 w-2.5" />
@@ -3028,12 +3106,50 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         </div>
       </div>
 
+      {/* Client Filter Bar (View All Clients or Isolate a Specific Client) */}
+      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-[#111827] p-1.5">
+        <span className="px-2 text-[11px] font-medium text-slate-400">Client View:</span>
+        <button
+          type="button"
+          onClick={() => setClientFilter('all')}
+          className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            clientFilter === 'all'
+              ? 'bg-emerald-600 text-white'
+              : 'text-slate-400 hover:text-slate-100'
+          }`}
+        >
+          All Clients ({items.length})
+        </button>
+        {clientOptions.map((opt) => {
+          const count = items.filter((i) => resolveRoadmapClientId(i) === opt.id).length;
+          const active = clientFilter === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => {
+                setClientFilter(opt.id);
+                setNewClientId(opt.id);
+              }}
+              className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                active
+                  ? 'bg-slate-700 text-white border border-slate-500'
+                  : 'text-slate-400 hover:text-slate-100 border border-transparent'
+              }`}
+            >
+              <span>{opt.label}</span>
+              <span className="ml-1 font-mono text-[11px] opacity-80 tabular-nums">({count})</span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Filter Tabs & Sort Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#111827] p-1">
           {(
             [
-              ['all', `All (${items.length})`],
+              ['all', `All (${clientScopedItems.length})`],
               ['do_now', `Do Now (${doNowItems.length})`],
               ['in_progress', `In Progress (${inProgressCount})`],
               ['paused', `Paused (${pausedCount})`],
@@ -3097,12 +3213,26 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
       {/* Add To-Do Form */}
       <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-slate-200">Add Roadmap Milestone</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-200">Add Roadmap Milestone</span>
+            <select
+              value={newClientId}
+              onChange={(e) => setNewClientId(e.target.value)}
+              aria-label="Client owner for new milestone"
+              className="rounded border border-slate-700 bg-[#0A0E17] px-2 py-1 text-[11px] text-slate-200 focus:border-emerald-500 focus:outline-none"
+            >
+              {clientOptions.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  Client: {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
           <FieldIdeaButton
             fieldType="roadmap_title"
             label="Auto-Generate Milestone Ideas"
             currentValue={newTitle}
-            context={`Phase: ${newPhase}\nExisting items: ${items
+            context={`Phase: ${newPhase}\nClient: ${getRoadmapClientLabel(newClientId, clientOptions)}\nExisting items: ${clientScopedItems
               .slice(-6)
               .map((i) => i.title)
               .join('; ')}`}
@@ -3237,7 +3367,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
       ) : (
         <div className="space-y-6">
           {PHASES.map((phase) => {
-            const phaseItems = items.filter(
+            const phaseItems = clientScopedItems.filter(
               (i) => i.phase === phase && (filter === 'all' || i.status === filter)
             );
             if (phaseItems.length === 0) return null;

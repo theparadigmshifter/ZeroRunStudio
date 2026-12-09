@@ -101,6 +101,29 @@ service cloud.firestore {
         aff.startupWaitlistUrl is string && aff.startupWaitlistUrl.size() <= 300;
     }
 
+    function isValidStreamAssumptionsMap(sa) {
+      return sa is map &&
+        sa.keys().hasAll([
+          'musicMonthlyStreams',
+          'musicBandcampUnits',
+          'musicSyncDealsPerYear',
+          'pluginMonthlyUnits',
+          'pluginPriceUsd'
+        ]) &&
+        sa.keys().hasOnly([
+          'musicMonthlyStreams',
+          'musicBandcampUnits',
+          'musicSyncDealsPerYear',
+          'pluginMonthlyUnits',
+          'pluginPriceUsd'
+        ]) &&
+        sa.musicMonthlyStreams is number && sa.musicMonthlyStreams >= 0 && sa.musicMonthlyStreams <= 100000000 &&
+        sa.musicBandcampUnits is number && sa.musicBandcampUnits >= 0 && sa.musicBandcampUnits <= 100000 &&
+        sa.musicSyncDealsPerYear is number && sa.musicSyncDealsPerYear >= 0 && sa.musicSyncDealsPerYear <= 200 &&
+        sa.pluginMonthlyUnits is number && sa.pluginMonthlyUnits >= 0 && sa.pluginMonthlyUnits <= 100000 &&
+        sa.pluginPriceUsd is number && sa.pluginPriceUsd >= 0 && sa.pluginPriceUsd <= 5000;
+    }
+
     function isValidRevenueGoalsMap(rg) {
       return rg is map &&
         rg.keys().hasAll([
@@ -113,9 +136,11 @@ service cloud.firestore {
         rg.keys().hasOnly([
           'monthlyGoalUsd',
           'earningsByEngine',
+          'customEngineEarnings',
           'projectionScenario',
           'avgViewsPerPost',
-          'blendedRpmUsd'
+          'blendedRpmUsd',
+          'streamAssumptions'
         ]) &&
         rg.monthlyGoalUsd is number && rg.monthlyGoalUsd >= 0 && rg.monthlyGoalUsd <= 10000000 &&
         rg.projectionScenario is string && rg.projectionScenario in ['conservative', 'base', 'breakout'] &&
@@ -137,7 +162,9 @@ service cloud.firestore {
         rg.earningsByEngine.satireCommentary is number && rg.earningsByEngine.satireCommentary >= 0 &&
         rg.earningsByEngine.vintageComic is number && rg.earningsByEngine.vintageComic >= 0 &&
         rg.earningsByEngine.trendJacking is number && rg.earningsByEngine.trendJacking >= 0 &&
-        rg.earningsByEngine.seoDirectory is number && rg.earningsByEngine.seoDirectory >= 0;
+        rg.earningsByEngine.seoDirectory is number && rg.earningsByEngine.seoDirectory >= 0 &&
+        (!('customEngineEarnings' in rg) || (rg.customEngineEarnings is map && rg.customEngineEarnings.keys().size() <= 20)) &&
+        (!('streamAssumptions' in rg) || isValidStreamAssumptionsMap(rg.streamAssumptions));
     }
 
     function isValidSocialAutoPostMap(sp) {
@@ -169,11 +196,12 @@ service cloud.firestore {
     function isValidAiBudgetMap(b) {
       return b is map &&
         b.keys().hasAll(['dailyCallLimit', 'dailyTokenLimit', 'monthlyHardUsdCeiling']) &&
-        b.keys().hasOnly(['dailyCallLimit', 'dailyTokenLimit', 'monthlyHardUsdCeiling', 'paidFallbackOnFreeFail']) &&
+        b.keys().hasOnly(['dailyCallLimit', 'dailyTokenLimit', 'monthlyHardUsdCeiling', 'paidFallbackOnFreeFail', 'leanTokenMode']) &&
         b.dailyCallLimit is int && b.dailyCallLimit >= 1 && b.dailyCallLimit <= 500 &&
         b.dailyTokenLimit is int && b.dailyTokenLimit >= 5000 && b.dailyTokenLimit <= 5000000 &&
         b.monthlyHardUsdCeiling is number && b.monthlyHardUsdCeiling >= 0 && b.monthlyHardUsdCeiling <= 1000 &&
-        (!('paidFallbackOnFreeFail' in b) || b.paidFallbackOnFreeFail is bool);
+        (!('paidFallbackOnFreeFail' in b) || b.paidFallbackOnFreeFail is bool) &&
+        (!('leanTokenMode' in b) || b.leanTokenMode is bool);
     }
 
     function isValidStudioSettings(data, userId) {
@@ -210,6 +238,7 @@ service cloud.firestore {
           'aiBudget',
           'customEngines',
           'engineOverrides',
+          'engineOrder',
           'hiredAgents',
           'rejectedLessons',
           'createdAt',
@@ -233,6 +262,7 @@ service cloud.firestore {
         isValidAiBudgetMap(data.aiBudget) &&
         (!('customEngines' in data) || (data.customEngines is list && data.customEngines.size() <= 20 && (data.customEngines.size() == 0 || data.customEngines[0] is map))) &&
         (!('engineOverrides' in data) || (data.engineOverrides is map && data.engineOverrides.keys().size() <= 10)) &&
+        (!('engineOrder' in data) || (data.engineOrder is list && data.engineOrder.size() <= 30 && (data.engineOrder.size() == 0 || isValidEngineId(data.engineOrder[0])))) &&
         (!('hiredAgents' in data) || (data.hiredAgents is list && data.hiredAgents.size() <= 20 && (data.hiredAgents.size() == 0 || data.hiredAgents[0] is map))) &&
         (!('rejectedLessons' in data) || (data.rejectedLessons is list && data.rejectedLessons.size() <= 40 && (data.rejectedLessons.size() == 0 || data.rejectedLessons[0] is map))) &&
         data.createdAt is timestamp &&
@@ -461,6 +491,7 @@ service cloud.firestore {
           'detail',
           'railOrStack',
           'status',
+          'clientId',
           'isCustom',
           'sortOrder',
           'progressPercent',
@@ -486,6 +517,7 @@ service cloud.firestore {
         data.detail is string && data.detail.size() <= 600 &&
         data.railOrStack is string && data.railOrStack.size() <= 160 &&
         data.status is string && data.status in ['do_now', 'done', 'in_progress', 'paused', 'planned', 'parked'] &&
+        (!('clientId' in data) || (data.clientId is string && isValidEngineId(data.clientId))) &&
         data.isCustom is bool &&
         (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 500)) &&
         (!('progressPercent' in data) || (data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100)) &&
@@ -748,6 +780,7 @@ service cloud.firestore {
             'aiBudget',
             'customEngines',
             'engineOverrides',
+            'engineOrder',
             'hiredAgents',
             'rejectedLessons',
             'updatedAt'
@@ -923,6 +956,7 @@ service cloud.firestore {
             'detail',
             'railOrStack',
             'status',
+            'clientId',
             'sortOrder',
             'progressPercent',
             'statusSummary',

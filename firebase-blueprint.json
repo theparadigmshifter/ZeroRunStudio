@@ -76,13 +76,15 @@
           "type": "object"
         },
         "revenueGoals": {
-          "type": "object"
+          "type": "object",
+          "description": "Revenue targets, built-in and customEngineEarnings maps, and multi-stream projection streamAssumptions."
         },
         "socialAutoPost": {
           "type": "object"
         },
         "aiBudget": {
-          "type": "object"
+          "type": "object",
+          "description": "Daily call/token limits, hard USD ceiling, paid fallback toggle, and leanTokenMode toggle."
         },
         "customEngines": {
           "type": "array",
@@ -91,6 +93,10 @@
         "engineOverrides": {
           "type": "object",
           "description": "Optional user edits to built-in revenue engine metadata."
+        },
+        "engineOrder": {
+          "type": "array",
+          "description": "Optional custom sidebar display order of up to 30 validated revenue engine IDs."
         },
         "hiredAgents": {
           "type": "array",
@@ -482,6 +488,12 @@
         "status": {
           "type": "string",
           "enum": ["do_now", "done", "in_progress", "paused", "planned", "parked"]
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "isCustom": {
           "type": "boolean"

@@ -1,20 +1,24 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Activity,
-  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Download,
-  FileSpreadsheet,
   Film,
   Flame,
   FolderGit2,
+  GripVertical,
   HardDrive,
   Home,
   Map,
   Menu,
+  Pencil,
   Plug,
   Plus,
+  RotateCcw,
   ShieldAlert,
   ShieldCheck,
   UserPlus,
@@ -34,7 +38,9 @@ import {
   DEFAULT_CUSTOM_ENGINES,
   getAllStudioEngines,
   isBuiltInEngineId,
+  stripEngineCodePrefix,
 } from './lib/engineRegistry.ts';
+import { installClientErrorCollector } from './lib/clientErrorBuffer.ts';
 import {
   clearAiUsageLogApi,
   clearAllHistoryApi,
@@ -64,22 +70,42 @@ import {
 } from './lib/firebaseSync.ts';
 import { FirebaseAuthControl } from './components/FirebaseAuthControl.tsx';
 import { OverviewPanel } from './components/OverviewPanel.tsx';
-import { TrendScoutPanel } from './components/TrendScoutPanel.tsx';
 import { EngineWorkspace } from './components/EngineWorkspace.tsx';
-import { LedgersPanel } from './components/LedgersPanel.tsx';
-import { GithubKitPanel } from './components/GithubKitPanel.tsx';
-import { GoogleDrivePanel } from './components/GoogleDrivePanel.tsx';
-import { RoadmapPanel } from './components/RoadmapPanel.tsx';
-import { VideoPlaybackSuite } from './components/VideoPlaybackSuite.tsx';
-import { SocialGatesPanel } from './components/SocialGatesPanel.tsx';
-import { AgentInterviewRoom } from './components/AgentInterviewRoom.tsx';
 import { EngineEditorModal } from './components/EngineEditorModal.tsx';
 import { EngineIcon } from './components/EngineIcon.tsx';
-import { LiveStorefrontMockup } from './components/LiveStorefrontMockup.tsx';
 import type {
   MockupOrder,
   PersonalClientMockupData,
 } from './components/PersonalClientMockupView.tsx';
+
+// Lazy-loaded heavy secondary workspace views for snappier initial load & smaller main bundle
+const TrendScoutPanel = lazy(() =>
+  import('./components/TrendScoutPanel.tsx').then((m) => ({ default: m.TrendScoutPanel }))
+);
+const VideoPlaybackSuite = lazy(() =>
+  import('./components/VideoPlaybackSuite.tsx').then((m) => ({ default: m.VideoPlaybackSuite }))
+);
+const AgentInterviewRoom = lazy(() =>
+  import('./components/AgentInterviewRoom.tsx').then((m) => ({ default: m.AgentInterviewRoom }))
+);
+const RoadmapPanel = lazy(() =>
+  import('./components/RoadmapPanel.tsx').then((m) => ({ default: m.RoadmapPanel }))
+);
+const SocialGatesPanel = lazy(() =>
+  import('./components/SocialGatesPanel.tsx').then((m) => ({ default: m.SocialGatesPanel }))
+);
+const LedgersPanel = lazy(() =>
+  import('./components/LedgersPanel.tsx').then((m) => ({ default: m.LedgersPanel }))
+);
+const GoogleDrivePanel = lazy(() =>
+  import('./components/GoogleDrivePanel.tsx').then((m) => ({ default: m.GoogleDrivePanel }))
+);
+const GithubKitPanel = lazy(() =>
+  import('./components/GithubKitPanel.tsx').then((m) => ({ default: m.GithubKitPanel }))
+);
+const LiveStorefrontMockup = lazy(() =>
+  import('./components/LiveStorefrontMockup.tsx').then((m) => ({ default: m.LiveStorefrontMockup }))
+);
 
 type StaticStudioView =
   | 'overview'
@@ -173,6 +199,7 @@ const DEFAULT_FALLBACK_STATE: StudioState = {
         trendJacking: 0,
         seoDirectory: 0,
       },
+      customEngineEarnings: {},
       projectionScenario: 'base',
       avgViewsPerPost: 4500,
       blendedRpmUsd: 2.4,
@@ -190,10 +217,12 @@ const DEFAULT_FALLBACK_STATE: StudioState = {
       dailyTokenLimit: 500000,
       monthlyHardUsdCeiling: 0,
       paidFallbackOnFreeFail: true,
+      leanTokenMode: true,
     },
     roadmapItems: [],
     customEngines: DEFAULT_CUSTOM_ENGINES,
     engineOverrides: {},
+    engineOrder: [],
   },
   winners: [],
   history: [],
@@ -317,6 +346,7 @@ export default function App() {
   const [tabPickerOpen, setTabPickerOpen] = useState(false);
   const tabPickerRef = useRef<HTMLDivElement | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [roadmapClientFilter, setRoadmapClientFilter] = useState<string>('all');
   const [state, setState] = useState<StudioState>(
     () => readLocalStateMirror() ?? DEFAULT_FALLBACK_STATE
   );
@@ -435,12 +465,23 @@ export default function App() {
     engine: RevenueEngineDefinition | null;
   }>({ open: false, mode: 'create', engine: null });
 
+  // Sidebar Revenue Engines reorder & inline rename state
+  const [editingEngines, setEditingEngines] = useState(false);
+  const [draggedEngineId, setDraggedEngineId] = useState<string | null>(null);
+  const [dragOverEngineId, setDragOverEngineId] = useState<string | null>(null);
+  const [renamingEngineId, setRenamingEngineId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
   // Firebase Auth & Cloud Sync state
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const syncedUidRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    installClientErrorCollector();
+  }, []);
 
   useEffect(() => {
     fetchStudioState()
@@ -615,6 +656,51 @@ export default function App() {
     await handleSaveConfig({ engineOverrides: nextOverrides });
   };
 
+  const handleMoveEngine = async (engineId: string, direction: -1 | 1) => {
+    const currentIds = studioEngines.map((e) => e.id);
+    const idx = currentIds.indexOf(engineId);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= currentIds.length) return;
+    const nextIds = [...currentIds];
+    const [moved] = nextIds.splice(idx, 1);
+    nextIds.splice(targetIdx, 0, moved);
+    await handleSaveConfig({ engineOrder: nextIds });
+  };
+
+  const handleReorderEngine = async (sourceId: string, targetId: string) => {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const currentIds = studioEngines.map((e) => e.id);
+    const fromIdx = currentIds.indexOf(sourceId);
+    const toIdx = currentIds.indexOf(targetId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const nextIds = [...currentIds];
+    const [moved] = nextIds.splice(fromIdx, 1);
+    nextIds.splice(toIdx, 0, moved);
+    await handleSaveConfig({ engineOrder: nextIds });
+  };
+
+  const handleStartInlineRename = (eng: RevenueEngineDefinition) => {
+    setRenamingEngineId(eng.id);
+    setRenameDraft(stripEngineCodePrefix(eng.shortLabel || eng.name));
+  };
+
+  const handleCommitInlineRename = async (eng: RevenueEngineDefinition) => {
+    const cleaned = stripEngineCodePrefix(renameDraft).trim().slice(0, 60);
+    setRenamingEngineId(null);
+    setRenameDraft('');
+    const currentClean = stripEngineCodePrefix(eng.shortLabel || eng.name);
+    if (!cleaned || cleaned === currentClean) return;
+    await handleSaveEngine({
+      ...eng,
+      name: cleaned,
+      shortLabel: `${eng.code}. ${cleaned}`,
+    });
+  };
+
+  const handleResetEngineOrder = async () => {
+    await handleSaveConfig({ engineOrder: [] });
+  };
+
   const handleDispatchToEngine = (engineId: EngineId, topic: TrendCandidate) => {
     setPrefillTopics((prev) => ({ ...prev, [engineId]: topic }));
     setActiveView(engineId);
@@ -648,6 +734,7 @@ export default function App() {
     detail: string;
     railOrStack: string;
     status: RoadmapItem['status'];
+    clientId?: string;
   }) => {
     const existing = stateRef.current.config.roadmapItems ?? [];
     const created: RoadmapItem = {
@@ -657,6 +744,7 @@ export default function App() {
       detail: item.detail,
       railOrStack: item.railOrStack,
       status: item.status,
+      ...(item.clientId ? { clientId: item.clientId } : {}),
       isCustom: true,
       sortOrder: 0,
     };
@@ -757,44 +845,214 @@ export default function App() {
     </div>
   );
 
+  const hasCustomEngineOrder = (state.config.engineOrder?.length ?? 0) > 0;
+
   const renderSidebarEngines = () => (
     <div className="space-y-1">
-      <div className="flex items-center justify-between px-3">
+      <div className="flex items-center justify-between gap-2 px-3">
         <p className="text-[11px] font-medium text-slate-500">Revenue Engines</p>
-        <button
-          type="button"
-          onClick={() => {
-            setEngineModal({ open: true, mode: 'create', engine: null });
-            setMobileMenuOpen(false);
-          }}
-          className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-400 hover:text-emerald-300 whitespace-nowrap shrink-0"
-          title="Create a new Revenue Engine"
-        >
-          <Plus className="h-3 w-3" />
-          <span>New</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {editingEngines ? (
+            <>
+              {hasCustomEngineOrder && (
+                <button
+                  type="button"
+                  onClick={() => void handleResetEngineOrder()}
+                  className="inline-flex items-center gap-0.5 text-[11px] font-medium text-slate-400 hover:text-slate-200 whitespace-nowrap shrink-0"
+                  title="Reset engine order to default"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Reset</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingEngines(false);
+                  setRenamingEngineId(null);
+                  setDraggedEngineId(null);
+                  setDragOverEngineId(null);
+                }}
+                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-400 hover:text-emerald-300 whitespace-nowrap shrink-0"
+                title="Finish reordering and renaming"
+              >
+                <Check className="h-3 w-3" />
+                <span>Done</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setEditingEngines(true)}
+                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-slate-400 hover:text-slate-200 whitespace-nowrap shrink-0"
+                title="Reorder or rename revenue engines"
+              >
+                <Pencil className="h-2.5 w-2.5" />
+                <span>Edit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEngineModal({ open: true, mode: 'create', engine: null });
+                  setMobileMenuOpen(false);
+                }}
+                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-400 hover:text-emerald-300 whitespace-nowrap shrink-0"
+                title="Create a new Revenue Engine"
+              >
+                <Plus className="h-3 w-3" />
+                <span>New</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
-      {studioEngines.map((eng) => {
+
+      {editingEngines && (
+        <p className="px-3 pb-0.5 text-[10px] text-slate-500">
+          Drag, use arrows, or click a name to rename.
+        </p>
+      )}
+
+      {studioEngines.map((eng, idx) => {
         const active = activeView === eng.id;
+        if (!editingEngines) {
+          return (
+            <a
+              key={eng.id}
+              href={buildViewHref(eng.id)}
+              onClick={(e) => handleNavAnchorClick(e, eng.id)}
+              className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-xs font-medium transition-colors whitespace-nowrap ${
+                active
+                  ? 'bg-slate-800/80 text-emerald-400'
+                  : 'text-slate-300 hover:bg-slate-800/40 hover:text-slate-100'
+              }`}
+            >
+              <span
+                className="shrink-0"
+                style={{ color: active ? '#34d399' : eng.accentColor || '#94a3b8' }}
+              >
+                <EngineIcon iconKey={eng.iconKey} className="h-4 w-4" />
+              </span>
+              <span className="truncate">{eng.shortLabel}</span>
+            </a>
+          );
+        }
+
+        const isRenaming = renamingEngineId === eng.id;
+        const isDragging = draggedEngineId === eng.id;
+        const isDragOver = dragOverEngineId === eng.id && draggedEngineId !== eng.id;
+        const displayName = stripEngineCodePrefix(eng.shortLabel || eng.name);
+
         return (
-          <a
+          <div
             key={eng.id}
-            href={buildViewHref(eng.id)}
-            onClick={(e) => handleNavAnchorClick(e, eng.id)}
-            className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-xs font-medium transition-colors whitespace-nowrap ${
-              active
-                ? 'bg-slate-800/80 text-emerald-400'
-                : 'text-slate-300 hover:bg-slate-800/40 hover:text-slate-100'
-            }`}
+            draggable={!isRenaming}
+            onDragStart={(e) => {
+              setDraggedEngineId(eng.id);
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', eng.id);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              if (dragOverEngineId !== eng.id) {
+                setDragOverEngineId(eng.id);
+              }
+            }}
+            onDragLeave={() => {
+              if (dragOverEngineId === eng.id) {
+                setDragOverEngineId(null);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const sourceId = draggedEngineId || e.dataTransfer.getData('text/plain');
+              setDraggedEngineId(null);
+              setDragOverEngineId(null);
+              if (sourceId && sourceId !== eng.id) {
+                void handleReorderEngine(sourceId, eng.id);
+              }
+            }}
+            onDragEnd={() => {
+              setDraggedEngineId(null);
+              setDragOverEngineId(null);
+            }}
+            className={`flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs transition-colors ${
+              isDragOver
+                ? 'border-emerald-500/70 bg-emerald-950/25'
+                : 'border-slate-800 bg-[#111827]/80 hover:border-slate-700'
+            } ${isDragging ? 'opacity-45' : ''}`}
           >
+            <GripVertical
+              className="h-3.5 w-3.5 shrink-0 cursor-grab text-slate-500 active:cursor-grabbing"
+              aria-hidden="true"
+            />
             <span
               className="shrink-0"
-              style={{ color: active ? '#34d399' : eng.accentColor || '#94a3b8' }}
+              style={{ color: eng.accentColor || '#94a3b8' }}
             >
-              <EngineIcon iconKey={eng.iconKey} className="h-4 w-4" />
+              <EngineIcon iconKey={eng.iconKey} className="h-3.5 w-3.5" />
             </span>
-            <span className="truncate">{eng.shortLabel}</span>
-          </a>
+            <span className="font-mono text-[10px] text-slate-500 tabular-nums shrink-0">
+              {eng.code}.
+            </span>
+
+            {isRenaming ? (
+              <input
+                type="text"
+                value={renameDraft}
+                autoFocus
+                maxLength={60}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                onBlur={() => void handleCommitInlineRename(eng)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleCommitInlineRename(eng);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setRenamingEngineId(null);
+                    setRenameDraft('');
+                  }
+                }}
+                aria-label={`Rename ${displayName}`}
+                className="min-w-0 flex-1 rounded border border-emerald-500/60 bg-[#0A0E17] px-1.5 py-0.5 text-xs text-slate-100 focus:outline-none"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleStartInlineRename(eng)}
+                className="min-w-0 flex-1 truncate text-left text-xs font-medium text-slate-200 hover:text-emerald-300"
+                title={`Click to rename "${displayName}"`}
+              >
+                {displayName}
+              </button>
+            )}
+
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                disabled={idx === 0}
+                onClick={() => void handleMoveEngine(eng.id, -1)}
+                aria-label={`Move ${displayName} up`}
+                title="Move up"
+                className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30 disabled:hover:bg-transparent"
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={idx === studioEngines.length - 1}
+                onClick={() => void handleMoveEngine(eng.id, 1)}
+                aria-label={`Move ${displayName} down`}
+                title="Move down"
+                className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30 disabled:hover:bg-transparent"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
         );
       })}
     </div>
@@ -1098,114 +1356,133 @@ export default function App() {
         {/* Active Viewport */}
         <main className="mx-auto w-full max-w-[1240px] flex-1 p-4 sm:p-6 lg:p-8">
           <StudioErrorBoundary>
-          {loadingState && state.runs.length === 0 && state.winners.length === 0 ? (
-            <div className="space-y-4 animate-pulse">
-              <div className="h-8 w-64 rounded bg-slate-800" />
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-                {[1, 2, 3, 4].map((i) => (
-                  <div key={i} className="h-24 rounded-lg bg-slate-800/70" />
-                ))}
-              </div>
-            </div>
-          ) : activeView === 'overview' ? (
-            <OverviewPanel
-              state={state}
-              onSelectView={(v) => setActiveView(v as StudioView)}
-              onSaveConfig={handleSaveConfig}
-              onStateUpdate={handleStateUpdate}
-              onPlayRun={(runId) => {
-                setSelectedPlaybackRunId(runId);
-                setActiveView('playback-suite');
-              }}
-              onOpenCastingRoom={() => setActiveView('casting-room')}
-              onCreateEngine={() =>
-                setEngineModal({ open: true, mode: 'create', engine: null })
+            <Suspense
+              fallback={
+                <div className="space-y-4 animate-pulse">
+                  <div className="h-7 w-56 rounded bg-slate-800/80" />
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    {[1, 2, 3].map((i) => (
+                      <div key={i} className="h-28 rounded-lg border border-slate-800 bg-[#111827]/70" />
+                    ))}
+                  </div>
+                </div>
               }
-              onEditEngine={(engine) =>
-                setEngineModal({ open: true, mode: 'edit', engine })
-              }
-            />
-          ) : activeView === 'scout' ? (
-            <TrendScoutPanel
-              config={state.config}
-              onDispatchToEngine={handleDispatchToEngine}
-              onSaveConfig={handleSaveConfig}
-            />
-          ) : activeView === 'playback-suite' ? (
-            <VideoPlaybackSuite
-              runs={state.runs}
-              selectedRunId={selectedPlaybackRunId}
-              config={state.config}
-              socialGates={state.socialGates}
-              history={state.history}
-              onSaveConfig={handleSaveConfig}
-              onStateUpdate={handleStateUpdate}
-              onPromoteWinner={handlePromoteWinner}
-              onGoToEngine={(eid) => setActiveView(eid)}
-              onOpenGates={() => setActiveView('social-gates')}
-              onOpenGuardrails={() => setActiveView('overview')}
-            />
-          ) : activeView === 'casting-room' ? (
-            <AgentInterviewRoom
-              config={state.config}
-              onSaveConfig={handleSaveConfig}
-              onStateUpdate={handleStateUpdate}
-              onOpenEngine={(eid) => setActiveView(eid)}
-            />
-          ) : activeView === 'roadmap' ? (
-            <RoadmapPanel
-              config={state.config}
-              aiUsageLog={state.aiUsageLog ?? []}
-              modelQuotaLocks={state.modelQuotaLocks ?? {}}
-              onSaveConfig={handleSaveConfig}
-              onStateUpdate={handleStateUpdate}
-              onOpenCastingRoom={() => setActiveView('casting-room')}
-            />
-          ) : activeView === 'social-gates' ? (
-            <SocialGatesPanel
-              gates={state.socialGates ?? []}
-              runs={state.runs}
-              config={state.config}
-              history={state.history}
-              onStateUpdate={handleStateUpdate}
-            />
-          ) : activeView === 'ledgers' ? (
-            <LedgersPanel
-              state={state}
-              onAddWinner={handlePromoteWinner}
-              onDeleteWinner={handleDeleteWinner}
-              onDeleteHistory={handleDeleteHistory}
-              onClearHistory={handleClearHistory}
-              onSaveConfig={handleSaveConfig}
-              onClearAiUsage={handleClearAiUsage}
-            />
-          ) : activeView === 'google-drive' ? (
-            <GoogleDrivePanel
-              state={state}
-              onDispatchDriveNote={handleDispatchDriveNote}
-              onPromoteToRoadmap={handlePromoteDriveIdeaToRoadmap}
-            />
-          ) : activeView === 'github-kit' ? (
-            <GithubKitPanel state={state} />
-          ) : (
-            <EngineWorkspace
-              engineId={activeView}
-              state={state}
-              ownerUid={user?.uid ?? null}
-              prefillTopic={prefillTopics[activeView] ?? null}
-              onRunPipeline={handleRunPipeline}
-              onPromoteWinner={handlePromoteWinner}
-              onSaveConfig={handleSaveConfig}
-              onStateUpdate={handleStateUpdate}
-              onOpenPlaybackSuite={() => setActiveView('playback-suite')}
-              onOpenGates={() => setActiveView('social-gates')}
-              onOpenGuardrails={() => setActiveView('overview')}
-              onOpenCastingRoom={() => setActiveView('casting-room')}
-              onEditEngine={(engine) =>
-                setEngineModal({ open: true, mode: 'edit', engine })
-              }
-            />
-          )}
+            >
+              {loadingState && state.runs.length === 0 && state.winners.length === 0 ? (
+                <div className="space-y-4 animate-pulse">
+                  <div className="h-8 w-64 rounded bg-slate-800" />
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+                    {[1, 2, 3, 4].map((i) => (
+                      <div key={i} className="h-24 rounded-lg bg-slate-800/70" />
+                    ))}
+                  </div>
+                </div>
+              ) : activeView === 'overview' ? (
+                <OverviewPanel
+                  state={state}
+                  onSelectView={(v) => setActiveView(v as StudioView)}
+                  onSaveConfig={handleSaveConfig}
+                  onStateUpdate={handleStateUpdate}
+                  onPlayRun={(runId) => {
+                    setSelectedPlaybackRunId(runId);
+                    setActiveView('playback-suite');
+                  }}
+                  onOpenCastingRoom={() => setActiveView('casting-room')}
+                  onCreateEngine={() =>
+                    setEngineModal({ open: true, mode: 'create', engine: null })
+                  }
+                  onEditEngine={(engine) =>
+                    setEngineModal({ open: true, mode: 'edit', engine })
+                  }
+                  onLogBugToRoadmap={handlePromoteDriveIdeaToRoadmap}
+                />
+              ) : activeView === 'scout' ? (
+                <TrendScoutPanel
+                  config={state.config}
+                  onDispatchToEngine={handleDispatchToEngine}
+                  onSaveConfig={handleSaveConfig}
+                />
+              ) : activeView === 'playback-suite' ? (
+                <VideoPlaybackSuite
+                  runs={state.runs}
+                  selectedRunId={selectedPlaybackRunId}
+                  config={state.config}
+                  socialGates={state.socialGates}
+                  history={state.history}
+                  onSaveConfig={handleSaveConfig}
+                  onStateUpdate={handleStateUpdate}
+                  onPromoteWinner={handlePromoteWinner}
+                  onGoToEngine={(eid) => setActiveView(eid)}
+                  onOpenGates={() => setActiveView('social-gates')}
+                  onOpenGuardrails={() => setActiveView('overview')}
+                />
+              ) : activeView === 'casting-room' ? (
+                <AgentInterviewRoom
+                  config={state.config}
+                  onSaveConfig={handleSaveConfig}
+                  onStateUpdate={handleStateUpdate}
+                  onOpenEngine={(eid) => setActiveView(eid)}
+                />
+              ) : activeView === 'roadmap' ? (
+                <RoadmapPanel
+                  config={state.config}
+                  aiUsageLog={state.aiUsageLog ?? []}
+                  modelQuotaLocks={state.modelQuotaLocks ?? {}}
+                  initialClientFilter={roadmapClientFilter}
+                  onSaveConfig={handleSaveConfig}
+                  onStateUpdate={handleStateUpdate}
+                  onOpenCastingRoom={() => setActiveView('casting-room')}
+                />
+              ) : activeView === 'social-gates' ? (
+                <SocialGatesPanel
+                  gates={state.socialGates ?? []}
+                  runs={state.runs}
+                  config={state.config}
+                  history={state.history}
+                  onStateUpdate={handleStateUpdate}
+                />
+              ) : activeView === 'ledgers' ? (
+                <LedgersPanel
+                  state={state}
+                  onAddWinner={handlePromoteWinner}
+                  onDeleteWinner={handleDeleteWinner}
+                  onDeleteHistory={handleDeleteHistory}
+                  onClearHistory={handleClearHistory}
+                  onSaveConfig={handleSaveConfig}
+                  onClearAiUsage={handleClearAiUsage}
+                />
+              ) : activeView === 'google-drive' ? (
+                <GoogleDrivePanel
+                  state={state}
+                  onDispatchDriveNote={handleDispatchDriveNote}
+                  onPromoteToRoadmap={handlePromoteDriveIdeaToRoadmap}
+                />
+              ) : activeView === 'github-kit' ? (
+                <GithubKitPanel state={state} />
+              ) : (
+                <EngineWorkspace
+                  engineId={activeView}
+                  state={state}
+                  ownerUid={user?.uid ?? null}
+                  prefillTopic={prefillTopics[activeView] ?? null}
+                  onRunPipeline={handleRunPipeline}
+                  onPromoteWinner={handlePromoteWinner}
+                  onSaveConfig={handleSaveConfig}
+                  onStateUpdate={handleStateUpdate}
+                  onOpenPlaybackSuite={() => setActiveView('playback-suite')}
+                  onOpenGates={() => setActiveView('social-gates')}
+                  onOpenGuardrails={() => setActiveView('overview')}
+                  onOpenCastingRoom={() => setActiveView('casting-room')}
+                  onEditEngine={(engine) =>
+                    setEngineModal({ open: true, mode: 'edit', engine })
+                  }
+                  onOpenMainRoadmapForClient={(clientId) => {
+                    setRoadmapClientFilter(clientId);
+                    setActiveView('roadmap');
+                  }}
+                />
+              )}
+            </Suspense>
           </StudioErrorBoundary>
         </main>
       </div>
@@ -1224,12 +1501,14 @@ export default function App() {
       />
 
       {standalonePreview && standaloneMockup?.storefront && (
-        <LiveStorefrontMockup
-          data={standaloneMockup}
-          onOrderPlaced={handleStandaloneOrderPlaced}
-          onSwitchToManager={() => exitStandalonePreview('roadmap')}
-          onClose={() => exitStandalonePreview('roadmap')}
-        />
+        <Suspense fallback={null}>
+          <LiveStorefrontMockup
+            data={standaloneMockup}
+            onOrderPlaced={handleStandaloneOrderPlaced}
+            onSwitchToManager={() => exitStandalonePreview('roadmap')}
+            onClose={() => exitStandalonePreview('roadmap')}
+          />
+        </Suspense>
       )}
     </div>
   );

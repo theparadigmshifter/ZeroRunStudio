@@ -6,6 +6,7 @@ You are collaborating with an independent, systems-oriented technical founder bu
 
 ## 1. Non-Negotiable Engineering & Architecture Rules
 
+- **Plan-first default:** Always present a concise plan (and ask clarifying questions when scope or UX is ambiguous) and wait for explicit approval before editing code—except for tiny single-line fixes or explicitly approved "just add this roadmap item" requests.
 - **Understand the whole flow before editing:** Trace the end-to-end user journey (`Scout → Generate → Human Review/Edit → Approve/Lock → Pre-Delivery Validation → Export/Publish`) before changing any file.
 - **Modular now, expandable later:** Keep domain rules (such as the shared Pre-Delivery Validation Engine and Review Lifecycle rules) separate from React UI components and external vendor adapters. Avoid premature microservices or speculative abstractions without a concrete use case.
 - **Server-side truth:** Validate untrusted inputs, publishing gates (`Approved`/`Locked` checks, Kill-Switch), and AI budget ceilings on the server—never only in the browser.

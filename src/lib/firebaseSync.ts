@@ -148,6 +148,35 @@ function buildSettingsFields(config: StudioConfig) {
     ? config.revenueGoals.projectionScenario
     : 'base';
 
+  const rawCustomEarnings = config.revenueGoals?.customEngineEarnings;
+  const customEngineEarnings: Record<string, number> = {};
+  if (rawCustomEarnings && typeof rawCustomEarnings === 'object') {
+    for (const [key, val] of Object.entries(rawCustomEarnings).slice(0, 20)) {
+      const k = key.trim();
+      if (ENGINE_ID_REGEX.test(k)) {
+        customEngineEarnings[k] = clampNum(val, 0, 10000000, 0);
+      }
+    }
+  }
+
+  const rawStream = config.revenueGoals?.streamAssumptions;
+  const streamAssumptions = rawStream
+    ? {
+        musicMonthlyStreams: clampNum(rawStream.musicMonthlyStreams, 0, 100000000, 22000),
+        musicBandcampUnits: clampNum(rawStream.musicBandcampUnits, 0, 100000, 18),
+        musicSyncDealsPerYear: clampNum(rawStream.musicSyncDealsPerYear, 0, 200, 2),
+        pluginMonthlyUnits: clampNum(rawStream.pluginMonthlyUnits, 0, 100000, 28),
+        pluginPriceUsd: clampNum(rawStream.pluginPriceUsd, 0, 5000, 49),
+      }
+    : undefined;
+
+  const engineOrder = Array.isArray(config.engineOrder)
+    ? config.engineOrder
+        .filter((id): id is string => typeof id === 'string' && ENGINE_ID_REGEX.test(id.trim()))
+        .map((id) => id.trim())
+        .slice(0, 30)
+    : undefined;
+
   return {
     killSwitchActive: Boolean(config.killSwitchActive),
     dailyPostCap: clampInt(config.dailyPostCap, 1, 20, 3),
@@ -195,6 +224,8 @@ function buildSettingsFields(config: StudioConfig) {
           0
         ),
       },
+      customEngineEarnings,
+      ...(streamAssumptions ? { streamAssumptions } : {}),
     },
     socialAutoPost: {
       masterEnabled: Boolean(config.socialAutoPost?.masterEnabled),
@@ -209,6 +240,7 @@ function buildSettingsFields(config: StudioConfig) {
       dailyTokenLimit: clampInt(config.aiBudget?.dailyTokenLimit, 5000, 5000000, 250000),
       monthlyHardUsdCeiling: clampNum(config.aiBudget?.monthlyHardUsdCeiling, 0, 1000, 0),
       paidFallbackOnFreeFail: config.aiBudget?.paidFallbackOnFreeFail ?? true,
+      leanTokenMode: config.aiBudget?.leanTokenMode ?? true,
     },
     ...(Array.isArray(config.customEngines)
       ? { customEngines: stripUndefinedDeep(config.customEngines.slice(0, 20)) }
@@ -220,6 +252,7 @@ function buildSettingsFields(config: StudioConfig) {
           ),
         }
       : {}),
+    ...(engineOrder !== undefined ? { engineOrder } : {}),
     ...(Array.isArray(config.hiredAgents)
       ? { hiredAgents: stripUndefinedDeep(config.hiredAgents.slice(0, 20)) }
       : {}),
@@ -387,6 +420,9 @@ function buildRoadmapMutableFields(item: RoadmapItem) {
     railOrStack: safeStr(item.railOrStack, 160),
     status: VALID_ROADMAP_STATUSES.has(item.status) ? item.status : 'planned',
   };
+  if (typeof item.clientId === 'string' && ENGINE_ID_REGEX.test(item.clientId.trim())) {
+    fields.clientId = item.clientId.trim();
+  }
   if (typeof item.sortOrder === 'number' && Number.isFinite(item.sortOrder)) {
     fields.sortOrder = clampInt(item.sortOrder, 0, 500, 0);
   }
@@ -593,6 +629,9 @@ export async function loadCloudStudioState(
         railOrStack: String(data.railOrStack ?? ''),
         status: (data.status as RoadmapItem['status']) ?? 'planned',
         isCustom: Boolean(data.isCustom),
+        ...(typeof data.clientId === 'string' && data.clientId.trim().length > 0
+          ? { clientId: data.clientId.trim() }
+          : {}),
         ...(typeof data.sortOrder === 'number' ? { sortOrder: data.sortOrder } : {}),
         ...(typeof data.progressPercent === 'number'
           ? { progressPercent: data.progressPercent }
@@ -777,11 +816,65 @@ export async function loadCloudStudioState(
     voiceRate: String(s.voiceRate ?? fallbackState.config.voiceRate),
     defaultQualityTier: validTier(s.defaultQualityTier),
     affiliates: (s.affiliates as StudioConfig['affiliates']) ?? fallbackState.config.affiliates,
-    revenueGoals:
-      (s.revenueGoals as StudioConfig['revenueGoals']) ?? fallbackState.config.revenueGoals,
+    revenueGoals: {
+      ...fallbackState.config.revenueGoals,
+      ...((s.revenueGoals as Partial<StudioConfig['revenueGoals']>) ?? {}),
+      earningsByEngine: {
+        ...fallbackState.config.revenueGoals.earningsByEngine,
+        ...(((s.revenueGoals as Partial<StudioConfig['revenueGoals']>)?.earningsByEngine) ?? {}),
+      },
+      customEngineEarnings: {
+        ...(fallbackState.config.revenueGoals.customEngineEarnings ?? {}),
+        ...(((s.revenueGoals as Partial<StudioConfig['revenueGoals']>)?.customEngineEarnings) ?? {}),
+      },
+      ...(fallbackState.config.revenueGoals.streamAssumptions ||
+      (s.revenueGoals as Partial<StudioConfig['revenueGoals']>)?.streamAssumptions
+        ? {
+            streamAssumptions: {
+              ...(fallbackState.config.revenueGoals.streamAssumptions ?? {
+                musicMonthlyStreams: 22000,
+                musicBandcampUnits: 18,
+                musicSyncDealsPerYear: 2,
+                pluginMonthlyUnits: 28,
+                pluginPriceUsd: 49,
+              }),
+              ...(((s.revenueGoals as Partial<StudioConfig['revenueGoals']>)?.streamAssumptions) ??
+                {}),
+            },
+          }
+        : {}),
+    },
     socialAutoPost:
       (s.socialAutoPost as StudioConfig['socialAutoPost']) ?? fallbackState.config.socialAutoPost,
-    aiBudget: (s.aiBudget as StudioConfig['aiBudget']) ?? fallbackState.config.aiBudget,
+    aiBudget: {
+      dailyCallLimit:
+        (s.aiBudget as Partial<NonNullable<StudioConfig['aiBudget']>> | undefined)
+          ?.dailyCallLimit ??
+        fallbackState.config.aiBudget?.dailyCallLimit ??
+        40,
+      dailyTokenLimit:
+        (s.aiBudget as Partial<NonNullable<StudioConfig['aiBudget']>> | undefined)
+          ?.dailyTokenLimit ??
+        fallbackState.config.aiBudget?.dailyTokenLimit ??
+        250000,
+      monthlyHardUsdCeiling:
+        (s.aiBudget as Partial<NonNullable<StudioConfig['aiBudget']>> | undefined)
+          ?.monthlyHardUsdCeiling ??
+        fallbackState.config.aiBudget?.monthlyHardUsdCeiling ??
+        0,
+      paidFallbackOnFreeFail:
+        (s.aiBudget as Partial<NonNullable<StudioConfig['aiBudget']>> | undefined)
+          ?.paidFallbackOnFreeFail ??
+        fallbackState.config.aiBudget?.paidFallbackOnFreeFail ??
+        true,
+      leanTokenMode:
+        typeof (s.aiBudget as Partial<NonNullable<StudioConfig['aiBudget']>> | undefined)
+          ?.leanTokenMode === 'boolean'
+          ? Boolean(
+              (s.aiBudget as Partial<NonNullable<StudioConfig['aiBudget']>>).leanTokenMode
+            )
+          : fallbackState.config.aiBudget?.leanTokenMode ?? true,
+    },
     roadmapItems: mergedRoadmapItems,
     customEngines: mergeCoreClientEngines(
       Array.isArray(s.customEngines)
@@ -792,6 +885,9 @@ export async function loadCloudStudioState(
       s.engineOverrides && typeof s.engineOverrides === 'object'
         ? (s.engineOverrides as StudioConfig['engineOverrides'])
         : fallbackState.config.engineOverrides,
+    engineOrder: Array.isArray(s.engineOrder)
+      ? (s.engineOrder as string[])
+      : fallbackState.config.engineOrder,
     hiredAgents: Array.isArray(s.hiredAgents)
       ? (s.hiredAgents as StudioConfig['hiredAgents'])
       : fallbackState.config.hiredAgents,
@@ -878,6 +974,7 @@ export async function syncConfigToCloud(
       prior.detail !== item.detail ||
       prior.railOrStack !== item.railOrStack ||
       prior.status !== item.status ||
+      prior.clientId !== item.clientId ||
       prior.sortOrder !== item.sortOrder ||
       prior.progressPercent !== item.progressPercent ||
       prior.statusSummary !== item.statusSummary ||

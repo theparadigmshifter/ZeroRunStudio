@@ -38,6 +38,7 @@ interface DriveRecursiveTriageSectionProps {
     detail: string;
     railOrStack: string;
     status: RoadmapItem['status'];
+    clientId?: string;
   }) => Promise<void>;
 }
 
@@ -373,12 +374,19 @@ export const DriveRecursiveTriageSection: React.FC<DriveRecursiveTriageSectionPr
     setPromotingId(idea.id);
     setError(null);
     try {
+      const mappedClientId =
+        idea.bucket === 'paradigm_shifter'
+          ? 'paradigm-shifter-dnb'
+          : idea.bucket === 'sonic_architects'
+            ? 'sonic-architects'
+            : 'zerorun-core';
       await onPromoteToRoadmap({
         phase: idea.recommendedPhase,
         title: idea.title,
         detail: `${idea.summary} Next action: ${idea.nextAction} (Source: ${idea.sourcePath})`.slice(0, 580),
         railOrStack: `Drive Triage · ${BUCKET_META[idea.bucket].label}`,
         status: idea.bucket === 'attack_next' ? 'do_now' : 'planned',
+        clientId: mappedClientId,
       });
       setPromotedIds((prev) => new Set(prev).add(idea.id));
       setNotice(`Promoted "${idea.title}" to the App Roadmap.`);
