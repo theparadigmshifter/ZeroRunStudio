@@ -25,6 +25,7 @@ import type {
   EngineId,
   QualityTier,
   RevenueEngineDefinition,
+  RoadmapItem,
   StudioConfig,
   StudioState,
   TrendCandidate,
@@ -641,6 +642,27 @@ export default function App() {
     handleDispatchToEngine(engineId, candidate);
   };
 
+  const handlePromoteDriveIdeaToRoadmap = async (item: {
+    phase: RoadmapItem['phase'];
+    title: string;
+    detail: string;
+    railOrStack: string;
+    status: RoadmapItem['status'];
+  }) => {
+    const existing = stateRef.current.config.roadmapItems ?? [];
+    const created: RoadmapItem = {
+      id: `rm-drive-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      phase: item.phase,
+      title: item.title,
+      detail: item.detail,
+      railOrStack: item.railOrStack,
+      status: item.status,
+      isCustom: true,
+      sortOrder: 0,
+    };
+    await handleSaveConfig({ roadmapItems: [created, ...existing] });
+  };
+
   const handleRunPipeline = async (params: {
     engineId: EngineId;
     topicTitle: string;
@@ -1161,6 +1183,7 @@ export default function App() {
             <GoogleDrivePanel
               state={state}
               onDispatchDriveNote={handleDispatchDriveNote}
+              onPromoteToRoadmap={handlePromoteDriveIdeaToRoadmap}
             />
           ) : activeView === 'github-kit' ? (
             <GithubKitPanel state={state} />
@@ -1168,6 +1191,7 @@ export default function App() {
             <EngineWorkspace
               engineId={activeView}
               state={state}
+              ownerUid={user?.uid ?? null}
               prefillTopic={prefillTopics[activeView] ?? null}
               onRunPipeline={handleRunPipeline}
               onPromoteWinner={handlePromoteWinner}

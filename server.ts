@@ -23,12 +23,16 @@ import {
   clearHistoryEntries,
   countRunsToday,
   emptyTrashRuns,
+  loadMusicDistributionState,
   loadStudioState,
+  loadVibeCheckpoints,
   patchRunArtifact,
   permanentlyDeleteRun,
   recordPipelineRun,
   removeHistoryEntry,
   removeWinnerEntry,
+  saveMusicDistributionState,
+  saveVibeCheckpoints,
   updateRunAgentStep,
   updateRunContent,
   updateRunLifecycle,
@@ -46,11 +50,13 @@ import {
   checkRoadmapItemsStatusBatch,
   executeEnginePipeline,
   generateFieldIdeas,
+  generateMusicReleasePack,
   generateRecruitApplicants,
   generateSearchIdeas,
   interviewRecruitApplicant,
   rewriteAgentText,
   suggestInspirationPacks,
+  triageDriveDocuments,
 } from './server/geminiAgents.ts';
 import { synthesizeStudioVoiceover } from './server/ttsService.ts';
 import type { GeminiVoiceName, VoiceoverTierId } from './src/lib/voiceoverCatalog.ts';
@@ -1796,6 +1802,87 @@ async function startServer() {
     } catch {
       res.status(404).json({ error: 'Media asset not found.' });
     }
+  });
+
+  // Google Drive Recursive Project Audit & Gemini Idea Triage
+  app.post('/api/drive/triage', async (req, res) => {
+    try {
+      const body = req.body as {
+        folderLabel?: string;
+        docs?: Array<{
+          id: string;
+          name: string;
+          relativePath: string;
+          modifiedTime?: string;
+          excerpt: string;
+        }>;
+      };
+      if (!body || !Array.isArray(body.docs) || body.docs.length === 0) {
+        res.status(400).json({ error: 'At least one readable document excerpt is required.' });
+        return;
+      }
+      const result = await triageDriveDocuments({
+        folderLabel: typeof body.folderLabel === 'string' && body.folderLabel.trim()
+          ? body.folderLabel.trim().slice(0, 180)
+          : 'Google Drive Audit',
+        docs: body.docs,
+      });
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to triage Drive documents.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  // Paradigm Shifter DnB · Music Management & Distribution Chain
+  app.get('/api/music/chain', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(loadMusicDistributionState());
+  });
+
+  app.put('/api/music/chain', (req, res) => {
+    const body = req.body as Partial<import('./src/types.ts').MusicDistributionState>;
+    if (!body || !Array.isArray(body.releases) || !Array.isArray(body.outreach)) {
+      res.status(400).json({ error: 'Valid releases and outreach arrays are required.' });
+      return;
+    }
+    const saved = saveMusicDistributionState({
+      releases: body.releases,
+      outreach: body.outreach,
+      updatedAt: new Date().toISOString(),
+    });
+    res.json(saved);
+  });
+
+  app.post('/api/music/generate-pack', async (req, res) => {
+    try {
+      const body = req.body as { release?: import('./src/types.ts').MusicReleaseRecord };
+      if (!body?.release || typeof body.release.title !== 'string' || !body.release.title.trim()) {
+        res.status(400).json({ error: 'A valid release record is required.' });
+        return;
+      }
+      const pack = await generateMusicReleasePack(body.release);
+      res.json({ pack });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to generate music release pack.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  // Sonic Architects · Vibe Selectha Checkpoints
+  app.get('/api/vibe/checkpoints', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ checkpoints: loadVibeCheckpoints() });
+  });
+
+  app.put('/api/vibe/checkpoints', (req, res) => {
+    const body = req.body as { checkpoints?: import('./src/types.ts').VibeCheckpoint[] };
+    if (!body || !Array.isArray(body.checkpoints)) {
+      res.status(400).json({ error: 'Valid checkpoints array is required.' });
+      return;
+    }
+    const saved = saveVibeCheckpoints(body.checkpoints);
+    res.json({ checkpoints: saved });
   });
 
   // Vite dev middleware or static production build

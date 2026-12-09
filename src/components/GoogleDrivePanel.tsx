@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  FolderSearch,
   FolderSync,
   Lock,
   LogOut,
@@ -15,7 +16,8 @@ import {
   Send,
   Trash2,
 } from 'lucide-react';
-import type { EngineId, PipelineRun, StudioState } from '../types.ts';
+import type { EngineId, PipelineRun, RoadmapItem, StudioState } from '../types.ts';
+import { DriveRecursiveTriageSection } from './DriveRecursiveTriageSection.tsx';
 import {
   driveLogout,
   getDriveAccessToken,
@@ -41,6 +43,13 @@ interface PrivatePdfItem {
 interface GoogleDrivePanelProps {
   state: StudioState;
   onDispatchDriveNote: (engineId: EngineId, title: string, snippet: string) => void;
+  onPromoteToRoadmap: (item: {
+    phase: RoadmapItem['phase'];
+    title: string;
+    detail: string;
+    railOrStack: string;
+    status: RoadmapItem['status'];
+  }) => Promise<void>;
 }
 
 type PendingMutation =
@@ -185,7 +194,9 @@ function buildRunExportPayload(run: PipelineRun): {
 export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
   state,
   onDispatchDriveNote,
+  onPromoteToRoadmap,
 }) => {
+  const [driveTab, setDriveTab] = useState<'triage' | 'files'>('triage');
   const [needsAuth, setNeedsAuth] = useState(true);
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(() => getDriveAccessToken());
@@ -498,21 +509,50 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
           </h1>
         </div>
 
-        {!needsAuth && token && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-slate-400">
-              {user?.email ?? 'Connected'}
-            </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-md border border-slate-800 bg-[#111827] p-0.5 text-xs">
             <button
               type="button"
-              onClick={() => void handleLogout()}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#111827] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 whitespace-nowrap shrink-0"
+              onClick={() => setDriveTab('triage')}
+              className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-medium transition-colors whitespace-nowrap ${
+                driveTab === 'triage'
+                  ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
             >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Sign Out</span>
+              <FolderSearch className="h-3.5 w-3.5" />
+              <span>Project Audit & Triage</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDriveTab('files')}
+              className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-medium transition-colors whitespace-nowrap ${
+                driveTab === 'files'
+                  ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <FolderSync className="h-3.5 w-3.5" />
+              <span>Drive Files & Ledger Sync</span>
             </button>
           </div>
-        )}
+
+          {!needsAuth && token && (
+            <>
+              <span className="text-xs text-slate-400">
+                {user?.email ?? 'Connected'}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#111827] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 whitespace-nowrap shrink-0"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Sign Out</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -639,23 +679,26 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
       )}
 
       {needsAuth || !token ? (
-        <div className="rounded-lg border border-slate-800 bg-[#111827] p-8 text-center">
-          <h2 className="text-lg font-semibold text-slate-100">
-            Connect Google Drive to ZeroRun Studio
-          </h2>
-          <p className="mx-auto mt-2 max-w-lg text-sm text-slate-400">
-            Sign in with your Google account to browse Drive docs, import briefs straight into
-            your content engines, and back up your{' '}
-            <span className="font-mono text-slate-200">winners.json</span> and{' '}
-            <span className="font-mono text-slate-200">history.json</span> ledgers.
-          </p>
+        <div className="rounded-lg border border-slate-800 bg-[#111827] p-6">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-base font-semibold text-slate-100">
+                Connect Google Drive to ZeroRun Studio
+              </h2>
+              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-400">
+                Sign in with Google to recursively scan{' '}
+                <span className="font-mono text-slate-200">AI Audio Describer / Claude Chat docs</span>,
+                browse Drive docs, import briefs into engines, and back up your{' '}
+                <span className="font-mono text-slate-200">winners.json</span> and{' '}
+                <span className="font-mono text-slate-200">history.json</span> ledgers.
+              </p>
+            </div>
 
-          <div className="mt-6 flex justify-center">
             <button
               type="button"
               disabled={isLoggingIn}
               onClick={() => void handleLogin()}
-              className="inline-flex h-10 items-center gap-3 rounded border border-slate-300 bg-white px-4 text-sm font-medium text-slate-900 shadow-sm transition-colors hover:bg-slate-100 disabled:opacity-60"
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-3 rounded border border-slate-300 bg-white px-4 text-sm font-medium text-slate-900 shadow-sm transition-colors hover:bg-slate-100 disabled:opacity-60 whitespace-nowrap"
             >
               <svg
                 version="1.1"
@@ -685,7 +728,15 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
             </button>
           </div>
         </div>
-      ) : (
+      ) : null}
+
+      {driveTab === 'triage' ? (
+        <DriveRecursiveTriageSection
+          token={!needsAuth && token ? token : null}
+          onDispatchDriveNote={onDispatchDriveNote}
+          onPromoteToRoadmap={onPromoteToRoadmap}
+        />
+      ) : !needsAuth && token ? (
         <div className="space-y-6">
           {/* Action Toolbar */}
           <div className="flex flex-col gap-3 rounded-lg border border-slate-800 bg-[#111827] p-4 lg:flex-row lg:items-center lg:justify-between">
@@ -843,10 +894,12 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
                       <div className="flex flex-wrap gap-2">
                         {(
                           [
-                            ['satire-commentary', 'Engine 1 (Satire)'],
-                            ['vintage-comic', 'Engine 2 (Comic)'],
-                            ['trend-jacking', 'Engine 3 (Trend-Jack)'],
-                            ['seo-directory', 'Engine 4 (SEO)'],
+                            ['satire-commentary', '01. Satire'],
+                            ['vintage-comic', '02. Comic'],
+                            ['trend-jacking', '03. Trend-Jack'],
+                            ['seo-directory', '04. SEO'],
+                            ['paradigm-shifter-dnb', '06. Paradigm Shifter DnB'],
+                            ['sonic-architects', '07. Sonic Architects'],
                           ] as Array<[EngineId, string]>
                         ).map(([id, label]) => (
                           <button
@@ -878,7 +931,7 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
             </div>
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Mandatory Confirmation Modal for Mutating / Destructive Operations */}
       {pendingMutation && (

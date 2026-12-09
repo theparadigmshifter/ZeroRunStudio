@@ -561,6 +561,156 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MusicRelease": {
+      "title": "MusicRelease",
+      "description": "Paradigm Shifter DnB release record with 4-pillar distribution readiness checklist and AI pitch pack.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "releaseType": {
+          "type": "string",
+          "enum": ["Single", "EP", "VIP / Remix", "LP"]
+        },
+        "subgenre": {
+          "type": "string",
+          "enum": [
+            "Liquid DnB",
+            "Roller / Techstep",
+            "Neurofunk",
+            "Jungle / Halftime",
+            "Dancefloor DnB"
+          ]
+        },
+        "bpm": { "type": "integer" },
+        "musicalKey": { "type": "string", "maxLength": 40 },
+        "releaseDate": { "type": "string", "maxLength": 20 },
+        "distributor": { "type": "string", "maxLength": 120 },
+        "isrc": { "type": "string", "maxLength": 40 },
+        "status": {
+          "type": "string",
+          "enum": ["in_production", "mastered", "submitted_to_distro", "pitched", "released"]
+        },
+        "moodNotes": { "type": "string", "maxLength": 1000 },
+        "bandcampUrl": { "type": "string", "maxLength": 300 },
+        "spotifyUrl": { "type": "string", "maxLength": 300 },
+        "checklist": { "type": "object" },
+        "pitchPack": { "type": "object" },
+        "releaseUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "releaseType",
+        "subgenre",
+        "bpm",
+        "musicalKey",
+        "releaseDate",
+        "distributor",
+        "isrc",
+        "status",
+        "moodNotes",
+        "bandcampUrl",
+        "spotifyUrl",
+        "checklist",
+        "releaseUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MusicOutreach": {
+      "title": "MusicOutreach",
+      "description": "Spotify playlist, sync supervisor, TikTok creator, or label outreach target for Paradigm Shifter DnB.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "channel": {
+          "type": "string",
+          "enum": ["Spotify Playlist", "Sync Agency", "TikTok Creator", "Label / Promo"]
+        },
+        "contactHandle": { "type": "string", "maxLength": 160 },
+        "releaseId": { "type": "string", "maxLength": 128 },
+        "status": {
+          "type": "string",
+          "enum": ["to_pitch", "pitched", "follow_up", "placed", "declined"]
+        },
+        "pitchNote": { "type": "string", "maxLength": 600 },
+        "nextFollowUpDate": { "type": "string", "maxLength": 20 },
+        "targetUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "channel",
+        "contactHandle",
+        "status",
+        "pitchNote",
+        "nextFollowUpDate",
+        "targetUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VibeCheckpoint": {
+      "title": "VibeCheckpoint",
+      "description": "Saved Vibe Selectha Live mix snapshot and Master Chain preset for Sonic Architects.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "trackLabel": { "type": "string", "maxLength": 160 },
+        "vibeState": {
+          "type": "string",
+          "enum": ["idle", "zone", "groove", "clutter"]
+        },
+        "bpm": { "type": "integer" },
+        "lufsShort": { "type": "number" },
+        "declutterDb": { "type": "number" },
+        "note": { "type": "string", "maxLength": 500 },
+        "masterParams": { "type": "object" },
+        "checkpointCreatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "trackLabel",
+        "vibeState",
+        "bpm",
+        "lufsShort",
+        "declutterDb",
+        "note",
+        "masterParams",
+        "checkpointCreatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -605,6 +755,24 @@
         "$ref": "#/entities/RoadmapItem"
       },
       "description": "Roadmap milestones and custom to-dos."
+    },
+    "/users/{userId}/musicReleases/{releaseId}": {
+      "schema": {
+        "$ref": "#/entities/MusicRelease"
+      },
+      "description": "Paradigm Shifter DnB release pipeline and 4-pillar distribution records."
+    },
+    "/users/{userId}/musicOutreach/{targetId}": {
+      "schema": {
+        "$ref": "#/entities/MusicOutreach"
+      },
+      "description": "Paradigm Shifter DnB playlist, TikTok, and sync licensing outreach CRM targets."
+    },
+    "/users/{userId}/vibeCheckpoints/{checkpointId}": {
+      "schema": {
+        "$ref": "#/entities/VibeCheckpoint"
+      },
+      "description": "Sonic Architects Vibe Selectha Live mix checkpoints and Master Chain presets."
     }
   }
 }

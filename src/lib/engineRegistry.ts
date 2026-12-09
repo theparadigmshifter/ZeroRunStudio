@@ -218,7 +218,82 @@ export const DEFAULT_MUSIC_ENGINE: RevenueEngineDefinition = {
   enabled: true,
 };
 
-export const DEFAULT_CUSTOM_ENGINES: RevenueEngineDefinition[] = [DEFAULT_MUSIC_ENGINE];
+export const DEFAULT_PARADIGM_SHIFTER_ENGINE: RevenueEngineDefinition = {
+  id: 'paradigm-shifter-dnb',
+  code: '06',
+  name: 'Paradigm Shifter DnB',
+  shortLabel: '06. Paradigm Shifter DnB',
+  niche: 'Drum & Bass · Spotify Streams · TikTok Traffic · Direct Sales & Sync',
+  monetization: 'Spotify Editorial · Bandcamp Direct VIPs · Sync Licensing · TikTok Sound Viral Loop',
+  yieldNote: 'Multi-Channel Artist & Sync Chain',
+  summary:
+    'Dedicated artist growth & music distribution chain for Paradigm Shifter DnB: 174 BPM TikTok/Reels hook videos, Spotify editorial pitch packages, Bandcamp VIP/stem direct sales funnels, and one-stop sync licensing outreach.',
+  baseArchetype: 'satire-commentary',
+  topicsCovered: ['Drum & Bass Releases', 'Spotify & Playlist Growth', 'TikTok Drop Hooks', 'Sync & Music Placement'],
+  targetCommunities: ['DnB', 'drumandbass', 'liquiddnb', 'neurofunk', 'WeAreTheMusicMakers'],
+  teamVoiceDirective:
+    'You are the creative & music-marketing desk for Paradigm Shifter DnB (174 BPM Drum & Bass, Liquid, Roller, and Neuro producer). Write with authentic underground-to-club DnB authority—tight rhythmic hooks, zero cheesy EDM clichés, strong curiosity in the first 2 seconds for TikTok/Reels drop reveals, clear Bandcamp direct-download CTAs, and crisp sync-ready emotional framing.',
+  inputLabel: 'Release Campaign, TikTok Drop Hook, or Sync Placement Brief',
+  placeholder:
+    'e.g. Behind the 174 BPM Reese bass & amen chop on our upcoming Liquid DnB single (Spotify pre-save + Bandcamp VIP)',
+  presets: [
+    'The 3-second drum switch that saved this 174 BPM liquid DnB drop (TikTok & Reels hook driving Spotify saves)',
+    'Why real-time CRT visualizers + stripped-back mixes beat over-produced tracks on DnB playlists',
+    'Inside a one-stop sync-ready Drum & Bass track: stems, sub weight, and tension builds for trailers & gaming',
+  ],
+  iconKey: 'flame',
+  accentColor: '#f59e0b',
+  isBuiltIn: false,
+  enabled: true,
+};
+
+export const DEFAULT_SONIC_ARCHITECTS_ENGINE: RevenueEngineDefinition = {
+  id: 'sonic-architects',
+  code: '07',
+  name: 'Sonic Architects',
+  shortLabel: '07. Sonic Architects',
+  niche: 'Audio Plugins · Vibe Selectha VST3/AU · Music Production Software',
+  monetization: 'VST3/AU Plugin Direct Sales · Beta Design-Partner Cohort · Studio Companion Tier',
+  yieldNote: 'High-Margin Audio Software',
+  summary:
+    'Client brand engine for Sonic Architects and flagship audio plugin Vibe Selectha Live: real-time studio companion marketing ("Stop Adding Stuff", "Drop Doctor", "Build with the Selectha"), beta cohort onboarding, and modular VST3/AU development.',
+  baseArchetype: 'satire-commentary',
+  topicsCovered: ['Vibe Selectha VST3/AU', 'Mix Clutter & Declutter', 'Audio DSP Engineering', 'Producer Beta Launch'],
+  targetCommunities: ['audioengineering', 'edmproduction', 'VST', 'synthesizers', 'DnB'],
+  teamVoiceDirective:
+    'You are the product marketing and developer-relations voice for Sonic Architects, makers of Vibe Selectha ("your second set of ears with a face — a real-time DnB studio companion that catches mix clutter before you ruin the groove"). Speak producer-to-producer with zero hype fluff: focus on fair loudness-matched A/B proof, real studio restraint ("stop adding stuff"), low-mid mud clarity, and transparent reversible coaching.',
+  inputLabel: 'Vibe Selectha Feature Clip, Drop Doctor Demo, or Beta Launch Angle',
+  placeholder:
+    'e.g. "The Stop Adding Stuff" 20-second clip: watching the CRT twin flip amber the exact bar a mix gets cluttered',
+  presets: [
+    'The Stop Adding Stuff test: stacking one too many layers at 174 BPM until Vibe Selectha flags low-mid clutter',
+    'Drop Doctor: fair loudness-matched A/B before & after auto-declutter at 350 Hz on a dense DnB drop',
+    'Help us teach it when to shut up: inviting 30 Drum & Bass producers into the Vibe Selectha Live VST3 beta',
+  ],
+  iconKey: 'cpu',
+  accentColor: '#3cff6e',
+  isBuiltIn: false,
+  enabled: true,
+};
+
+export const CORE_CLIENT_ENGINES: RevenueEngineDefinition[] = [
+  DEFAULT_PARADIGM_SHIFTER_ENGINE,
+  DEFAULT_SONIC_ARCHITECTS_ENGINE,
+];
+
+export const DEFAULT_CUSTOM_ENGINES: RevenueEngineDefinition[] = [
+  DEFAULT_MUSIC_ENGINE,
+  ...CORE_CLIENT_ENGINES,
+];
+
+export function mergeCoreClientEngines(
+  existing?: RevenueEngineDefinition[]
+): RevenueEngineDefinition[] {
+  const base = existing !== undefined ? existing : DEFAULT_CUSTOM_ENGINES;
+  const existingIds = new Set(base.map((e) => e.id));
+  const missingCore = CORE_CLIENT_ENGINES.filter((core) => !existingIds.has(core.id));
+  return [...base, ...missingCore];
+}
 
 export function isBuiltInEngineId(id: string): id is BuiltInEngineId {
   return (BUILT_IN_ENGINE_IDS as string[]).includes(id);
@@ -237,8 +312,7 @@ export function getAllStudioEngines(config?: StudioConfig): RevenueEngineDefinit
     };
   });
 
-  const customs =
-    config?.customEngines !== undefined ? config.customEngines : DEFAULT_CUSTOM_ENGINES;
+  const customs = mergeCoreClientEngines(config?.customEngines);
 
   return [
     ...builtIns,

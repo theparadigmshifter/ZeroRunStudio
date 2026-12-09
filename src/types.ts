@@ -597,3 +597,192 @@ export interface StudioState {
   aiUsageLog?: AiUsageEntry[];
   modelQuotaLocks?: Record<string, ModelQuotaLock>;
 }
+
+// ============================================================================
+// Recursive Google Drive Audit & Idea Triage
+// ============================================================================
+
+export interface DriveScannedFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  modifiedTime?: string;
+  size?: string;
+  webViewLink?: string;
+  folderPath: string;
+  relativePath: string;
+  isReadableText: boolean;
+}
+
+export type DriveTriageBucket =
+  | 'attack_next'
+  | 'integrate_zerorun'
+  | 'paradigm_shifter'
+  | 'sonic_architects'
+  | 'park';
+
+export interface DriveTriageIdea {
+  id: string;
+  title: string;
+  summary: string;
+  sourceFile: string;
+  sourcePath: string;
+  bucket: DriveTriageBucket;
+  priority: 'high' | 'medium' | 'low';
+  effort: 'quick_win' | 'sprint' | 'deep_build';
+  recommendedPhase: RoadmapItem['phase'];
+  recommendedEngineId?: EngineId;
+  nextAction: string;
+  promotedToRoadmap?: boolean;
+}
+
+export interface DriveTriageResult {
+  executiveSummary: string;
+  scannedCount: number;
+  analyzedAt: string;
+  model: string;
+  ideas: DriveTriageIdea[];
+}
+
+// ============================================================================
+// Paradigm Shifter DnB · Music Management & Distribution Chain
+// ============================================================================
+
+export type MusicSubgenre =
+  | 'Liquid DnB'
+  | 'Roller / Techstep'
+  | 'Neurofunk'
+  | 'Jungle / Halftime'
+  | 'Dancefloor DnB';
+
+export type MusicReleaseStatus =
+  | 'in_production'
+  | 'mastered'
+  | 'submitted_to_distro'
+  | 'pitched'
+  | 'released';
+
+export interface MusicReleaseChecklist {
+  master24BitReady: boolean;
+  instrumentalAndStemsReady: boolean;
+  isrcAndUpcAssigned: boolean;
+  proAndSplitsCleared: boolean;
+  oneStopSyncCleared: boolean;
+  spotifyEditorialPitched: boolean;
+  tiktok3HooksCut: boolean;
+  bandcampVipLive: boolean;
+  syncOneSheetReady: boolean;
+}
+
+export interface MusicReleasePitchPack {
+  generatedAt: string;
+  spotifyEditorialPitch: string;
+  spotifyMoodTags: string[];
+  tiktokHooks: Array<{
+    angleTitle: string;
+    timestampCue: string;
+    visualDirection: string;
+    captionHook: string;
+  }>;
+  bandcampDirectCopy: string;
+  syncOneSheet: string;
+}
+
+export interface MusicReleaseRecord {
+  id: string;
+  title: string;
+  releaseType: 'Single' | 'EP' | 'VIP / Remix' | 'LP';
+  subgenre: MusicSubgenre;
+  bpm: number;
+  musicalKey: string;
+  releaseDate: string; // YYYY-MM-DD
+  distributor: string;
+  isrc: string;
+  status: MusicReleaseStatus;
+  moodNotes: string;
+  bandcampUrl: string;
+  spotifyUrl: string;
+  checklist: MusicReleaseChecklist;
+  pitchPack?: MusicReleasePitchPack;
+  updatedAt: string;
+}
+
+export type MusicOutreachChannel =
+  | 'Spotify Playlist'
+  | 'Sync Agency'
+  | 'TikTok Creator'
+  | 'Label / Promo';
+
+export type MusicOutreachStatus =
+  | 'to_pitch'
+  | 'pitched'
+  | 'follow_up'
+  | 'placed'
+  | 'declined';
+
+export interface MusicOutreachTarget {
+  id: string;
+  name: string;
+  channel: MusicOutreachChannel;
+  contactHandle: string;
+  releaseId?: string;
+  status: MusicOutreachStatus;
+  pitchNote: string;
+  nextFollowUpDate: string;
+  updatedAt: string;
+}
+
+export interface MusicDistributionState {
+  releases: MusicReleaseRecord[];
+  outreach: MusicOutreachTarget[];
+  updatedAt: string;
+}
+
+// ============================================================================
+// Sonic Architects · Vibe Selectha Live & JUCE VST3/AU Plugin
+// ============================================================================
+
+export type VibeStateKind = 'idle' | 'zone' | 'groove' | 'clutter';
+
+export interface VibeMasterParams {
+  enabled: boolean;
+  matchLevel: boolean;
+  autoDeclutter: boolean;
+  preset: 'liquid' | 'roller' | 'gentle' | 'flat';
+  subDb: number;
+  mudCutDb: number;
+  presenceDb: number;
+  airDb: number;
+  glue: number;
+  drive: number;
+  targetLufs: number;
+}
+
+export interface VibeCheckpoint {
+  id: string;
+  name: string;
+  trackLabel: string;
+  vibeState: VibeStateKind;
+  bpm: number;
+  lufsShort: number;
+  declutterDb: number;
+  note: string;
+  masterParams: VibeMasterParams;
+  createdAt: string;
+}
+
+export interface VibePluginMeta {
+  pluginName: string;
+  companyName: string;
+  bundleId: string;
+  manufacturerCode: string;
+  pluginCode: string;
+  version: string;
+  formats: {
+    vst3: boolean;
+    au: boolean;
+    standalone: boolean;
+  };
+  useHybridWebViewUi: boolean;
+}
+

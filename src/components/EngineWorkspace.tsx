@@ -5,10 +5,13 @@ import {
   ChevronDown,
   Circle,
   Clock,
+  Cpu,
+  Disc3,
   Film,
   Loader2,
   Pencil,
   Play,
+  Radio,
   Sparkles,
   Trash2,
   Users,
@@ -23,8 +26,24 @@ import type {
   StudioConfig,
   StudioState,
   TrendCandidate,
+  VibeCheckpoint,
+  VibeMasterParams,
 } from '../types.ts';
 import { resolveStudioEngine } from '../lib/engineRegistry.ts';
+import { ParadigmShifterChainPanel } from './ParadigmShifterChainPanel.tsx';
+import { VibeSelecthaLivePanel } from './VibeSelecthaLivePanel.tsx';
+import { JucePluginKitPanel } from './JucePluginKitPanel.tsx';
+import { DEFAULT_VIBE_MASTER_PARAMS } from '../lib/vibeSelectha/playbook.ts';
+import {
+  deleteMusicOutreachFromCloud,
+  deleteMusicReleaseFromCloud,
+  deleteVibeCheckpointFromCloud,
+  loadMusicDistributionFromCloud,
+  loadVibeCheckpointsFromCloud,
+  syncMusicOutreachToCloud,
+  syncMusicReleaseToCloud,
+  syncVibeCheckpointToCloud,
+} from '../lib/firebaseSync.ts';
 import { EngineIcon } from './EngineIcon.tsx';
 import {
   Engine1Preview,
@@ -67,6 +86,7 @@ import { useProcessEta } from '../lib/processEta.ts';
 interface EngineWorkspaceProps {
   engineId: EngineId;
   state: StudioState;
+  ownerUid?: string | null;
   prefillTopic: TrendCandidate | null;
   onRunPipeline: (params: {
     engineId: EngineId;
@@ -97,6 +117,7 @@ interface EngineWorkspaceProps {
 export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   engineId,
   state,
+  ownerUid = null,
   prefillTopic,
   onRunPipeline,
   onPromoteWinner,
@@ -108,6 +129,85 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   onOpenCastingRoom,
   onEditEngine,
 }) => {
+  const isParadigmShifter = engineId === 'paradigm-shifter-dnb';
+  const isSonicArchitects = engineId === 'sonic-architects';
+
+  const [musicTab, setMusicTab] = useState<'chain' | 'content'>('chain');
+  const [sonicTab, setSonicTab] = useState<'vibe-live' | 'juce-kit' | 'content'>('vibe-live');
+  const [vibeMasterParams, setVibeMasterParams] = useState<VibeMasterParams>(
+    DEFAULT_VIBE_MASTER_PARAMS
+  );
+  const [vibeCheckpoints, setVibeCheckpoints] = useState<VibeCheckpoint[]>([]);
+
+  useEffect(() => {
+    if (prefillTopic) {
+      if (isParadigmShifter) setMusicTab('content');
+      if (isSonicArchitects) setSonicTab('content');
+    } else {
+      if (isParadigmShifter) setMusicTab('chain');
+      if (isSonicArchitects) setSonicTab('vibe-live');
+    }
+  }, [engineId, prefillTopic, isParadigmShifter, isSonicArchitects]);
+
+  useEffect(() => {
+    if (!isSonicArchitects) return;
+    let active = true;
+    const loadCheckpoints = async () => {
+      try {
+        const resp = await fetch('/api/vibe/checkpoints');
+        const localData = resp.ok
+          ? ((await resp.json()) as { checkpoints?: VibeCheckpoint[] }).checkpoints ?? []
+          : [];
+        let merged = localData;
+        if (ownerUid) {
+          const cloudData = await loadVibeCheckpointsFromCloud(ownerUid).catch(() => []);
+          if (cloudData.length > 0) {
+            merged = cloudData;
+          } else if (localData.length > 0) {
+            await Promise.all(
+              localData.map((cp) => syncVibeCheckpointToCloud(ownerUid, cp).catch(() => {}))
+            );
+          }
+        }
+        if (active) {
+          setVibeCheckpoints(merged);
+        }
+      } catch {
+        // Ignore checkpoint load failure
+      }
+    };
+    void loadCheckpoints();
+    return () => {
+      active = false;
+    };
+  }, [isSonicArchitects, ownerUid]);
+
+  const handleSaveVibeCheckpoint = async (cp: VibeCheckpoint) => {
+    const next = [cp, ...vibeCheckpoints];
+    setVibeCheckpoints(next);
+    await fetch('/api/vibe/checkpoints', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ checkpoints: next }),
+    }).catch(() => {});
+    if (ownerUid) {
+      void syncVibeCheckpointToCloud(ownerUid, cp).catch(() => {});
+    }
+  };
+
+  const handleDeleteVibeCheckpoint = async (id: string) => {
+    const next = vibeCheckpoints.filter((c) => c.id !== id);
+    setVibeCheckpoints(next);
+    await fetch('/api/vibe/checkpoints', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ checkpoints: next }),
+    }).catch(() => {});
+    if (ownerUid) {
+      void deleteVibeCheckpointFromCloud(ownerUid, id).catch(() => {});
+    }
+  };
+
   const engineDef = resolveStudioEngine(engineId, state.config);
   const meta = {
     title: `Engine ${engineDef.code} · ${engineDef.name}`,
@@ -411,6 +511,125 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
         </div>
       </div>
 
+      {isParadigmShifter && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
+          <button
+            type="button"
+            onClick={() => setMusicTab('chain')}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              musicTab === 'chain'
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                : 'border-slate-800 bg-[#111827] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Disc3 className="h-3.5 w-3.5" />
+            <span>Distribution & Placement Chain</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMusicTab('content')}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              musicTab === 'content'
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                : 'border-slate-800 bg-[#111827] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Content & Campaign Engine</span>
+          </button>
+        </div>
+      )}
+
+      {isSonicArchitects && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
+          <button
+            type="button"
+            onClick={() => setSonicTab('vibe-live')}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              sonicTab === 'vibe-live'
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-[#3cff6e]'
+                : 'border-slate-800 bg-[#111827] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Radio className="h-3.5 w-3.5" />
+            <span>Vibe Selectha Live</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSonicTab('juce-kit')}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              sonicTab === 'juce-kit'
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-[#3cff6e]'
+                : 'border-slate-800 bg-[#111827] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Cpu className="h-3.5 w-3.5" />
+            <span>JUCE VST3/AU Plugin Kit</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSonicTab('content')}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              sonicTab === 'content'
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-[#3cff6e]'
+                : 'border-slate-800 bg-[#111827] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Marketing & Beta Engine</span>
+          </button>
+        </div>
+      )}
+
+      {isParadigmShifter && musicTab === 'chain' ? (
+        <ParadigmShifterChainPanel
+          ownerUid={ownerUid}
+          onLoadCloudMusicState={
+            ownerUid ? () => loadMusicDistributionFromCloud(ownerUid) : undefined
+          }
+          onSyncReleaseCloud={
+            ownerUid ? (rel) => syncMusicReleaseToCloud(ownerUid, rel) : undefined
+          }
+          onDeleteReleaseCloud={
+            ownerUid ? (id) => deleteMusicReleaseFromCloud(ownerUid, id) : undefined
+          }
+          onSyncOutreachCloud={
+            ownerUid ? (target) => syncMusicOutreachToCloud(ownerUid, target) : undefined
+          }
+          onDeleteOutreachCloud={
+            ownerUid ? (id) => deleteMusicOutreachFromCloud(ownerUid, id) : undefined
+          }
+          onSendHookToContentEngine={(title, snippet) => {
+            setTopicTitle(title);
+            setTopicSnippet(snippet);
+            setSourceCommunity('Paradigm Shifter Release Pack');
+            setViewMode('start');
+            setMusicTab('content');
+          }}
+        />
+      ) : isSonicArchitects && sonicTab === 'vibe-live' ? (
+        <VibeSelecthaLivePanel
+          masterParams={vibeMasterParams}
+          onChangeMasterParams={setVibeMasterParams}
+          checkpoints={vibeCheckpoints}
+          onSaveCheckpoint={handleSaveVibeCheckpoint}
+          onDeleteCheckpoint={handleDeleteVibeCheckpoint}
+          onJumpToJuceKit={() => setSonicTab('juce-kit')}
+          onSendMarketingAngle={(title, snippet) => {
+            setTopicTitle(title);
+            setTopicSnippet(snippet);
+            setSourceCommunity('Vibe Selectha Live Session');
+            setViewMode('start');
+            setSonicTab('content');
+          }}
+        />
+      ) : isSonicArchitects && sonicTab === 'juce-kit' ? (
+        <JucePluginKitPanel
+          masterParams={vibeMasterParams}
+          checkpoints={vibeCheckpoints}
+        />
+      ) : (
+        <>
       {activeHiredForEngine.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-950/15 px-3.5 py-2 text-xs">
           <span className="text-emerald-300">
@@ -985,6 +1204,8 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
             )}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

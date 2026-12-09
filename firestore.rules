@@ -504,6 +504,189 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidMusicChecklistMap(c) {
+      return c is map &&
+        c.keys().hasAll([
+          'master24BitReady',
+          'instrumentalAndStemsReady',
+          'isrcAndUpcAssigned',
+          'proAndSplitsCleared',
+          'oneStopSyncCleared',
+          'spotifyEditorialPitched',
+          'tiktok3HooksCut',
+          'bandcampVipLive',
+          'syncOneSheetReady'
+        ]) &&
+        c.keys().hasOnly([
+          'master24BitReady',
+          'instrumentalAndStemsReady',
+          'isrcAndUpcAssigned',
+          'proAndSplitsCleared',
+          'oneStopSyncCleared',
+          'spotifyEditorialPitched',
+          'tiktok3HooksCut',
+          'bandcampVipLive',
+          'syncOneSheetReady'
+        ]) &&
+        c.master24BitReady is bool &&
+        c.instrumentalAndStemsReady is bool &&
+        c.isrcAndUpcAssigned is bool &&
+        c.proAndSplitsCleared is bool &&
+        c.oneStopSyncCleared is bool &&
+        c.spotifyEditorialPitched is bool &&
+        c.tiktok3HooksCut is bool &&
+        c.bandcampVipLive is bool &&
+        c.syncOneSheetReady is bool;
+    }
+
+    function isValidMusicRelease(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'releaseType',
+          'subgenre',
+          'bpm',
+          'musicalKey',
+          'releaseDate',
+          'distributor',
+          'isrc',
+          'status',
+          'moodNotes',
+          'bandcampUrl',
+          'spotifyUrl',
+          'checklist',
+          'releaseUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'releaseType',
+          'subgenre',
+          'bpm',
+          'musicalKey',
+          'releaseDate',
+          'distributor',
+          'isrc',
+          'status',
+          'moodNotes',
+          'bandcampUrl',
+          'spotifyUrl',
+          'checklist',
+          'pitchPack',
+          'releaseUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.releaseType is string && data.releaseType in ['Single', 'EP', 'VIP / Remix', 'LP'] &&
+        data.subgenre is string && data.subgenre in ['Liquid DnB', 'Roller / Techstep', 'Neurofunk', 'Jungle / Halftime', 'Dancefloor DnB'] &&
+        data.bpm is int && data.bpm >= 60 && data.bpm <= 240 &&
+        data.musicalKey is string && data.musicalKey.size() <= 40 &&
+        data.releaseDate is string && data.releaseDate.size() <= 20 &&
+        data.distributor is string && data.distributor.size() <= 120 &&
+        data.isrc is string && data.isrc.size() <= 40 &&
+        data.status is string && data.status in ['in_production', 'mastered', 'submitted_to_distro', 'pitched', 'released'] &&
+        data.moodNotes is string && data.moodNotes.size() <= 1000 &&
+        data.bandcampUrl is string && data.bandcampUrl.size() <= 300 &&
+        data.spotifyUrl is string && data.spotifyUrl.size() <= 300 &&
+        isValidMusicChecklistMap(data.checklist) &&
+        (!('pitchPack' in data) || (data.pitchPack is map && data.pitchPack.keys().size() <= 10)) &&
+        data.releaseUpdatedAt is string && data.releaseUpdatedAt.size() >= 1 && data.releaseUpdatedAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMusicOutreach(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'channel',
+          'contactHandle',
+          'status',
+          'pitchNote',
+          'nextFollowUpDate',
+          'targetUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'channel',
+          'contactHandle',
+          'releaseId',
+          'status',
+          'pitchNote',
+          'nextFollowUpDate',
+          'targetUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.channel is string && data.channel in ['Spotify Playlist', 'Sync Agency', 'TikTok Creator', 'Label / Promo'] &&
+        data.contactHandle is string && data.contactHandle.size() <= 160 &&
+        (!('releaseId' in data) || isValidId(data.releaseId)) &&
+        data.status is string && data.status in ['to_pitch', 'pitched', 'follow_up', 'placed', 'declined'] &&
+        data.pitchNote is string && data.pitchNote.size() <= 600 &&
+        data.nextFollowUpDate is string && data.nextFollowUpDate.size() <= 20 &&
+        data.targetUpdatedAt is string && data.targetUpdatedAt.size() >= 1 && data.targetUpdatedAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVibeCheckpoint(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'trackLabel',
+          'vibeState',
+          'bpm',
+          'lufsShort',
+          'declutterDb',
+          'note',
+          'masterParams',
+          'checkpointCreatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'trackLabel',
+          'vibeState',
+          'bpm',
+          'lufsShort',
+          'declutterDb',
+          'note',
+          'masterParams',
+          'checkpointCreatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.trackLabel is string && data.trackLabel.size() <= 160 &&
+        data.vibeState is string && data.vibeState in ['idle', 'zone', 'groove', 'clutter'] &&
+        data.bpm is int && data.bpm >= 60 && data.bpm <= 240 &&
+        data.lufsShort is number && data.lufsShort >= -80 && data.lufsShort <= 6 &&
+        data.declutterDb is number && data.declutterDb >= -24 && data.declutterDb <= 6 &&
+        data.note is string && data.note.size() <= 500 &&
+        data.masterParams is map && data.masterParams.keys().size() <= 16 &&
+        data.checkpointCreatedAt is string && data.checkpointCreatedAt.size() >= 1 && data.checkpointCreatedAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Phase 4: Fortress Match Blocks (Denial-of-Wallet Evaluation Order)
     // =========================================================================
@@ -758,6 +941,122 @@ service cloud.firestore {
           hasValidParentWorkspace(userId);
 
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(itemId) && hasValidParentWorkspace(userId);
+      }
+
+      // Paradigm Shifter DnB · Music Releases
+      match /musicReleases/{releaseId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(releaseId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(releaseId) &&
+          isValidMusicRelease(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(releaseId) &&
+          isValidMusicRelease(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'releaseType',
+            'subgenre',
+            'bpm',
+            'musicalKey',
+            'releaseDate',
+            'distributor',
+            'isrc',
+            'status',
+            'moodNotes',
+            'bandcampUrl',
+            'spotifyUrl',
+            'checklist',
+            'pitchPack',
+            'releaseUpdatedAt',
+            'updatedAt'
+          ]) &&
+          hasValidParentWorkspace(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(releaseId) && hasValidParentWorkspace(userId);
+      }
+
+      // Paradigm Shifter DnB · Playlist, TikTok & Sync Outreach CRM
+      match /musicOutreach/{targetId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(targetId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(targetId) &&
+          isValidMusicOutreach(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(targetId) &&
+          isValidMusicOutreach(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'channel',
+            'contactHandle',
+            'releaseId',
+            'status',
+            'pitchNote',
+            'nextFollowUpDate',
+            'targetUpdatedAt',
+            'updatedAt'
+          ]) &&
+          hasValidParentWorkspace(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(targetId) && hasValidParentWorkspace(userId);
+      }
+
+      // Sonic Architects · Vibe Selectha Checkpoints
+      match /vibeCheckpoints/{checkpointId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(checkpointId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(checkpointId) &&
+          isValidVibeCheckpoint(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(checkpointId) &&
+          isValidVibeCheckpoint(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'trackLabel',
+            'vibeState',
+            'bpm',
+            'lufsShort',
+            'declutterDb',
+            'note',
+            'masterParams',
+            'checkpointCreatedAt',
+            'updatedAt'
+          ]) &&
+          hasValidParentWorkspace(userId);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(checkpointId) && hasValidParentWorkspace(userId);
       }
     }
   }
