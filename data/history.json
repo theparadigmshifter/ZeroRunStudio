@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "0d78b5f483ea",
+    "title": "LibreOffice downloads and donations surge as Europe grows wary of US tech",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-10T01:39:46.293382+00:00"
+  },
+  {
+    "topicHash": "22baaff53acf",
+    "title": "Dario Amodei approved torrenting 5M books from LibGen, lawsuit filings say",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-10T01:39:23.785491+00:00"
+  },
+  {
+    "topicHash": "0189c607df63",
+    "title": "The internet needs new locks. Don't let NSA pick them",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-10T01:39:00.162762+00:00"
+  },
+  {
     "topicHash": "85f0e8a2085e",
     "title": "Theta \u2013 A foundation model trained on neural network weights directly",
     "engineId": "satire-commentary",
