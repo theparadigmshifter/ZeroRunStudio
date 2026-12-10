@@ -117,18 +117,6 @@
       },
       "required": [
         "ownerId",
-        "killSwitchActive",
-        "dailyPostCap",
-        "cronJitterMinutes",
-        "cronIntervalHours",
-        "subreddits",
-        "voiceName",
-        "voiceRate",
-        "defaultQualityTier",
-        "affiliates",
-        "revenueGoals",
-        "socialAutoPost",
-        "aiBudget",
         "createdAt",
         "updatedAt"
       ]

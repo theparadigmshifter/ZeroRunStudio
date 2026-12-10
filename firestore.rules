@@ -38,12 +38,6 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
-    function hasValidParentWorkspace(userId) {
-      return exists(/databases/$(database)/documents/users/$(userId)) &&
-        'ownerId' in get(/databases/$(database)/documents/users/$(userId)).data &&
-        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
-    }
-
     function isValidArtifactArchetype(val) {
       return val in ['satire-commentary', 'vintage-comic', 'trend-jacking', 'seo-directory'];
     }
@@ -117,14 +111,14 @@ service cloud.firestore {
         (!('subreddits' in data) || (data.subreddits is list && data.subreddits.size() <= 50 && (data.subreddits.size() == 0 || (data.subreddits[0] is string && data.subreddits[0].size() <= 100)))) &&
         (!('voiceName' in data) || (data.voiceName is string && data.voiceName.size() <= 120)) &&
         (!('voiceRate' in data) || (data.voiceRate is string && data.voiceRate.size() <= 32)) &&
-        (!('defaultQualityTier' in data) || (data.defaultQualityTier is string && isValidQualityTier(data.defaultQualityTier))) &&
+        (!('defaultQualityTier' in data) || (data.defaultQualityTier is string && data.defaultQualityTier.size() <= 32)) &&
         (!('affiliates' in data) || (data.affiliates is map && data.affiliates.keys().size() <= 20)) &&
         (!('revenueGoals' in data) || (data.revenueGoals is map && data.revenueGoals.keys().size() <= 20)) &&
         (!('socialAutoPost' in data) || (data.socialAutoPost is map && data.socialAutoPost.keys().size() <= 20)) &&
         (!('aiBudget' in data) || (data.aiBudget is map && data.aiBudget.keys().size() <= 20)) &&
         (!('customEngines' in data) || (data.customEngines is list && data.customEngines.size() <= 30 && (data.customEngines.size() == 0 || data.customEngines[0] is map))) &&
         (!('engineOverrides' in data) || (data.engineOverrides is map && data.engineOverrides.keys().size() <= 20)) &&
-        (!('engineOrder' in data) || (data.engineOrder is list && data.engineOrder.size() <= 50 && (data.engineOrder.size() == 0 || isValidEngineId(data.engineOrder[0])))) &&
+        (!('engineOrder' in data) || (data.engineOrder is list && data.engineOrder.size() <= 50 && (data.engineOrder.size() == 0 || (data.engineOrder[0] is string && data.engineOrder[0].size() <= 80)))) &&
         (!('hiredAgents' in data) || (data.hiredAgents is list && data.hiredAgents.size() <= 30 && (data.hiredAgents.size() == 0 || data.hiredAgents[0] is map))) &&
         (!('rejectedLessons' in data) || (data.rejectedLessons is list && data.rejectedLessons.size() <= 50 && (data.rejectedLessons.size() == 0 || data.rejectedLessons[0] is map))) &&
         data.createdAt is timestamp &&
@@ -616,8 +610,7 @@ service cloud.firestore {
           settingId == 'main' &&
           isValidStudioSettings(incoming(), userId) &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          hasValidParentWorkspace(userId);
+          incoming().updatedAt == request.time;
 
         allow update: if isVerifiedOwner(userId) &&
           isValidId(userId) &&
@@ -646,10 +639,9 @@ service cloud.firestore {
             'hiredAgents',
             'rejectedLessons',
             'updatedAt'
-          ]) &&
-          hasValidParentWorkspace(userId);
+          ]);
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(settingId) && hasValidParentWorkspace(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(settingId);
       }
 
       // Few-Shot Winning Hooks (winners.json)
@@ -662,8 +654,7 @@ service cloud.firestore {
           isValidId(winnerId) &&
           isValidWinnerEntry(incoming(), userId) &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          hasValidParentWorkspace(userId);
+          incoming().updatedAt == request.time;
 
         allow update: if isVerifiedOwner(userId) &&
           isValidId(userId) &&
@@ -672,10 +663,9 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['hook', 'scriptSnippet', 'criticScore', 'notes', 'updatedAt']) &&
-          hasValidParentWorkspace(userId);
+          incoming().diff(existing()).affectedKeys().hasOnly(['hook', 'scriptSnippet', 'criticScore', 'notes', 'updatedAt']);
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(winnerId) && hasValidParentWorkspace(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(winnerId);
       }
 
       // Generated Pipeline Runs & Human Review Gate
@@ -688,8 +678,7 @@ service cloud.firestore {
           isValidId(runId) &&
           isValidPipelineRun(incoming(), userId) &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          hasValidParentWorkspace(userId);
+          incoming().updatedAt == request.time;
 
         allow update: if isVerifiedOwner(userId) &&
           isValidId(userId) &&
@@ -742,10 +731,9 @@ service cloud.firestore {
                 'updatedAt'
               ])
             )
-          ) &&
-          hasValidParentWorkspace(userId);
+          );
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(runId) && hasValidParentWorkspace(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(runId);
       }
 
       // 48-Hour Topic Deduplication History
@@ -758,8 +746,7 @@ service cloud.firestore {
           isValidId(topicHash) &&
           isValidHistoryEntry(incoming(), userId, topicHash) &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          hasValidParentWorkspace(userId);
+          incoming().updatedAt == request.time;
 
         allow update: if isVerifiedOwner(userId) &&
           isValidId(userId) &&
@@ -769,10 +756,9 @@ service cloud.firestore {
           incoming().topicHash == existing().topicHash &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'engineId', 'status', 'loggedAt', 'updatedAt']) &&
-          hasValidParentWorkspace(userId);
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'engineId', 'status', 'loggedAt', 'updatedAt']);
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(topicHash) && hasValidParentWorkspace(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(topicHash);
       }
 
       // Centralized AI Usage & Budget Ledger (append-only or delete on clear)
@@ -784,12 +770,11 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidId(usageId) &&
           isValidAiUsageEntry(incoming(), userId) &&
-          incoming().createdAt == request.time &&
-          hasValidParentWorkspace(userId);
+          incoming().createdAt == request.time;
 
         allow update: if false;
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(usageId) && hasValidParentWorkspace(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(usageId);
       }
 
       // App Roadmap Milestones & Custom To-Dos
@@ -802,8 +787,7 @@ service cloud.firestore {
           isValidId(itemId) &&
           isValidRoadmapItem(incoming(), userId) &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          hasValidParentWorkspace(userId);
+          incoming().updatedAt == request.time;
 
         allow update: if isVerifiedOwner(userId) &&
           isValidId(userId) &&
@@ -833,10 +817,9 @@ service cloud.firestore {
             'pausedFromStatus',
             'pausedAt',
             'updatedAt'
-          ]) &&
-          hasValidParentWorkspace(userId);
+          ]);
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(itemId) && hasValidParentWorkspace(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(itemId);
       }
 
       // Paradigm Shifter DnB · Music Releases
@@ -849,8 +832,7 @@ service cloud.firestore {
           isValidId(releaseId) &&
           isValidMusicRelease(incoming(), userId) &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          hasValidParentWorkspace(userId);
+          incoming().updatedAt == request.time;
 
         allow update: if isVerifiedOwner(userId) &&
           isValidId(userId) &&
@@ -876,10 +858,9 @@ service cloud.firestore {
             'pitchPack',
             'releaseUpdatedAt',
             'updatedAt'
-          ]) &&
-          hasValidParentWorkspace(userId);
+          ]);
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(releaseId) && hasValidParentWorkspace(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(releaseId);
       }
 
       // Paradigm Shifter DnB · Playlist, TikTok & Sync Outreach CRM
@@ -892,8 +873,7 @@ service cloud.firestore {
           isValidId(targetId) &&
           isValidMusicOutreach(incoming(), userId) &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          hasValidParentWorkspace(userId);
+          incoming().updatedAt == request.time;
 
         allow update: if isVerifiedOwner(userId) &&
           isValidId(userId) &&
@@ -912,10 +892,9 @@ service cloud.firestore {
             'nextFollowUpDate',
             'targetUpdatedAt',
             'updatedAt'
-          ]) &&
-          hasValidParentWorkspace(userId);
+          ]);
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(targetId) && hasValidParentWorkspace(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(targetId);
       }
 
       // Sonic Architects · Vibe Selectha Checkpoints
@@ -928,8 +907,7 @@ service cloud.firestore {
           isValidId(checkpointId) &&
           isValidVibeCheckpoint(incoming(), userId) &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          hasValidParentWorkspace(userId);
+          incoming().updatedAt == request.time;
 
         allow update: if isVerifiedOwner(userId) &&
           isValidId(userId) &&
@@ -949,10 +927,9 @@ service cloud.firestore {
             'masterParams',
             'checkpointCreatedAt',
             'updatedAt'
-          ]) &&
-          hasValidParentWorkspace(userId);
+          ]);
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(checkpointId) && hasValidParentWorkspace(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(checkpointId);
       }
     }
   }

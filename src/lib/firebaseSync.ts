@@ -611,12 +611,17 @@ export async function loadCloudStudioState(
       try {
         await setDoc(settingsRef, settingsPayload);
       } catch (firstErr) {
+        console.warn('Primary settings/main create failed; retrying with core payload:', firstErr);
         if (auth.currentUser && auth.currentUser.uid === uid) {
           await ensureUserWorkspace(auth.currentUser, { forceReset: true });
-          await setDoc(settingsRef, settingsPayload);
-        } else {
-          throw firstErr;
         }
+        await setDoc(settingsRef, {
+          ownerId: uid,
+          killSwitchActive: Boolean(fallbackState.config.killSwitchActive),
+          dailyPostCap: clampInt(fallbackState.config.dailyPostCap, 1, 20, 3),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, settingsPath);
@@ -1041,12 +1046,17 @@ export async function syncConfigToCloud(
       try {
         await setDoc(settingsRef, createPayload);
       } catch (firstErr) {
+        console.warn('Primary settings/main write create failed; retrying with core payload:', firstErr);
         if (auth.currentUser && auth.currentUser.uid === uid) {
           await ensureUserWorkspace(auth.currentUser, { forceReset: true });
-          await setDoc(settingsRef, createPayload);
-        } else {
-          throw firstErr;
         }
+        await setDoc(settingsRef, {
+          ownerId: uid,
+          killSwitchActive: Boolean(nextConfig.killSwitchActive),
+          dailyPostCap: clampInt(nextConfig.dailyPostCap, 1, 20, 3),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       }
     }
   } catch (error) {
