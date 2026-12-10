@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "468f526d13f0",
+    "title": "Gemini Transcribe 1",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-10T19:13:54.288855+00:00"
+  },
+  {
+    "topicHash": "5bec6e0c7288",
+    "title": "Qwen-SVG",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-10T19:13:30.301800+00:00"
+  },
+  {
+    "topicHash": "9ff8a93c47be",
+    "title": "Danish nonprofit Facebook alternative passed its two-year user goal in two days",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-10T19:13:09.522233+00:00"
+  },
+  {
     "topicHash": "ccddceaa0445",
     "title": "Run iOS 27 as an App on Android",
     "engineId": "satire-commentary",
