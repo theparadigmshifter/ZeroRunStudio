@@ -107,6 +107,23 @@ function stripUndefinedDeep<T>(value: T): T {
   return value;
 }
 
+// Each subcollection create/delete evaluates hasValidParentWorkspace (exists + get = 2 lookups).
+// Firestore enforces a hard maximum of 20 rule lookups per multi-document batch, so cap each batch at 8 writes.
+const MAX_WRITES_PER_BATCH = 8;
+
+async function commitChunkedBatch(
+  ops: Array<(batch: ReturnType<typeof writeBatch>) => void>
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += MAX_WRITES_PER_BATCH) {
+    const batch = writeBatch(db);
+    const slice = ops.slice(i, i + MAX_WRITES_PER_BATCH);
+    for (const applyOp of slice) {
+      applyOp(batch);
+    }
+    await batch.commit();
+  }
+}
+
 function validEngineId(val: unknown): EngineId {
   if (typeof val === 'string' && ENGINE_ID_REGEX.test(val.trim())) {
     return val.trim() as EngineId;
@@ -243,7 +260,13 @@ function buildSettingsFields(config: StudioConfig) {
       leanTokenMode: config.aiBudget?.leanTokenMode ?? true,
     },
     ...(Array.isArray(config.customEngines)
-      ? { customEngines: stripUndefinedDeep(config.customEngines.slice(0, 20)) }
+      ? {
+          customEngines: stripUndefinedDeep(
+            config.customEngines
+              .filter((e) => Boolean(e) && typeof e === 'object' && !Array.isArray(e))
+              .slice(0, 20)
+          ),
+        }
       : {}),
     ...(config.engineOverrides && typeof config.engineOverrides === 'object'
       ? {
@@ -254,10 +277,22 @@ function buildSettingsFields(config: StudioConfig) {
       : {}),
     ...(engineOrder !== undefined ? { engineOrder } : {}),
     ...(Array.isArray(config.hiredAgents)
-      ? { hiredAgents: stripUndefinedDeep(config.hiredAgents.slice(0, 20)) }
+      ? {
+          hiredAgents: stripUndefinedDeep(
+            config.hiredAgents
+              .filter((a) => Boolean(a) && typeof a === 'object' && !Array.isArray(a))
+              .slice(0, 20)
+          ),
+        }
       : {}),
     ...(Array.isArray(config.rejectedLessons)
-      ? { rejectedLessons: stripUndefinedDeep(config.rejectedLessons.slice(0, 40)) }
+      ? {
+          rejectedLessons: stripUndefinedDeep(
+            config.rejectedLessons
+              .filter((l) => Boolean(l) && typeof l === 'object' && !Array.isArray(l))
+              .slice(0, 40)
+          ),
+        }
       : {}),
   };
 }
@@ -544,51 +579,81 @@ export async function loadCloudStudioState(
   }
 
   if (!settingsSnap.exists()) {
-    // One-time cloud workspace bootstrap from current studio state
+    // One-time cloud workspace bootstrap from current studio state.
+    // 1) Create settings/main first as a standalone write so rule lookup budgets and error paths stay isolated.
     try {
-      const batch = writeBatch(db);
-      batch.set(settingsRef, {
+      await setDoc(settingsRef, {
         ownerId: uid,
         ...buildSettingsFields(fallbackState.config),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-
-      // Seed up to 15 non-local roadmap items, 10 winners, 10 recent runs, 20 history, 25 usage entries
-      for (const item of (fallbackState.config.roadmapItems ?? [])
-        .filter((i) => !isLocalOnlyRoadmapItem(i))
-        .slice(0, 15)) {
-        const itemId = sanitizeId(item.id);
-        batch.set(
-          doc(db, 'users', uid, 'roadmapItems', itemId),
-          buildRoadmapCreatePayload(uid, item)
-        );
-      }
-      for (const winner of (fallbackState.winners ?? []).slice(0, 10)) {
-        const wId = sanitizeId(winner.id);
-        batch.set(
-          doc(db, 'users', uid, 'winners', wId),
-          buildWinnerCreatePayload(uid, winner)
-        );
-      }
-      for (const run of (fallbackState.runs ?? []).slice(0, 10)) {
-        const rId = sanitizeId(run.id);
-        batch.set(doc(db, 'users', uid, 'runs', rId), buildRunCreatePayload(uid, run));
-      }
-      for (const h of (fallbackState.history ?? []).slice(0, 20)) {
-        const hId = sanitizeId(h.topicHash, 64);
-        batch.set(doc(db, 'users', uid, 'history', hId), buildHistoryCreatePayload(uid, h, hId));
-      }
-      for (const u of (fallbackState.aiUsageLog ?? []).slice(0, 25)) {
-        const uId = sanitizeId(u.id);
-        batch.set(doc(db, 'users', uid, 'aiUsage', uId), buildAiUsageCreatePayload(uid, u));
-      }
-
-      await batch.commit();
-      return { state: fallbackState, seededCloud: true };
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, settingsPath);
     }
+
+    // 2) Seed subcollections in small chunked batches (<= 8 writes per batch) to stay under
+    //    Firestore's 20 security-rule get()/exists() calls per multi-document batch limit.
+    const seedGroups: Array<{
+      path: string;
+      ops: Array<(batch: ReturnType<typeof writeBatch>) => void>;
+    }> = [
+      {
+        path: `users/${uid}/roadmapItems`,
+        ops: (fallbackState.config.roadmapItems ?? [])
+          .filter((i) => !isLocalOnlyRoadmapItem(i))
+          .slice(0, 15)
+          .map((item) => {
+            const itemId = sanitizeId(item.id);
+            const payload = buildRoadmapCreatePayload(uid, item);
+            return (batch) =>
+              batch.set(doc(db, 'users', uid, 'roadmapItems', itemId), payload);
+          }),
+      },
+      {
+        path: `users/${uid}/winners`,
+        ops: (fallbackState.winners ?? []).slice(0, 10).map((winner) => {
+          const wId = sanitizeId(winner.id);
+          const payload = buildWinnerCreatePayload(uid, winner);
+          return (batch) => batch.set(doc(db, 'users', uid, 'winners', wId), payload);
+        }),
+      },
+      {
+        path: `users/${uid}/runs`,
+        ops: (fallbackState.runs ?? []).slice(0, 10).map((run) => {
+          const rId = sanitizeId(run.id);
+          const payload = buildRunCreatePayload(uid, run);
+          return (batch) => batch.set(doc(db, 'users', uid, 'runs', rId), payload);
+        }),
+      },
+      {
+        path: `users/${uid}/history`,
+        ops: (fallbackState.history ?? []).slice(0, 20).map((h) => {
+          const hId = sanitizeId(h.topicHash, 64);
+          const payload = buildHistoryCreatePayload(uid, h, hId);
+          return (batch) => batch.set(doc(db, 'users', uid, 'history', hId), payload);
+        }),
+      },
+      {
+        path: `users/${uid}/aiUsage`,
+        ops: (fallbackState.aiUsageLog ?? []).slice(0, 25).map((u) => {
+          const uId = sanitizeId(u.id);
+          const payload = buildAiUsageCreatePayload(uid, u);
+          return (batch) => batch.set(doc(db, 'users', uid, 'aiUsage', uId), payload);
+        }),
+      },
+    ];
+
+    for (const group of seedGroups) {
+      if (group.ops.length === 0) continue;
+      try {
+        await commitChunkedBatch(group.ops);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, group.path);
+      }
+    }
+
+    return { state: fallbackState, seededCloud: true };
   }
 
   // Fetch subcollections in parallel with strict ownerId filters & bounded limits
@@ -1181,11 +1246,11 @@ export async function syncHistoryClearFromCloud(
   if (entries.length === 0) return;
   const path = `users/${uid}/history`;
   try {
-    const batch = writeBatch(db);
-    for (const entry of entries.slice(0, 100)) {
-      batch.delete(doc(db, 'users', uid, 'history', sanitizeId(entry.topicHash, 64)));
-    }
-    await batch.commit();
+    const ops = entries.slice(0, 100).map((entry) => {
+      const ref = doc(db, 'users', uid, 'history', sanitizeId(entry.topicHash, 64));
+      return (batch: ReturnType<typeof writeBatch>) => batch.delete(ref);
+    });
+    await commitChunkedBatch(ops);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1202,12 +1267,13 @@ export async function syncNewAiUsageToCloud(
 
   const path = `users/${uid}/aiUsage`;
   try {
-    const batch = writeBatch(db);
-    for (const entry of added.slice(0, 25)) {
+    const ops = added.slice(0, 25).map((entry) => {
       const id = sanitizeId(entry.id);
-      batch.set(doc(db, 'users', uid, 'aiUsage', id), buildAiUsageCreatePayload(uid, entry));
-    }
-    await batch.commit();
+      const ref = doc(db, 'users', uid, 'aiUsage', id);
+      const payload = buildAiUsageCreatePayload(uid, entry);
+      return (batch: ReturnType<typeof writeBatch>) => batch.set(ref, payload);
+    });
+    await commitChunkedBatch(ops);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -1220,11 +1286,11 @@ export async function syncAiUsageClearFromCloud(
   if (entries.length === 0) return;
   const path = `users/${uid}/aiUsage`;
   try {
-    const batch = writeBatch(db);
-    for (const entry of entries.slice(0, 100)) {
-      batch.delete(doc(db, 'users', uid, 'aiUsage', sanitizeId(entry.id)));
-    }
-    await batch.commit();
+    const ops = entries.slice(0, 100).map((entry) => {
+      const ref = doc(db, 'users', uid, 'aiUsage', sanitizeId(entry.id));
+      return (batch: ReturnType<typeof writeBatch>) => batch.delete(ref);
+    });
+    await commitChunkedBatch(ops);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
