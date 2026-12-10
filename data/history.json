@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "ccddceaa0445",
+    "title": "Run iOS 27 as an App on Android",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-10T13:46:11.248493+00:00"
+  },
+  {
+    "topicHash": "9420e24aeb75",
+    "title": "Cloudflare's forced withdrawal of 1.1.1.1 from Belgium",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-10T13:45:48.416559+00:00"
+  },
+  {
+    "topicHash": "51d20d09f401",
+    "title": "GitHub Sponsors took a $1k fee on a $1k donation",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-10T13:45:20.718176+00:00"
+  },
+  {
     "topicHash": "0d78b5f483ea",
     "title": "LibreOffice downloads and donations surge as Europe grows wary of US tech",
     "engineId": "satire-commentary",
