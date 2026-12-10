@@ -55,7 +55,7 @@ export const ClientRoadmapPanel: React.FC<ClientRoadmapPanelProps> = ({
   const [title, setTitle] = useState('');
   const [detail, setDetail] = useState('');
   const [railOrStack, setRailOrStack] = useState('');
-  const [initialStatus, setInitialStatus] = useState<RoadmapItem['status']>('do_now');
+  const [initialStatus, setInitialStatus] = useState<RoadmapItem['status']>('paused');
   const [saving, setSaving] = useState(false);
 
   const visibleItems = useMemo(

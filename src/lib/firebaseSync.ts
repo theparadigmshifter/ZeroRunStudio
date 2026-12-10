@@ -14,7 +14,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase.ts';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase.ts';
 import { mergeCoreClientEngines } from './engineRegistry.ts';
 import type {
   AgentRejectionLesson,
@@ -256,8 +256,8 @@ function buildSettingsFields(config: StudioConfig) {
       dailyCallLimit: clampInt(config.aiBudget?.dailyCallLimit, 1, 500, 40),
       dailyTokenLimit: clampInt(config.aiBudget?.dailyTokenLimit, 5000, 5000000, 250000),
       monthlyHardUsdCeiling: clampNum(config.aiBudget?.monthlyHardUsdCeiling, 0, 1000, 0),
-      paidFallbackOnFreeFail: config.aiBudget?.paidFallbackOnFreeFail ?? true,
-      leanTokenMode: config.aiBudget?.leanTokenMode ?? true,
+      paidFallbackOnFreeFail: Boolean(config.aiBudget?.paidFallbackOnFreeFail ?? true),
+      leanTokenMode: Boolean(config.aiBudget?.leanTokenMode ?? true),
     },
     ...(Array.isArray(config.customEngines)
       ? {
@@ -526,7 +526,10 @@ function buildRoadmapCreatePayload(uid: string, item: RoadmapItem) {
 /**
  * Ensures /users/{uid} exists before any subcollection write (required by hasValidParentWorkspace).
  */
-export async function ensureUserWorkspace(user: User): Promise<void> {
+export async function ensureUserWorkspace(
+  user: User,
+  options?: { forceReset?: boolean }
+): Promise<void> {
   const uid = user.uid;
   const path = `users/${uid}`;
   const ref = doc(db, 'users', uid);
@@ -547,8 +550,22 @@ export async function ensureUserWorkspace(user: User): Promise<void> {
         updatedAt: serverTimestamp(),
       });
     } else {
-      const existingName = snap.data().displayName;
-      if (existingName !== displayName) {
+      const existingData = snap.data();
+      if (
+        options?.forceReset ||
+        existingData?.ownerId !== uid ||
+        existingData?.role !== 'creator' ||
+        !existingData?.createdAt
+      ) {
+        await deleteDoc(ref);
+        await setDoc(ref, {
+          ownerId: uid,
+          displayName,
+          role: 'creator',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (existingData.displayName !== displayName) {
         await updateDoc(ref, {
           displayName,
           updatedAt: serverTimestamp(),
@@ -581,13 +598,26 @@ export async function loadCloudStudioState(
   if (!settingsSnap.exists()) {
     // One-time cloud workspace bootstrap from current studio state.
     // 1) Create settings/main first as a standalone write so rule lookup budgets and error paths stay isolated.
+    const settingsPayload = {
+      ownerId: uid,
+      ...buildSettingsFields(fallbackState.config),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
     try {
-      await setDoc(settingsRef, {
-        ownerId: uid,
-        ...buildSettingsFields(fallbackState.config),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      if (auth.currentUser && auth.currentUser.uid === uid) {
+        await ensureUserWorkspace(auth.currentUser);
+      }
+      try {
+        await setDoc(settingsRef, settingsPayload);
+      } catch (firstErr) {
+        if (auth.currentUser && auth.currentUser.uid === uid) {
+          await ensureUserWorkspace(auth.currentUser, { forceReset: true });
+          await setDoc(settingsRef, settingsPayload);
+        } else {
+          throw firstErr;
+        }
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, settingsPath);
     }
@@ -999,12 +1029,25 @@ export async function syncConfigToCloud(
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(settingsRef, {
+      const createPayload = {
         ownerId: uid,
         ...fields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (auth.currentUser && auth.currentUser.uid === uid) {
+        await ensureUserWorkspace(auth.currentUser);
+      }
+      try {
+        await setDoc(settingsRef, createPayload);
+      } catch (firstErr) {
+        if (auth.currentUser && auth.currentUser.uid === uid) {
+          await ensureUserWorkspace(auth.currentUser, { forceReset: true });
+          await setDoc(settingsRef, createPayload);
+        } else {
+          throw firstErr;
+        }
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, settingsPath);

@@ -225,7 +225,8 @@ const DEFAULT_ROADMAP_ITEMS = [
     detail:
       'FFmpeg H.264/AAC MP4 export with burned-in libass ASS captions and -14 LUFS audio is live via NarrateCue; next upgrade is multi-scene motion graphics (Remotion / animated comic panel Ken Burns transitions) at $0.00/render.',
     railOrStack: 'FFmpeg H.264/libass (Live) · Remotion / Multi-Scene xfade (Next)',
-    status: 'in_progress' as const,
+    status: 'paused' as const,
+    pausedFromStatus: 'in_progress' as const,
     ...NARRATECUE_ROADMAP_UPGRADES['rm-v1'],
   },
   {
@@ -243,7 +244,8 @@ const DEFAULT_ROADMAP_ITEMS = [
     detail:
       'FFmpeg voice bus EQ/de-esser/compressor, sidechain-ducked procedural ambient bed, -14 LUFS mastering, Audio QC & Pronunciation Dictionary are live; next add Lyria 2 / ACE-Step generative music stems and beat-synced SFX.',
     railOrStack: 'FFmpeg loudnorm/sidechain (Live) · Lyria 2 · ACE-Step · Beat SFX (Next)',
-    status: 'in_progress' as const,
+    status: 'paused' as const,
+    pausedFromStatus: 'in_progress' as const,
     ...NARRATECUE_ROADMAP_UPGRADES['rm-v3'],
   },
   {
@@ -253,7 +255,8 @@ const DEFAULT_ROADMAP_ITEMS = [
     detail:
       'Playback Suite now runs Studio VO + Audio QC + -14 LUFS Mastering + Broadcast MP4/ZIP export + Pre-Delivery Gate; next persist rendered MP4s per run for instant native replay and revision diffs.',
     railOrStack: 'Broadcast MP4/ZIP (Live) · MP4 Artifact Cache · Revision Diff (Next)',
-    status: 'in_progress' as const,
+    status: 'paused' as const,
+    pausedFromStatus: 'in_progress' as const,
     ...NARRATECUE_ROADMAP_UPGRADES['rm-v4'],
   },
   {
@@ -310,7 +313,8 @@ const DEFAULT_ROADMAP_ITEMS = [
     title: 'First Live YouTube Shorts OAuth Auto-Upload',
     detail: 'Authorize YOUTUBE_TOKEN_JSON secret in GitHub repo for hands-free Shorts publishing + pinned affiliate comments.',
     railOrStack: 'YouTube Data API v3',
-    status: 'in_progress' as const,
+    status: 'paused' as const,
+    pausedFromStatus: 'in_progress' as const,
     progressPercent: 35,
   },
   {
@@ -375,7 +379,8 @@ const DEFAULT_ROADMAP_ITEMS = [
     title: 'Quality & Cost Tier Toggles (Free Tier live · Colab/Paid pending)',
     detail: 'Draft, Standard, and Cinema quality toggles live for Free Tier workflows; extending per-run token budgets to Colab Writers Room and paid Veo tiers next.',
     railOrStack: 'Model & Render Tier Router · Token Cap',
-    status: 'in_progress' as const,
+    status: 'paused' as const,
+    pausedFromStatus: 'in_progress' as const,
     progressPercent: 65,
   },
   {
@@ -512,7 +517,8 @@ const DEFAULT_ROADMAP_ITEMS = [
     title: 'Retrain & Rename Studio Crew for Cross-Functional Max Performance',
     detail: 'Retrain and rename the current studio crew so pending roadmap tasks ship faster with higher quality inside token budgets — every agent is a deep specialist in their primary department/field, can wear multiple hats across adjacent roles, and shares structured handoffs across the whole team for max performance.',
     railOrStack: 'Cross-Trained Agent Personas · Shared Handoff Protocol · Token-Lean Multi-Hat Routing',
-    status: 'do_now' as const,
+    status: 'paused' as const,
+    pausedFromStatus: 'do_now' as const,
   },
   {
     id: 'rm-32',
@@ -530,7 +536,8 @@ const DEFAULT_ROADMAP_ITEMS = [
     title: 'Vibe Selectha × PreSonus Studio One VST3/AU Integration Plan',
     detail: 'Compile the JUCE 8 VST3/AU scaffold from Sonic Architects, validate insert-chain audio routing & host APVTS automation inside PreSonus Studio One, verify .mid arrangement marker drag-and-drop, and test .vibe session checkpoint handoff.',
     railOrStack: 'JUCE 8 CMake VST3/AU · PreSonus Studio One Host Matrix · APVTS & .vibe Manifest',
-    status: 'do_now' as const,
+    status: 'paused' as const,
+    pausedFromStatus: 'do_now' as const,
   },
   {
     id: 'rm-sonic-beta',
@@ -548,7 +555,8 @@ const DEFAULT_ROADMAP_ITEMS = [
     title: 'Paradigm Shifter DnB · Full Release Chain (Spotify Editorial, TikTok Hooks, Bandcamp VIP & Sync)',
     detail: 'Run every upcoming 174 BPM release through the 4-pillar readiness checklist, 28-day Spotify for Artists pitch window, 3 short-form hook clips, Bandcamp VIP stems, and one-stop sync outreach CRM.',
     railOrStack: 'Distribution Chain · Gemini Release Pack · Playlist & Sync Outreach CRM',
-    status: 'in_progress' as const,
+    status: 'paused' as const,
+    pausedFromStatus: 'in_progress' as const,
   },
   {
     id: 'rm-33',

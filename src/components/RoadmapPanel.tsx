@@ -551,13 +551,13 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
 
   const singleCheckEta = useProcessEta(Boolean(checkingId), 4500);
 
-  // Smart Change-Triggered Auto-Refresh ("Auto-Sync on Change")
+  // Smart Change-Triggered Auto-Refresh ("Auto-Sync on Change" — OFF by default until activated)
   const [autoSyncOnChange, setAutoSyncOnChange] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem('zerorun_roadmap_autosync_on_change_v1');
-      return saved === null ? true : saved === '1';
+      const saved = localStorage.getItem('zerorun_roadmap_autosync_on_change_v2');
+      return saved === '1';
     } catch {
-      return true;
+      return false;
     }
   });
   const [lastAutoSyncAt, setLastAutoSyncAt] = useState<string | null>(null);
@@ -576,14 +576,14 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     setAutoSyncOnChange((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem('zerorun_roadmap_autosync_on_change_v1', next ? '1' : '0');
+        localStorage.setItem('zerorun_roadmap_autosync_on_change_v2', next ? '1' : '0');
       } catch {
         // Ignore storage errors
       }
       setRefreshAllNotice(
         next
           ? 'Auto-Sync on Change ON: watches local workspace files (0 tokens) every 25s and refreshes active progress bars only when code changes.'
-          : 'Auto-Sync on Change paused — use Refresh All Active anytime to update progress bars manually.'
+          : 'Auto-Sync on Change OFF — Roadmap tasks stay paused and zero background AI checks will run unless you activate them.'
       );
       return next;
     });
@@ -2828,7 +2828,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
             title={
               autoSyncOnChange
                 ? `Smart Auto-Sync is ON: watches local code changes every 25s (0 tokens) and refreshes active progress bars only when files change.${paidFallbackOnFreeFail ? ' Paid Fallback is armed for uninterrupted sync.' : ' Automatically pauses during quota caps or 503 busy spikes.'}${lastAutoSyncAt ? ` Last auto-sync: ${formatRelativeChecked(lastAutoSyncAt)}.` : ''}`
-                : 'Enable Smart Change-Triggered Auto-Sync (0-token file watch; refreshes active progress bars automatically when workspace files change)'
+                : 'Auto-Sync is OFF (recommended): no background AI checks will run on Roadmap tasks unless you activate Auto-Sync or click Refresh manually.'
             }
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               !autoSyncOnChange

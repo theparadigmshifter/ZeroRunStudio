@@ -253,7 +253,7 @@ export const StudioOpsBar: React.FC<StudioOpsBarProps> = ({
         title,
         detail,
         railOrStack: `Bug Report · View: ${activeView}`,
-        status: 'do_now',
+        status: 'paused',
         clientId: 'zerorun-core',
       });
       setBugLogged(true);

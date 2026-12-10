@@ -385,7 +385,7 @@ export const DriveRecursiveTriageSection: React.FC<DriveRecursiveTriageSectionPr
         title: idea.title,
         detail: `${idea.summary} Next action: ${idea.nextAction} (Source: ${idea.sourcePath})`.slice(0, 580),
         railOrStack: `Drive Triage · ${BUCKET_META[idea.bucket].label}`,
-        status: idea.bucket === 'attack_next' ? 'do_now' : 'planned',
+        status: idea.bucket === 'attack_next' ? 'paused' : 'planned',
         clientId: mappedClientId,
       });
       setPromotedIds((prev) => new Set(prev).add(idea.id));
