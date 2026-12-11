@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "1c576b035357",
+    "title": "Evangelion UI",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-11T01:18:50.153226+00:00"
+  },
+  {
+    "topicHash": "64ce32114293",
+    "title": "Attention really is all you need",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-11T01:18:30.839601+00:00"
+  },
+  {
+    "topicHash": "73f559932451",
+    "title": "GitLab pushes a prompt injection to every instance",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-11T01:18:10.440123+00:00"
+  },
+  {
     "topicHash": "468f526d13f0",
     "title": "Gemini Transcribe 1",
     "engineId": "satire-commentary",
