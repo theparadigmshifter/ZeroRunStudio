@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "05249f322e12",
+    "title": "OpenFace \u2013 A permanent archive for open-source AI models",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-11T19:24:32.836548+00:00"
+  },
+  {
+    "topicHash": "334c146ee5d1",
+    "title": "Is your son an open source AI hacker?",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-11T19:24:11.278748+00:00"
+  },
+  {
+    "topicHash": "5d5d934c606b",
+    "title": "Dario Amodei wants to destroy open LLMs through the TRACE Act?",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-11T19:23:46.561167+00:00"
+  },
+  {
     "topicHash": "1c576b035357",
     "title": "Evangelion UI",
     "engineId": "satire-commentary",
