@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "c356e0f39d18",
+    "title": "Jank is being renamed to ClojureNative",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-12T01:26:51.127174+00:00"
+  },
+  {
+    "topicHash": "094ac800052e",
+    "title": "MSNightmare, researcher who disclosed 14 Windows zero days, reportedly dead",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-12T01:26:30.174559+00:00"
+  },
+  {
+    "topicHash": "d724234164a2",
+    "title": "GPT-6.3 Astra",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-12T01:26:06.303910+00:00"
+  },
+  {
     "topicHash": "05249f322e12",
     "title": "OpenFace \u2013 A permanent archive for open-source AI models",
     "engineId": "satire-commentary",
