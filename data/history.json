@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "d12b66ae9df6",
+    "title": "OpenAI proves the abc conjecture [pdf]",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-12T19:12:45.579255+00:00"
+  },
+  {
+    "topicHash": "94177fa49372",
+    "title": "Apple Store Employees Sign Customers Up for Auto-Renewing Trial Without Consent",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-12T19:12:21.980701+00:00"
+  },
+  {
+    "topicHash": "96e035386480",
+    "title": "Search smuggling: AI rigs its research to prove its point",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-12T19:12:00.414149+00:00"
+  },
+  {
     "topicHash": "c356e0f39d18",
     "title": "Jank is being renamed to ClojureNative",
     "engineId": "satire-commentary",
