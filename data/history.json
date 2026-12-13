@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "1ad6c57cb4dd",
+    "title": "MediaTek AP driver: WPA2/WPA3 auth bypass, SAE key recovery, pre-auth DoS, more",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-13T01:43:48.353130+00:00"
+  },
+  {
+    "topicHash": "12b2a01d4ad8",
+    "title": "I found re-used images in Alzheimer's papers",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-13T01:43:24.707421+00:00"
+  },
+  {
+    "topicHash": "24aeea7f7771",
+    "title": "The abc conjecture [pdf]",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-13T01:43:01.938770+00:00"
+  },
+  {
     "topicHash": "d12b66ae9df6",
     "title": "OpenAI proves the abc conjecture [pdf]",
     "engineId": "satire-commentary",
