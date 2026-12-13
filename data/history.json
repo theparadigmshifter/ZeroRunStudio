@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "90f7d483ae2b",
+    "title": "Cat Petting Simulator",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-13T07:58:10.988591+00:00"
+  },
+  {
+    "topicHash": "103fe6aadc2a",
+    "title": "TableTop-Beamer: Atmospheric projection mapping for tabletop board games",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-13T07:57:50.893166+00:00"
+  },
+  {
+    "topicHash": "5713cd13f694",
+    "title": "OpenAI's proof of the Extended Riemann Hypothesis passes lean checks",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-13T07:57:33.230358+00:00"
+  },
+  {
     "topicHash": "1ad6c57cb4dd",
     "title": "MediaTek AP driver: WPA2/WPA3 auth bypass, SAE key recovery, pre-auth DoS, more",
     "engineId": "satire-commentary",
