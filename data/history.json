@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "e5faad847359",
+    "title": "Ask HN: What are you working on? (December 2026)",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-14T13:50:02.244789+00:00"
+  },
+  {
+    "topicHash": "4c845e1627c3",
+    "title": "DeepSeek-v4.1-Flash-1214",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-14T13:49:29.808893+00:00"
+  },
+  {
+    "topicHash": "df59f4e1a1c3",
+    "title": "GitHub Sponsors is still not paying thousands of dollars to open source devs",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-14T13:49:07.547311+00:00"
+  },
+  {
     "topicHash": "335a08a3dbbc",
     "title": "CVE-2026-146431: Dropbear SSH Timing Leak Allows Extraction of Ecdsa Private Key",
     "engineId": "satire-commentary",
