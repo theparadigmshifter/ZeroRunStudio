@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "f3df26db2804",
+    "title": "The S\u00d8PHIA Android app can spot undercover cop cars using WiFi and Bluetooth",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-14T01:31:35.962898+00:00"
+  },
+  {
+    "topicHash": "9f6acfe05e4e",
+    "title": "Linux for M4 Macs with Vulkan 1.4; M5 Launch Imminent; Gravity Linux Release",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-14T01:31:15.244793+00:00"
+  },
+  {
+    "topicHash": "3cb6948935fa",
+    "title": "AI agent cracks HDMI's HDCP 2.x encryption with keys from 303 monitors",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-14T01:30:52.253701+00:00"
+  },
+  {
     "topicHash": "fec7571053d3",
     "title": "First Steps on a New Server",
     "engineId": "satire-commentary",
