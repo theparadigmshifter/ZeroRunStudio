@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "d6a3117a8e10",
+    "title": "Technical Review at Oxide",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-15T07:52:37.470297+00:00"
+  },
+  {
+    "topicHash": "e83249bd3ba7",
+    "title": "No home",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-15T07:52:12.916582+00:00"
+  },
+  {
+    "topicHash": "ee569a871ce1",
+    "title": "GPT-6.3 Astra is a beast at video creation and 3D modeling",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-15T07:51:46.833078+00:00"
+  },
+  {
     "topicHash": "083f578d4f35",
     "title": "Gemini Agent",
     "engineId": "satire-commentary",
