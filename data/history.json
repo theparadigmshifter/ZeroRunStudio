@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "083f578d4f35",
+    "title": "Gemini Agent",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-15T01:31:53.727588+00:00"
+  },
+  {
+    "topicHash": "ec161e05d06a",
+    "title": "HashiCorp HCP Terraform is still down after the weekend",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-15T01:31:24.948520+00:00"
+  },
+  {
+    "topicHash": "03520e04cc2f",
+    "title": "Skydive",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-15T01:31:00.875176+00:00"
+  },
+  {
     "topicHash": "e5faad847359",
     "title": "Ask HN: What are you working on? (December 2026)",
     "engineId": "satire-commentary",
