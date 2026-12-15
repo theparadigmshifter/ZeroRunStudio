@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "7914b8627a6c",
+    "title": "Ask HN: How do I stop getting dumber",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-15T19:31:43.071089+00:00"
+  },
+  {
+    "topicHash": "cf5b6a03a51a",
+    "title": "Principles of Loop Engineering",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-15T19:31:20.562650+00:00"
+  },
+  {
+    "topicHash": "5232b249fabd",
+    "title": "Researcher releases iOS zero-day after no response from Apple",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-15T19:30:51.236287+00:00"
+  },
+  {
     "topicHash": "d617030114bd",
     "title": "Kill Your Darlings: Your Network Edge Needs to Go",
     "engineId": "satire-commentary",
