@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "0f782bb25869",
+    "title": "Google to pay $1B, let schools opt out of AI mode in FTC settlement",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-16T18:40:57.468975+00:00"
+  },
+  {
+    "topicHash": "f55de1de9d4d",
+    "title": "Volumetric clouds in WebGL 2, rendered in real time in the browser",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-16T18:40:41.557275+00:00"
+  },
+  {
+    "topicHash": "65b30a21a90b",
+    "title": "Gemini Titanium",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-16T18:40:18.767064+00:00"
+  },
+  {
     "topicHash": "4ff6f33c873f",
     "title": "10 years after \"stop training radiologists\", AI fails 81-93% of full CT reports",
     "engineId": "satire-commentary",
