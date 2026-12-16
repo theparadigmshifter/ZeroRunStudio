@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "4ff6f33c873f",
+    "title": "10 years after \"stop training radiologists\", AI fails 81-93% of full CT reports",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-16T12:54:29.422494+00:00"
+  },
+  {
+    "topicHash": "6ec6edc03f47",
+    "title": "AI attack tools are making margin calls on tech debt",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-16T12:54:10.930031+00:00"
+  },
+  {
+    "topicHash": "ad8aa9194d21",
+    "title": "Gemini Decision 2",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-16T12:53:48.362925+00:00"
+  },
+  {
     "topicHash": "d3d06b48ebcc",
     "title": "Privacy and Security Notice: Health100 Personal Health Records Privacy Policy",
     "engineId": "satire-commentary",
