@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "5d286d283b37",
+    "title": "Go Contributions in the LLM Era",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-16T01:10:23.362170+00:00"
+  },
+  {
+    "topicHash": "f945e74bba5c",
+    "title": "CVS's Mandatory Prescription App Trains AI/sells ads based on your health info",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-16T01:09:58.491041+00:00"
+  },
+  {
+    "topicHash": "66425fb6ed7c",
+    "title": "OpenPilot 1.0",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-16T01:09:21.938135+00:00"
+  },
+  {
     "topicHash": "7914b8627a6c",
     "title": "Ask HN: How do I stop getting dumber",
     "engineId": "satire-commentary",
