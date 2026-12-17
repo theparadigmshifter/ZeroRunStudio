@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "bd20196df6f0",
+    "title": "Ask HN: Google disabled my company's billing mail out of the blue",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-17T18:51:39.497112+00:00"
+  },
+  {
+    "topicHash": "d497b6711982",
+    "title": "OpenCode ditches Electron for native Rust: up to 100x faster, 40 MB RAM",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-17T18:51:17.300060+00:00"
+  },
+  {
+    "topicHash": "155e480472dc",
+    "title": "Bill C-22's passage is a generational mistake",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-17T18:50:50.904979+00:00"
+  },
+  {
     "topicHash": "012a6d39bdd8",
     "title": "Upcoming Critical PHP Security Release",
     "engineId": "satire-commentary",
