@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "012a6d39bdd8",
+    "title": "Upcoming Critical PHP Security Release",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-17T12:49:17.645701+00:00"
+  },
+  {
+    "topicHash": "184e7b492436",
+    "title": "Linux privilege escalation on every kernel from v4.20",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-17T12:48:58.325116+00:00"
+  },
+  {
+    "topicHash": "dc62235fe449",
+    "title": "Windscribe Is Leaving Canada",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-17T12:48:35.356240+00:00"
+  },
+  {
     "topicHash": "06a8e6bf4b72",
     "title": "Tapping Don't Allow did not stop an app from accessing camera in iOS",
     "engineId": "satire-commentary",
