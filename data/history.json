@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "59d1cfa48870",
+    "title": "I don't want your goddamn Claude output",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-17T00:59:31.357407+00:00"
+  },
+  {
+    "topicHash": "e59abc243f1a",
+    "title": "Own Your Phone Initiative",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-17T00:59:07.123137+00:00"
+  },
+  {
+    "topicHash": "ffb695198914",
+    "title": "The end of Anna's Archive",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-17T00:58:37.482980+00:00"
+  },
+  {
     "topicHash": "0f782bb25869",
     "title": "Google to pay $1B, let schools opt out of AI mode in FTC settlement",
     "engineId": "satire-commentary",
