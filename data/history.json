@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "06a8e6bf4b72",
+    "title": "Tapping Don't Allow did not stop an app from accessing camera in iOS",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-17T06:55:06.888223+00:00"
+  },
+  {
+    "topicHash": "8ed2d3a60358",
+    "title": "Own Your Phone",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-17T06:54:48.402745+00:00"
+  },
+  {
+    "topicHash": "fd3daacba14d",
+    "title": "Tell HN: Canada just passed privacy-destroying Bill C-22, companies are leaving",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-17T06:54:26.655513+00:00"
+  },
+  {
     "topicHash": "59d1cfa48870",
     "title": "I don't want your goddamn Claude output",
     "engineId": "satire-commentary",
