@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "5f181f897bbe",
+    "title": "Magnolia, a free post-quantum CA operated in Europe",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-18T06:46:20.677563+00:00"
+  },
+  {
+    "topicHash": "845a2b4d4211",
+    "title": "Keycloak authentication bypass/account takeover vulnerability",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-18T06:45:58.487876+00:00"
+  },
+  {
+    "topicHash": "5b3bd41abdbc",
+    "title": "1Password autofill leaked name, email and partial card numbers",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-18T06:45:38.626835+00:00"
+  },
+  {
     "topicHash": "921b6e11e957",
     "title": "Goodbye Electron: Native desktop and web on Rune",
     "engineId": "satire-commentary",
