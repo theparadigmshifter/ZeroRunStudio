@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "f87ec07cfd1c",
+    "title": "Gemini Helium",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-18T18:46:08.386766+00:00"
+  },
+  {
+    "topicHash": "a782241256b1",
+    "title": "Lies, Damned Lies, and AI Benchmarks",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-18T18:45:43.650531+00:00"
+  },
+  {
+    "topicHash": "5096cd1b1d17",
+    "title": "Long Live Anna's Archive",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-18T18:45:17.489883+00:00"
+  },
+  {
     "topicHash": "92766e689c4c",
     "title": "NoModem \u2013 LTE on a $5 ESP32-S3: no modem chip, no SIM card",
     "engineId": "satire-commentary",
