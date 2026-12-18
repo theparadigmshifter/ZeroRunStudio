@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "92766e689c4c",
+    "title": "NoModem \u2013 LTE on a $5 ESP32-S3: no modem chip, no SIM card",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-18T12:50:35.885358+00:00"
+  },
+  {
+    "topicHash": "566e753711e3",
+    "title": "Gmail \"Send as\" for third-party accounts is staying",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-18T12:50:14.543575+00:00"
+  },
+  {
+    "topicHash": "3f098eccfe5f",
+    "title": "The Hacker News community in your city",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-18T12:49:47.649664+00:00"
+  },
+  {
     "topicHash": "5f181f897bbe",
     "title": "Magnolia, a free post-quantum CA operated in Europe",
     "engineId": "satire-commentary",
