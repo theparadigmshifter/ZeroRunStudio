@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "921b6e11e957",
+    "title": "Goodbye Electron: Native desktop and web on Rune",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-18T00:43:57.044036+00:00"
+  },
+  {
+    "topicHash": "c3ac4044e4b1",
+    "title": "Mistral 5 Nano and Flash",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-18T00:43:38.457439+00:00"
+  },
+  {
+    "topicHash": "28ce147e3899",
+    "title": "Internet Friends",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-18T00:43:14.800674+00:00"
+  },
+  {
     "topicHash": "bd20196df6f0",
     "title": "Ask HN: Google disabled my company's billing mail out of the blue",
     "engineId": "satire-commentary",
