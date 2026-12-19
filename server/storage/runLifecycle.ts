@@ -1,9 +1,11 @@
 import type {
   OnlineChannelId,
   OnlinePublicationRecord,
+  PipelineRun,
+  ReviewStatus,
   StudioState,
 } from '../../src/types.ts';
-import { loadStudioState, saveStudioState } from './coreState.ts';
+import { loadStudioState, normalizePipelineRun, saveStudioState } from './coreState.ts';
 
 const TRASH_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
 
