@@ -35,7 +35,9 @@
   - `broadcastMix.ts`: two-pass EBU R128 `-14 LUFS` voice bus, sidechain-ducked bed, `renderBroadcastMp4`.
   - `wavTools.ts`: PCM16 WAV builder/reader, duration, silence trim, FFmpeg pitch-preserving stretch.
   - `zip.ts`: zero-dependency PKZIP archive builder with zip-slip protection.
-- **Standalone Backend Services:**
+- **Standalone Backend Services & Middleware:**
+  - `server/middleware/safety.ts`: Optional `STUDIO_API_TOKEN` auth, cross-site browser mutation origin guard, sliding-window heavy-endpoint rate limiter.
+  - `server/automation/headlessRunner.ts` + `scripts/run-headless.ts`: Unified TypeScript headless runner (`npm run headless`) enforcing `dailyPostCap`, 4-engine auto-rotation, Kill-Switch, dry-run planning, and `unlisted`/`private` staging.
   - `server/socialGates.ts`: gate verification, secret storage (`.data/social-gates.json`), dispatchers.
   - `server/trendsProxy.ts`: zero-key Reddit/Lemmy/HN trend scouting + `computeTopicHash` 48h dedup.
   - `server/ttsService.ts`: Gemini 3.8 Flash / Flash-Lite TTS synthesis + usage telemetry.
@@ -52,7 +54,7 @@
 ## 4. Automation, CI & Tests
 - **Tests (`tests/*.test.ts`):** Run via `npm test` (zero-dep Node 22 `node:test`).
 - **CI (`.github/workflows/ci.yml`):** Runs `npm run verify` on push/PR.
-- **Scheduled Pipelines (`.github/workflows/`):** `engine-pipeline.yml` (to be unified onto TS CLI in Sprint 2), `weekly-analytics-tune.yml` (to be upgraded in Sprint 5).
+- **Scheduled Pipelines (`.github/workflows/`):** `engine-pipeline.yml` (unified onto `scripts/run-headless.ts` with `auto` engine rotation, `dailyPostCap` cap, and `unlisted` staging), `weekly-analytics-tune.yml` (to be upgraded in Sprint 5).
 - **Sprint Specs (`docs/sprints/`):** `TEMPLATE.md` + `SPRINT-XX.md`.
 
 ## 5. Locked Architectural Decisions

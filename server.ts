@@ -1,6 +1,10 @@
 import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
+import {
+  createApiSafetyMiddleware,
+  createHeavyEndpointRateLimiter,
+} from './server/middleware/safety.ts';
 import { createMediaRouter } from './server/routes/media.ts';
 import { createPrivateDocsRouter } from './server/routes/privateDocs.ts';
 import { createRunsRouter } from './server/routes/runs.ts';
@@ -17,6 +21,8 @@ const PORT = Number(process.env.PORT) || 3000;
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '25mb' }));
+  app.use(createApiSafetyMiddleware());
+  app.use(createHeavyEndpointRateLimiter());
 
   app.use(createStateRouter());
   app.use(createRunsRouter());
