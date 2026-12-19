@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "cbbbe741010a",
+    "title": "The Wastefulness of Tech",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-19T18:38:43.930407+00:00"
+  },
+  {
+    "topicHash": "2a370a732fb3",
+    "title": "Mitnc \u2013 MIT for everyone except Anthropic license",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-19T18:38:18.362567+00:00"
+  },
+  {
+    "topicHash": "56b0e2071a39",
+    "title": "Anthropic is becoming one of the greatest threats to scientific freedom",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-19T18:37:54.502753+00:00"
+  },
+  {
     "topicHash": "4afd090b783f",
     "title": "Redis confirms GitHub breach: Hijacked accounts hit signing key",
     "engineId": "satire-commentary",
