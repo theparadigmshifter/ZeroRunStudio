@@ -13,6 +13,7 @@ import {
   formatGeminiError,
   getGeminiClient,
   isDailyQuotaError,
+  isFreeTierStrictMode,
   isHighDemandError,
   isPaidFallbackEnabled,
   isTransientError,
@@ -24,6 +25,7 @@ import {
   sleep,
   stripJsonFence,
 } from '../client.ts';
+import { THINKING_LEVEL_MAP } from './ideas.ts';
 
 const VALID_PACK_MOTIFS = [
   'neo-tokyo-rain',

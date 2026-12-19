@@ -18,6 +18,7 @@ import {
   formatGeminiError,
   getGeminiClient,
   isDailyQuotaError,
+  isFreeTierStrictMode,
   isHighDemandError,
   isPaidFallbackEnabled,
   isTransientError,

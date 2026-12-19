@@ -22,6 +22,7 @@ import {
   sleep,
   stripJsonFence,
 } from '../client.ts';
+import { THINKING_LEVEL_MAP } from './ideas.ts';
 
 const AVATAR_PALETTES: Array<{ accentHex: string; bgHex: string; skinTone: string }> = [
   { accentHex: '#10b981', bgHex: '#064e3b', skinTone: '#f1c27d' },

@@ -34,7 +34,7 @@ export interface DriveTriageInputDoc {
 export async function triageDriveDocuments(params: {
   folderLabel: string;
   docs: DriveTriageInputDoc[];
-}): Promise<import('../src/types.ts').DriveTriageResult> {
+}): Promise<import('../../../src/types.ts').DriveTriageResult> {
   const safeDocs = params.docs
     .filter((d) => d && typeof d.name === 'string' && d.excerpt.trim().length > 0)
     .slice(0, 18)
@@ -189,7 +189,7 @@ Use concrete titles grounded directly in the provided documents—never hallucin
             )
               ? bucketRaw
               : 'integrate_zerorun'
-          ) as import('../src/types.ts').DriveTriageBucket;
+          ) as import('../../../src/types.ts').DriveTriageBucket;
           const phaseRaw = String(item.recommendedPhase ?? '') as RoadmapItem['phase'];
           const recommendedPhase: RoadmapItem['phase'] = VALID_PHASES.has(phaseRaw)
             ? phaseRaw
@@ -253,8 +253,8 @@ Use concrete titles grounded directly in the provided documents—never hallucin
 // ============================================================================
 
 export async function generateMusicReleasePack(
-  release: import('../src/types.ts').MusicReleaseRecord
-): Promise<import('../src/types.ts').MusicReleasePitchPack> {
+  release: import('../../../src/types.ts').MusicReleaseRecord
+): Promise<import('../../../src/types.ts').MusicReleasePitchPack> {
   const systemInstruction = `You are an elite Drum & Bass artist manager, Spotify editorial pitch specialist, TikTok music strategist, and sync licensing agent working exclusively for "Paradigm Shifter DnB".
 Write sharp, authentic, zero-cliché copy tailored to Drum & Bass culture (174 BPM, Liquid, Roller, Neuro, Jungle).
 Rules:
@@ -331,7 +331,7 @@ Sonic & Mood Notes: ${release.moodNotes || 'High-energy 174 BPM Drum & Bass with
       const latencyMs = Date.now() - start;
       const raw = stripJsonFence(response.text ?? '');
       if (!raw) throw new Error('Music release pack generation returned empty payload.');
-      const parsed = JSON.parse(raw) as Partial<import('../src/types.ts').MusicReleasePitchPack>;
+      const parsed = JSON.parse(raw) as Partial<import('../../../src/types.ts').MusicReleasePitchPack>;
 
       const usage = response.usageMetadata;
       const inputTokens =

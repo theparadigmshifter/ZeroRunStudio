@@ -16,6 +16,7 @@ import {
   formatGeminiError,
   getGeminiClient,
   isDailyQuotaError,
+  isFreeTierStrictMode,
   isHighDemandError,
   isPaidFallbackEnabled,
   isTransientError,
@@ -114,7 +115,7 @@ export async function generateSearchIdeas(params: {
   }
 }
 
-const THINKING_LEVEL_MAP: Record<string, ThinkingLevel> = {
+export const THINKING_LEVEL_MAP: Record<string, ThinkingLevel> = {
   LOW: ThinkingLevel.LOW,
   MEDIUM: ThinkingLevel.MEDIUM,
   HIGH: ThinkingLevel.HIGH,

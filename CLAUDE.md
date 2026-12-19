@@ -33,6 +33,7 @@ You are collaborating with an independent, systems-oriented technical founder bu
 ## 5. Communication & Verification Checklist
 
 - Lead with the recommendation or answer in plain English, explain trade-offs concisely, and separate confirmed facts from assumptions.
-- Before marking any change complete, verify TypeScript types (`npm run lint`), production build (`npm run build`), and the affected live server endpoints.
+- Before marking any change complete, verify via `npm run verify` (`tsc --noEmit`, `npm test`, and `npm run build`) and affected live server endpoints.
 
+*Architecture index (read first on every sprint):* `docs/ARCHITECTURE_MAP.md`  
 *Full reference manual:* `docs/PERSONAL_OPERATING_MANUAL.md`
