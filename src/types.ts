@@ -81,6 +81,7 @@ export interface SocialAutoPostConfig {
 }
 
 export type SocialGateId =
+  | 'uploadPost'
   | 'youtubeShorts'
   | 'xTwitter'
   | 'threads'

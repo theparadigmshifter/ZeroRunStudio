@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import type { EngineId, StudioConfig } from '../../src/types.ts';
+import { cancelAllPendingJobs } from '../queue/publishQueue.ts';
 import {
   addWinnerEntry,
   appendHistoryEntry,
@@ -20,9 +21,12 @@ export function createStateRouter(): Router {
     res.json(state);
   });
 
-  router.put('/api/state/config', (req, res) => {
+  router.put('/api/state/config', async (req, res) => {
     const body = req.body as Partial<StudioConfig>;
     const updated = updateStudioConfig(body);
+    if (updated.config.killSwitchActive) {
+      await cancelAllPendingJobs('Global Kill-Switch engaged');
+    }
     res.json(updated);
   });
 

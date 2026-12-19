@@ -12,7 +12,7 @@
   - `state.ts`: `/api/state`, `/api/state/config`, `/api/state/winners*`, `/api/state/history*`, `/api/usage`
   - `runs.ts`: `/api/runs/:id/{review,content,lifecycle,online,steps,artifact}`, `/api/runs/trash/empty`, `DELETE /api/runs/:id`
   - `media.ts`: `/api/voiceover/synthesize`, `/api/audio/{qc,master}`, `/api/runs/:id/{export-zip,render-mp4}`, `/api/runs/:id/media{,/mp4,/thumb}` (Media Vault + HTTP Range streaming)
-  - `socialGates.ts`: `/api/social-gates`, `/:id/connect`, `/:id`, `/:id/dispatch`
+  - `socialGates.ts`: `/api/social-gates*`, `/api/social-gates/uploadPost/status/:requestId`, `/api/publish-queue{,/enqueue,/process,/:jobId/cancel}`
   - `trendsAndIdeas.ts`: `/api/trends/{scout,ideas}`, `/api/ideas/field`, `/api/reference/suggest-packs`, `/api/ai/rewrite`
   - `workflows.ts`: `/api/agents/run`, `/api/engines/run-stream` (SSE), `/api/workflow/run` (SSE)
   - `privateDocs.ts`: `/api/private-docs*`, `/api/private-roadmap-mockup*` (gitignored `.data/private-docs`)
@@ -38,10 +38,12 @@
   - `media/sceneRenderer.ts`: `buildSceneStoryboard` (CreativeDirection beats + ComicPanels) & zero-dep procedural cinema PNG renderer.
   - `media/sfxAndTiming.ts`: measured-duration caption alignment & procedural scene-cut whoosh/sub-hit SFX WAV synth.
   - `media/mediaVault.ts`: persistent `.data/renders/<runId>/` MP4/thumb/ASS vault with content-hash cache invalidation.
-- **Standalone Backend Services & Middleware:**
+- **Standalone Backend Services, Queue & Middleware:**
+  - `server/publishers/uploadPost.ts`: Upload-Post unified 22-platform REST client (`POST /api/upload` multipart MP4, `POST /api/upload_text`, `GET /api/uploadposts/me`, `GET /api/uploadposts/status`, `Idempotency-Key`, free-tier 10/mo quota tracker).
+  - `server/queue/publishQueue.ts`: Durable `.data/publish-queue.json` queue with idempotency, exponential backoff retries, Pre-Delivery Gate validation, and Kill-Switch freeze.
   - `server/middleware/safety.ts`: Optional `STUDIO_API_TOKEN` auth, cross-site browser mutation origin guard, sliding-window heavy-endpoint rate limiter.
   - `server/automation/headlessRunner.ts` + `scripts/run-headless.ts`: Unified TypeScript headless runner (`npm run headless`) enforcing `dailyPostCap`, 4-engine auto-rotation, Kill-Switch, dry-run planning, and `unlisted`/`private` staging.
-  - `server/socialGates.ts`: gate verification, secret storage (`.data/social-gates.json`), dispatchers.
+  - `server/socialGates.ts`: gate verification, secret storage (`.data/social-gates.json`), dispatchers (Upload-Post + direct CMS/social gates).
   - `server/trendsProxy.ts`: zero-key Reddit/Lemmy/HN trend scouting + `computeTopicHash` 48h dedup.
   - `server/ttsService.ts`: Gemini 3.8 Flash / Flash-Lite TTS synthesis + usage telemetry.
   - `server/studioOps.ts`: 0-token health audit, safe asset pruner, bug report builder.
