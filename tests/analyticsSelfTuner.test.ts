@@ -38,7 +38,7 @@ function makeSatireRun(params: {
     topicTitle: params.topicTitle,
     topicSource: 'reddit',
     topicHash: `hash-${params.id}`,
-    status: 'completed',
+    status: 'passed',
     createdAt: nowIso,
     totalLatencyMs: 1200,
     finalScore: params.criticScore,

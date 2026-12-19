@@ -173,7 +173,7 @@ function buildSyntheticRunFromExternalMetric(rec: ExternalMetricRecord, nowIso: 
     topicTitle: title,
     topicSource: 'published_metrics',
     topicHash: rec.runId,
-    status: 'completed',
+    status: 'passed',
     createdAt: nowIso,
     totalLatencyMs: 0,
     finalScore: criticScore,
