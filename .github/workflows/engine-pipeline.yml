@@ -6,9 +6,25 @@ on:
   workflow_dispatch:
     inputs:
       engine:
-        description: 'Engine to run (satire-commentary, vintage-comic, trend-jacking, seo-directory)'
+        description: 'Engine to run (auto rotates across all 4 core engines, or pick one)'
         required: false
-        default: 'satire-commentary'
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - satire-commentary
+          - vintage-comic
+          - trend-jacking
+          - seo-directory
+      max_topics:
+        description: 'Max topics for this run (still bounded by dailyPostCap in config/engine_config.json)'
+        required: false
+        default: '1'
+      dry_run:
+        description: 'Scout & plan without calling Gemini or mutating history.json'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -28,35 +44,52 @@ jobs:
           echo "Sleeping ${DELAY}s before scouting..."
           sleep "${DELAY}"
 
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
         with:
-          python-version: '3.11'
+          node-version: '22'
 
-      - name: Install FFmpeg, espeak-ng fallback TTS, and Python dependencies
+      - name: Set up Bun (matches bun.lock)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install FFmpeg and Node dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng
-          pip install -r requirements.txt
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            bun install --frozen-lockfile
+          fi
 
-      - name: Scout live trends and deduplicate against history.json
-        run: python scripts/scout_trends.py --max-topics 3
-
-      - name: Run Gemini multi-agent quality-gate loop
+      - name: Run unified TypeScript headless pipeline (scout, generate, validate, render)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python scripts/run_agents.py --engine "${{ github.event.inputs.engine || 'satire-commentary' }}"
+          KILL_SWITCH: ${{ vars.KILL_SWITCH || 'false' }}
+        run: |
+          EXTRA_FLAGS=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            EXTRA_FLAGS="--dry-run"
+          fi
+          npx tsx scripts/run-headless.ts \
+            --engine "${{ github.event.inputs.engine || 'auto' }}" \
+            --max-topics "${{ github.event.inputs.max_topics || '1' }}" \
+            --privacy unlisted \
+            ${EXTRA_FLAGS}
 
-      - name: Render 9:16 voiceover and kinetic captions
-        run: python scripts/render_media.py
-
-      - name: Publish to YouTube Shorts and pin affiliate comment
+      - name: Stage video to YouTube as Unlisted (optional, only if YOUTUBE_TOKEN_JSON is set)
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         env:
           YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+          YOUTUBE_PRIVACY_STATUS: 'unlisted'
+          KILL_SWITCH: ${{ vars.KILL_SWITCH || 'false' }}
         run: |
           if [ -n "$YOUTUBE_TOKEN_JSON" ]; then
-            python scripts/publish_youtube.py
+            python3 -m pip install -q google-api-python-client google-auth
+            python3 scripts/publish_youtube.py
           else
-            echo "YOUTUBE_TOKEN_JSON not set; skipping YouTube upload."
+            echo "YOUTUBE_TOKEN_JSON not set; keeping rendered outputs staged as workflow artifacts."
           fi
 
       - name: Upload rendered outputs as workflow artifact
@@ -69,6 +102,7 @@ jobs:
           retention-days: 7
 
       - name: Persist history.json deduplication ledger
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         run: |
           git config user.name "zerorun-bot"
           git config user.email "bot@users.noreply.github.com"
