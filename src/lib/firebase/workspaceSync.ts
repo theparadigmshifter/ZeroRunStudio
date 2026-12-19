@@ -12,6 +12,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../../firebase.ts';
 import { mergeCoreClientEngines } from '../engineRegistry.ts';
@@ -23,6 +24,7 @@ import type {
   OnlinePublicationRecord,
   PipelineRun,
   ReviewLogEntry,
+  ReviewStatus,
   RoadmapItem,
   StudioConfig,
   StudioState,

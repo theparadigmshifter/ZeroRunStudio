@@ -10,7 +10,6 @@ export {
   syncConfigToCloud,
   syncHistoryClearFromCloud,
   syncHistoryDeleteFromCloud,
-  syncHistoryUpsertFromCloud,
   syncHistoryUpsertToCloud,
   syncNewAiUsageToCloud,
   syncRunDeleteFromCloud,
