@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   CheckSquare,
   Clock,
+  DollarSign,
   ExternalLink,
   Film,
   GitCompare,
@@ -44,6 +45,7 @@ import {
   extractRunRevisionPair,
   summarizeDiffStats,
 } from '../lib/revisionDiff.ts';
+import { TreasuryLedgerTab } from './TreasuryLedgerTab.tsx';
 
 interface ReviewPublishQueuePanelProps {
   state: StudioState;
@@ -52,7 +54,7 @@ interface ReviewPublishQueuePanelProps {
   onOpenSocialGates: () => void;
 }
 
-type QueueTab = 'review' | 'publish-queue' | 'calibration';
+type QueueTab = 'review' | 'publish-queue' | 'calibration' | 'treasury';
 type StatusFilter = 'all' | ReviewStatus;
 
 export const ReviewPublishQueuePanel: React.FC<ReviewPublishQueuePanelProps> = ({
@@ -408,6 +410,19 @@ export const ReviewPublishQueuePanel: React.FC<ReviewPublishQueuePanelProps> = (
         >
           <BarChart3 className="h-3.5 w-3.5" />
           <span>Critic Calibration &amp; Self-Tuner</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('treasury')}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors ${
+            activeTab === 'treasury'
+              ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+              : 'border-slate-800 bg-[#111827] text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <DollarSign className="h-3.5 w-3.5" />
+          <span>Treasury &amp; Guarded Growth</span>
         </button>
       </div>
 
@@ -970,6 +985,14 @@ export const ReviewPublishQueuePanel: React.FC<ReviewPublishQueuePanelProps> = (
             </>
           ) : null}
         </div>
+      )}
+
+      {/* TAB 4: REALIZED TREASURY LEDGER & GUARDED GROWTH */}
+      {activeTab === 'treasury' && (
+        <TreasuryLedgerTab
+          killSwitchActive={state.config.killSwitchActive}
+          onStateUpdate={onStateUpdate}
+        />
       )}
     </div>
   );

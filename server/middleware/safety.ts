@@ -99,7 +99,8 @@ export function createApiSafetyMiddleware(opts: ApiSafetyOptions = {}) {
       return;
     }
 
-    if (configuredToken) {
+    const isSignedWebhook = reqPath.startsWith('/api/treasury/webhooks/');
+    if (configuredToken && !isSignedWebhook) {
       const provided = extractApiToken(req);
       if (!provided || !constantTimeTokenMatch(provided, configuredToken)) {
         res.status(401).json({
@@ -196,6 +197,7 @@ const HEAVY_ENDPOINT_PATTERNS = [
   /^\/api\/social-gates\/[^/]+\/dispatch$/,
   /^\/api\/publish-queue\/(enqueue|process)$/,
   /^\/api\/analytics\/tune$/,
+  /^\/api\/treasury\/(import-csv|promotions\/generate)$/,
 ];
 
 /** Default rate limiter protecting expensive AI generation, FFmpeg rendering, and external dispatch. */

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { EngineId, StudioConfig } from '../../src/types.ts';
 import { cancelAllPendingJobs } from '../queue/publishQueue.ts';
+import { freezeAllPromotionBriefs } from '../treasury/promotionGuard.ts';
 import {
   addWinnerEntry,
   appendHistoryEntry,
@@ -25,7 +26,10 @@ export function createStateRouter(): Router {
     const body = req.body as Partial<StudioConfig>;
     const updated = updateStudioConfig(body);
     if (updated.config.killSwitchActive) {
-      await cancelAllPendingJobs('Global Kill-Switch engaged');
+      await Promise.all([
+        cancelAllPendingJobs('Global Kill-Switch engaged'),
+        freezeAllPromotionBriefs('Global Kill-Switch engaged'),
+      ]);
     }
     res.json(updated);
   });

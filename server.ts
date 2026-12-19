@@ -12,6 +12,7 @@ import { createRunsRouter } from './server/routes/runs.ts';
 import { createSocialGatesRouter } from './server/routes/socialGates.ts';
 import { createStateRouter } from './server/routes/state.ts';
 import { createStudioOpsRouter } from './server/routes/studioOps.ts';
+import { createTreasuryRouter } from './server/routes/treasury.ts';
 import { createTrendsAndIdeasRouter } from './server/routes/trendsAndIdeas.ts';
 import { createWorkflowsRouter } from './server/routes/workflows.ts';
 
@@ -21,7 +22,11 @@ const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '25mb' }));
+  const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer) => {
+    (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+  };
+  app.use(express.json({ limit: '25mb', verify: captureRawBody }));
+  app.use(express.urlencoded({ extended: true, limit: '2mb', verify: captureRawBody }));
   app.use(createApiSafetyMiddleware());
   app.use(createHeavyEndpointRateLimiter());
 
@@ -30,6 +35,7 @@ async function startServer() {
   app.use(createMediaRouter());
   app.use(createSocialGatesRouter());
   app.use(createAnalyticsRouter());
+  app.use(createTreasuryRouter());
   app.use(createTrendsAndIdeasRouter());
   app.use(createWorkflowsRouter());
   app.use(createPrivateDocsRouter());

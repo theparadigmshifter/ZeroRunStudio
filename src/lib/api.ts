@@ -1267,3 +1267,233 @@ export async function runAnalyticsTuneApi(params?: {
     };
   };
 }
+
+export interface TreasurySplitConfigDto {
+  ownerReservePct: number;
+  reinvestmentPoolPct: number;
+  taxReservePct: number;
+}
+
+export interface PromotionBudgetGuardDto {
+  enabled: boolean;
+  dailySpendCapUsd: number;
+  monthlySpendCapUsd: number;
+  minHistoricalRoas: number;
+  minViewsForPromotion: number;
+  minPerformanceScore: number;
+}
+
+export interface TreasuryLedgerEntryDto {
+  id: string;
+  externalEventId: string;
+  source: string;
+  kind: 'payout' | 'refund' | 'ad_spend';
+  description: string;
+  engineId?: EngineId;
+  grossUsd: number;
+  feeUsd: number;
+  netUsd: number;
+  ownerReserveUsd: number;
+  reinvestmentPoolUsd: number;
+  taxReserveUsd: number;
+  verified: boolean;
+  occurredAt: string;
+}
+
+export interface PromotionBriefDto {
+  id: string;
+  runId: string;
+  engineId: EngineId;
+  topicTitle: string;
+  recommendedChannel: string;
+  proposedBudgetUsd: number;
+  projectedRoas: number;
+  historicalRoas: number;
+  performanceScore: number;
+  views: number;
+  rationale: string;
+  status: 'proposed' | 'approved' | 'frozen_by_kill_switch' | 'rejected' | 'expired';
+  requiresHumanApproval: true;
+  createdAt: string;
+  approvedAt?: string;
+  frozenReason?: string;
+}
+
+export interface TreasurySummaryDto {
+  totalGrossUsd: number;
+  totalFeesUsd: number;
+  totalNetUsd: number;
+  ownerReserveUsd: number;
+  reinvestmentPoolUsd: number;
+  taxReserveUsd: number;
+  totalAdSpendUsd: number;
+  availableReinvestmentUsd: number;
+  monthToDateNetUsd: number;
+  monthToDateAdSpendUsd: number;
+  todayAdSpendUsd: number;
+  netByEngine: Record<string, number>;
+  netBySource: Record<string, number>;
+  entryCount: number;
+  verifiedEntryCount: number;
+}
+
+export interface TreasuryLedgerResponseDto {
+  summary: TreasurySummaryDto;
+  splitConfig: TreasurySplitConfigDto;
+  budgetGuard: PromotionBudgetGuardDto;
+  entries: TreasuryLedgerEntryDto[];
+  promotionBriefs: PromotionBriefDto[];
+  updatedAt: string;
+}
+
+export async function fetchTreasuryLedgerApi(): Promise<TreasuryLedgerResponseDto> {
+  const resp = await fetch('/api/treasury/ledger');
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Failed to load treasury ledger (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as TreasuryLedgerResponseDto;
+}
+
+export async function updateTreasuryConfigApi(patch: {
+  splitConfig?: Partial<TreasurySplitConfigDto>;
+  budgetGuard?: Partial<PromotionBudgetGuardDto>;
+}): Promise<{
+  ok: boolean;
+  summary: TreasurySummaryDto;
+  splitConfig: TreasurySplitConfigDto;
+  budgetGuard: PromotionBudgetGuardDto;
+}> {
+  const resp = await fetch('/api/treasury/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Failed to update treasury config (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as {
+    ok: boolean;
+    summary: TreasurySummaryDto;
+    splitConfig: TreasurySplitConfigDto;
+    budgetGuard: PromotionBudgetGuardDto;
+  };
+}
+
+export async function recordTreasuryEntryApi(payload: {
+  source?: string;
+  kind?: 'payout' | 'refund' | 'ad_spend';
+  description: string;
+  grossUsd: number;
+  feeUsd?: number;
+  engineId?: EngineId;
+}): Promise<{ ok: boolean; summary: TreasurySummaryDto; state?: StudioState }> {
+  const resp = await fetch('/api/treasury/entries', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Failed to record treasury entry (HTTP ${resp.status})`);
+  }
+  const data = (await resp.json()) as { ok: boolean; summary: TreasurySummaryDto; state?: StudioState };
+  if (data.state) mirrorStateLocally(data.state);
+  return data;
+}
+
+export async function importTreasuryCsvApi(csvText: string): Promise<{
+  ok: boolean;
+  importedCount: number;
+  deduplicatedCount: number;
+  summary: TreasurySummaryDto;
+  state?: StudioState;
+}> {
+  const resp = await fetch('/api/treasury/import-csv', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ csvText }),
+  });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `CSV import failed (HTTP ${resp.status})`);
+  }
+  const data = (await resp.json()) as {
+    ok: boolean;
+    importedCount: number;
+    deduplicatedCount: number;
+    summary: TreasurySummaryDto;
+    state?: StudioState;
+  };
+  if (data.state) mirrorStateLocally(data.state);
+  return data;
+}
+
+export async function generatePromotionBriefsApi(): Promise<{
+  ok: boolean;
+  created: PromotionBriefDto[];
+  skippedReasons: string[];
+  promotionBriefs: PromotionBriefDto[];
+  summary: TreasurySummaryDto;
+}> {
+  const resp = await fetch('/api/treasury/promotions/generate', { method: 'POST' });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Failed to generate promotion briefs (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as {
+    ok: boolean;
+    created: PromotionBriefDto[];
+    skippedReasons: string[];
+    promotionBriefs: PromotionBriefDto[];
+    summary: TreasurySummaryDto;
+  };
+}
+
+export async function approvePromotionBriefApi(briefId: string): Promise<{
+  ok: boolean;
+  brief: PromotionBriefDto;
+  promotionBriefs: PromotionBriefDto[];
+  summary: TreasurySummaryDto;
+}> {
+  const resp = await fetch(`/api/treasury/promotions/${encodeURIComponent(briefId)}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Approval blocked (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as {
+    ok: boolean;
+    brief: PromotionBriefDto;
+    promotionBriefs: PromotionBriefDto[];
+    summary: TreasurySummaryDto;
+  };
+}
+
+export async function rejectPromotionBriefApi(briefId: string): Promise<{
+  ok: boolean;
+  brief: PromotionBriefDto;
+  promotionBriefs: PromotionBriefDto[];
+  summary: TreasurySummaryDto;
+}> {
+  const resp = await fetch(`/api/treasury/promotions/${encodeURIComponent(briefId)}/reject`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Reject failed (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as {
+    ok: boolean;
+    brief: PromotionBriefDto;
+    promotionBriefs: PromotionBriefDto[];
+    summary: TreasurySummaryDto;
+  };
+}
+

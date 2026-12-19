@@ -59,11 +59,16 @@ export function enqueueFileWrite<T>(filePath: string, task: () => Promise<T> | T
     () => task(),
     () => task()
   );
-  const tracked = next.finally(() => {
-    if (fileWriteChains.get(key) === tracked) {
-      fileWriteChains.delete(key);
-    }
-  });
+  const tracked = next
+    .then(
+      () => undefined,
+      () => undefined
+    )
+    .finally(() => {
+      if (fileWriteChains.get(key) === tracked) {
+        fileWriteChains.delete(key);
+      }
+    });
   fileWriteChains.set(key, tracked);
   return next;
 }
