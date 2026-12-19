@@ -67,7 +67,7 @@ function makeSatireRun(overrides: Partial<PipelineRun> = {}): PipelineRun {
     revision: 1,
     editedByHuman: false,
     finalScore: 9,
-    rewriteCount: 0,
+    totalLatencyMs: 1200,
     agentSteps: [],
     artifact: {
       kind: 'satire-commentary',
