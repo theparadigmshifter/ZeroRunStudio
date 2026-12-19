@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "4afd090b783f",
+    "title": "Redis confirms GitHub breach: Hijacked accounts hit signing key",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-19T12:40:49.584030+00:00"
+  },
+  {
+    "topicHash": "90eb5fc390c6",
+    "title": "Wix refunded my com domain transfer, locked my account, and now claims ownership",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-19T12:40:29.121474+00:00"
+  },
+  {
+    "topicHash": "5fc9e57a80e9",
+    "title": "GTA VI Now Playable at 30 FPS on Linux",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-19T12:40:13.650435+00:00"
+  },
+  {
     "topicHash": "8db809b27267",
     "title": "New versions of CockroachDB are going to be closed source",
     "engineId": "satire-commentary",
