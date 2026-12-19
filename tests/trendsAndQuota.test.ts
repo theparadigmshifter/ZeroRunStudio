@@ -24,6 +24,27 @@ const BASE_CONFIG: StudioConfig = {
   },
   voiceName: 'en-US-ChristopherNeural',
   voiceRate: '+8%',
+  revenueGoals: {
+    monthlyGoalUsd: 1500,
+    earningsByEngine: {
+      satireCommentary: 0,
+      vintageComic: 0,
+      trendJacking: 0,
+      seoDirectory: 0,
+    },
+    customEngineEarnings: {},
+    projectionScenario: 'base',
+    avgViewsPerPost: 4500,
+    blendedRpmUsd: 2.4,
+  },
+  socialAutoPost: {
+    masterEnabled: false,
+    youtubeShorts: false,
+    xTwitter: false,
+    threads: false,
+    tiktok: false,
+    beehiivNewsletter: false,
+  },
   aiBudget: {
     dailyCallLimit: 100,
     dailyTokenLimit: 200_000,
@@ -33,7 +54,7 @@ const BASE_CONFIG: StudioConfig = {
   roadmapItems: [
     {
       id: 'rm-1',
-      phase: 'Phase 1',
+      phase: 'Phase 1 · Core $0 Engines',
       title: 'Test sprint',
       detail: 'Test detail',
       railOrStack: 'Node',

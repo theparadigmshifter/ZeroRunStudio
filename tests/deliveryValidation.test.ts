@@ -28,6 +28,19 @@ function makeConfig(overrides: Partial<StudioConfig> = {}): StudioConfig {
     },
     voiceName: 'en-US-ChristopherNeural',
     voiceRate: '+8%',
+    revenueGoals: {
+      monthlyGoalUsd: 1500,
+      earningsByEngine: {
+        satireCommentary: 0,
+        vintageComic: 0,
+        trendJacking: 0,
+        seoDirectory: 0,
+      },
+      customEngineEarnings: {},
+      projectionScenario: 'base',
+      avgViewsPerPost: 4500,
+      blendedRpmUsd: 2.4,
+    },
     socialAutoPost: {
       masterEnabled: true,
       youtubeShorts: true,
@@ -36,6 +49,7 @@ function makeConfig(overrides: Partial<StudioConfig> = {}): StudioConfig {
       tiktok: false,
       beehiivNewsletter: false,
     },
+    roadmapItems: [],
     ...overrides,
   };
 }
@@ -61,12 +75,14 @@ function makeSatireRun(overrides: Partial<PipelineRun> = {}): PipelineRun {
       absurdityDetail: 'Three out of four pixels are hallucinated.',
       drafts: [
         {
+          id: 'draft-1',
           hook: 'They just invented a graphics card that guesses most of the game.',
           script:
             'They just invented a graphics card that guesses most of the game. For two thousand five hundred dollars, your PC now improvises three out of four frames like a student who skimmed the SparkNotes.',
           wordCount: 34,
           criticScore: 9,
-          criticNote: 'Crisp punchline.',
+          criticFeedback: 'Crisp punchline.',
+          passNumber: 1,
         },
       ],
       winningDraftIndex: 0,
