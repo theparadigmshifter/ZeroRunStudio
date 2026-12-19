@@ -117,7 +117,7 @@ async function renderStagedVideo(params: {
   const shaped = buildShapedSubtitlesFromScript({
     scriptText,
     segments: art.kind === 'satire-commentary' ? art.captionSegments : undefined,
-    totalDurationMs: estimatedDurationMs,
+    durationMs: estimatedDurationMs,
     profile: SHORTS_MOBILE,
   });
   const cd = art.creativeDirection;
