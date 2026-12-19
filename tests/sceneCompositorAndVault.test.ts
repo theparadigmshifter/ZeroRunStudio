@@ -120,7 +120,9 @@ function makeComicRun(): PipelineRun {
     artifact: {
       kind: 'vintage-comic',
       episodeTitle: '1904 Marathon Madness',
+      eraAndTheme: '1904 Edwardian Weird Sports',
       narrationScript: 'In nineteen oh four, runners chased glory through dust clouds and bizarre detours.',
+      wordCount: 14,
       panels: [
         {
           panelNumber: 1,
@@ -141,9 +143,10 @@ function makeComicRun(): PipelineRun {
           speaker: 'DRIVER',
         },
       ],
+      posterPrintTitle: '1904 Marathon Chaos Print',
+      posterPrintCta: 'Print available.',
       youtubeTitle: 'The Wildest Olympic Marathon',
       tags: ['history'],
-      posterPrintCta: 'Print available.',
     },
   };
 }
