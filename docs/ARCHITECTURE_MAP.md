@@ -11,7 +11,7 @@
 - **`server/routes/`** (Express Routers):
   - `state.ts`: `/api/state`, `/api/state/config`, `/api/state/winners*`, `/api/state/history*`, `/api/usage`
   - `runs.ts`: `/api/runs/:id/{review,content,lifecycle,online,steps,artifact}`, `/api/runs/trash/empty`, `DELETE /api/runs/:id`
-  - `media.ts`: `/api/voiceover/synthesize`, `/api/audio/{qc,master}`, `/api/runs/:id/{export-zip,render-mp4}`
+  - `media.ts`: `/api/voiceover/synthesize`, `/api/audio/{qc,master}`, `/api/runs/:id/{export-zip,render-mp4}`, `/api/runs/:id/media{,/mp4,/thumb}` (Media Vault + HTTP Range streaming)
   - `socialGates.ts`: `/api/social-gates`, `/:id/connect`, `/:id`, `/:id/dispatch`
   - `trendsAndIdeas.ts`: `/api/trends/{scout,ideas}`, `/api/ideas/field`, `/api/reference/suggest-packs`, `/api/ai/rewrite`
   - `workflows.ts`: `/api/agents/run`, `/api/engines/run-stream` (SSE), `/api/workflow/run` (SSE)
@@ -31,10 +31,13 @@
   - `storage/quotaLocks.ts`: persisted `.data/model-quota-locks.json`.
   - `storage/extensionStores.ts`: music distribution chain & Vibe checkpoints persistence.
   - `seeds/defaultRoadmap.ts` & `seeds/defaultStudioData.ts`: static default seeds.
-- **`server/narratecue/`** (Broadcast Audio & Media Assembly):
-  - `broadcastMix.ts`: two-pass EBU R128 `-14 LUFS` voice bus, sidechain-ducked bed, `renderBroadcastMp4`.
-  - `wavTools.ts`: PCM16 WAV builder/reader, duration, silence trim, FFmpeg pitch-preserving stretch.
-  - `zip.ts`: zero-dependency PKZIP archive builder with zip-slip protection.
+- **`server/narratecue/` & `server/media/`** (Broadcast Audio, Multi-Scene Video Compositor & Media Vault):
+  - `narratecue/broadcastMix.ts`: two-pass EBU R128 `-14 LUFS` voice bus, sidechain-ducked bed, `buildMultiSceneFilterGraph`, multi-scene Ken Burns + `xfade` `renderBroadcastMp4`.
+  - `narratecue/wavTools.ts`: PCM16 WAV builder/reader, duration, silence trim, FFmpeg pitch-preserving stretch.
+  - `narratecue/zip.ts`: zero-dependency PKZIP archive builder with zip-slip protection.
+  - `media/sceneRenderer.ts`: `buildSceneStoryboard` (CreativeDirection beats + ComicPanels) & zero-dep procedural cinema PNG renderer.
+  - `media/sfxAndTiming.ts`: measured-duration caption alignment & procedural scene-cut whoosh/sub-hit SFX WAV synth.
+  - `media/mediaVault.ts`: persistent `.data/renders/<runId>/` MP4/thumb/ASS vault with content-hash cache invalidation.
 - **Standalone Backend Services & Middleware:**
   - `server/middleware/safety.ts`: Optional `STUDIO_API_TOKEN` auth, cross-site browser mutation origin guard, sliding-window heavy-endpoint rate limiter.
   - `server/automation/headlessRunner.ts` + `scripts/run-headless.ts`: Unified TypeScript headless runner (`npm run headless`) enforcing `dailyPostCap`, 4-engine auto-rotation, Kill-Switch, dry-run planning, and `unlisted`/`private` staging.

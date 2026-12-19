@@ -24,6 +24,12 @@ import {
   trimSilence,
   wavDurationMs,
 } from './wavTools.ts';
+import {
+  renderScenePngBuffer,
+  type CameraMotionPreset,
+  type StoryboardScene,
+} from '../media/sceneRenderer.ts';
+import { generateTransitionSfxWav } from '../media/sfxAndTiming.ts';
 
 export interface MixSettings {
   clipFade: {
@@ -473,18 +479,106 @@ function toFfmpegHex(hex: string | undefined, fallback: string): string {
 
 export interface RenderMp4Result {
   mp4Buffer: Buffer;
+  thumbnailPng?: Buffer;
   durationMs: number;
   width: number;
   height: number;
+  sceneCount: number;
   audioMastered: boolean;
   loudness?: LoudnessReading;
 }
 
+const XFADE_TRANSITIONS = ['fade', 'wipeleft', 'smoothleft', 'slideleft', 'dissolve'] as const;
+
+function zoompanExprForMotion(
+  motion: CameraMotionPreset,
+  frames: number,
+  width: number,
+  height: number,
+  fps: number
+): string {
+  const safeFrames = Math.max(24, Math.round(frames));
+  if (motion === 'zoom-out') {
+    return `zoompan=z='max(1.12-0.12*on/${safeFrames},1.0)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${safeFrames}:s=${width}x${height}:fps=${fps}`;
+  }
+  if (motion === 'pan-right') {
+    return `zoompan=z='1.08':x='min(iw-iw/zoom,(iw-iw/zoom)*on/${safeFrames})':y='ih/2-(ih/zoom/2)':d=${safeFrames}:s=${width}x${height}:fps=${fps}`;
+  }
+  if (motion === 'pan-left') {
+    return `zoompan=z='1.08':x='max(0,(iw-iw/zoom)*(1-on/${safeFrames}))':y='ih/2-(ih/zoom/2)':d=${safeFrames}:s=${width}x${height}:fps=${fps}`;
+  }
+  return `zoompan=z='min(1.0+0.12*on/${safeFrames},1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${safeFrames}:s=${width}x${height}:fps=${fps}`;
+}
+
+/**
+ * Pure deterministic FFmpeg filtergraph builder for multi-scene Ken Burns + `xfade`
+ * composition + burned-in `.ass` subtitles. Exported for unit-testing exact timeline math.
+ */
+export function buildMultiSceneFilterGraph(params: {
+  scenes: StoryboardScene[];
+  totalDurationMs: number;
+  width: number;
+  height: number;
+  fps?: number;
+  transitionSec?: number;
+}): {
+  filterComplex: string;
+  sceneInputDurationsSec: number[];
+  cutTimestampsMs: number[];
+  transitionSec: number;
+} {
+  const fps = params.fps ?? 24;
+  const scenes = params.scenes;
+  const totalSec = Math.max(2, params.totalDurationMs / 1000);
+  const rawTotal = scenes.reduce((acc, s) => acc + Math.max(0.6, s.durationMs / 1000), 0) || totalSec;
+  const scaledDurs = scenes.map((s) => (Math.max(0.6, s.durationMs / 1000) / rawTotal) * totalSec);
+  const minDur = Math.min(...scaledDurs);
+  const transitionSec = Number(
+    Math.min(params.transitionSec ?? 0.35, Math.max(0.15, minDur * 0.3)).toFixed(3)
+  );
+
+  const sceneInputDurationsSec = scaledDurs.map((d, idx) =>
+    Number((idx < scenes.length - 1 ? d + transitionSec : d).toFixed(3))
+  );
+
+  const lines: string[] = [];
+  for (let i = 0; i < scenes.length; i++) {
+    const frames = Math.max(24, Math.round(sceneInputDurationsSec[i] * fps));
+    const zp = zoompanExprForMotion(scenes[i].cameraMotion, frames, params.width, params.height, fps);
+    lines.push(`[${i}:v]scale=${params.width}:${params.height},${zp},setsar=1,setpts=PTS-STARTPTS[v${i}]`);
+  }
+
+  const cutTimestampsMs: number[] = [];
+  let prevLabel = 'v0';
+  let elapsedSec = 0;
+  for (let i = 0; i < scenes.length - 1; i++) {
+    elapsedSec += scaledDurs[i];
+    const offsetSec = Number(elapsedSec.toFixed(3));
+    cutTimestampsMs.push(Math.round(offsetSec * 1000));
+    const trans = XFADE_TRANSITIONS[i % XFADE_TRANSITIONS.length];
+    const outLabel = i === scenes.length - 2 ? 'vmerged' : `vx${i}`;
+    lines.push(
+      `[${prevLabel}][v${i + 1}]xfade=transition=${trans}:duration=${transitionSec}:offset=${offsetSec}[${outLabel}]`
+    );
+    prevLabel = outLabel;
+  }
+
+  lines.push(`[${prevLabel}]ass=captions.ass,format=yuv420p[vout]`);
+
+  return {
+    filterComplex: lines.join(';\n'),
+    sceneInputDurationsSec,
+    cutTimestampsMs,
+    transitionSec,
+  };
+}
+
 /**
  * Renders a real Broadcast H.264/AAC MP4 video using local `/usr/bin/ffmpeg`:
- * - Clean atmospheric backdrop in 9:16 (720x1280) or 16:9 (1280x720)
- * - Brutalist cinema accent frame & progress-styled bars
- * - Burned-in styled `.ass` subtitles via `libass`
+ * - Multi-scene procedural cinema PNG frames with Ken Burns (`zoompan`) & `xfade` cuts
+ *   when `scenes` are provided (falls back cleanly to atmospheric backdrop if omitted)
+ * - Optional beat-synced transition SFX whoosh/sub-hit cues mixed under the voice bus
+ * - Burned-in styled `.ass` subtitles & scene callouts via `libass`
  * - Broadcast-mastered `-14 LUFS` voiceover audio (or procedural dark-ambient bed when no VO supplied)
  */
 export async function renderBroadcastMp4(opts: {
@@ -496,6 +590,8 @@ export async function renderBroadcastMp4(opts: {
   wavBuffer?: Buffer;
   masterAudio?: boolean;
   addMusicBed?: boolean;
+  scenes?: StoryboardScene[];
+  addTransitionSfx?: boolean;
 }): Promise<RenderMp4Result> {
   const isVertical = (opts.aspect ?? '9:16') === '9:16';
   const width = isVertical ? 720 : 1280;
@@ -535,10 +631,115 @@ export async function renderBroadcastMp4(opts: {
       await generateAmbientMusicBed(audioPath, finalDurationMs / 1000);
     }
 
-    const durSec = (finalDurationMs / 1000).toFixed(3);
     writeFileSync(join(work, 'captions.ass'), opts.assContent, 'utf8');
+    const outMp4 = join(work, 'output.mp4');
 
-    // Cinema frame + animated subtle gradient pulse + burned-in ASS subtitles
+    const activeScenes = (opts.scenes ?? []).slice(0, 8);
+    let thumbnailPng: Buffer | undefined;
+
+    if (activeScenes.length >= 2) {
+      const graph = buildMultiSceneFilterGraph({
+        scenes: activeScenes,
+        totalDurationMs: finalDurationMs,
+        width,
+        height,
+        fps: 24,
+      });
+
+      const inputArgs: string[] = [];
+      for (let i = 0; i < activeScenes.length; i++) {
+        const pngBuf = renderScenePngBuffer(activeScenes[i], { width, height });
+        if (i === 0) thumbnailPng = pngBuf;
+        const pngPath = join(work, `scene_${i}.png`);
+        writeFileSync(pngPath, pngBuf);
+        inputArgs.push('-loop', '1', '-t', String(graph.sceneInputDurationsSec[i]), '-i', pngPath);
+      }
+
+      // Optionally mix beat-synced transition SFX gently under the mastered audio
+      let finalAudioPath = audioPath;
+      if (opts.addTransitionSfx !== false && graph.cutTimestampsMs.length > 0) {
+        const sfxPath = join(work, 'sfx.wav');
+        const mixedPath = join(work, 'audio_with_sfx.wav');
+        const sfxBuf = generateTransitionSfxWav({
+          cutTimestampsMs: graph.cutTimestampsMs,
+          totalDurationMs: finalDurationMs,
+        });
+        writeFileSync(sfxPath, sfxBuf);
+        await ff(
+          [
+            '-i',
+            audioPath,
+            '-i',
+            sfxPath,
+            '-filter_complex',
+            '[0:a][1:a]amix=inputs=2:normalize=0:duration=first[aout]',
+            '-map',
+            '[aout]',
+            '-ar',
+            '48000',
+            '-c:a',
+            'pcm_s16le',
+            mixedPath,
+          ],
+          'Transition SFX mix',
+          work
+        );
+        finalAudioPath = mixedPath;
+      }
+
+      const audioInputIdx = activeScenes.length;
+      const filterScriptPath = join(work, 'scenes.ff');
+      writeFileSync(filterScriptPath, graph.filterComplex, 'utf8');
+
+      await ff(
+        [
+          ...inputArgs,
+          '-i',
+          finalAudioPath,
+          '-filter_complex_script',
+          filterScriptPath,
+          '-map',
+          '[vout]',
+          '-map',
+          `${audioInputIdx}:a:0`,
+          '-c:v',
+          'libx264',
+          '-preset',
+          'veryfast',
+          '-crf',
+          '22',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '192k',
+          '-ar',
+          '48000',
+          '-shortest',
+          '-movflags',
+          '+faststart',
+          outMp4,
+        ],
+        'Multi-scene Broadcast MP4 render',
+        work
+      );
+
+      return {
+        mp4Buffer: readFileSync(outMp4),
+        thumbnailPng,
+        durationMs: finalDurationMs,
+        width,
+        height,
+        sceneCount: activeScenes.length,
+        audioMastered,
+        loudness,
+      };
+    }
+
+    // Fallback single-scene backdrop render
+    if (activeScenes.length === 1) {
+      thumbnailPng = renderScenePngBuffer(activeScenes[0], { width, height });
+    }
+    const durSec = (finalDurationMs / 1000).toFixed(3);
     const framePad = isVertical ? 28 : 32;
     const captionBandY = isVertical ? height - 360 : height - 170;
     const captionBandH = isVertical ? 210 : 125;
@@ -552,7 +753,6 @@ export async function renderBroadcastMp4(opts: {
       'format=yuv420p',
     ].join(',');
 
-    const outMp4 = join(work, 'output.mp4');
     await ff(
       [
         '-f',
@@ -588,12 +788,13 @@ export async function renderBroadcastMp4(opts: {
       work
     );
 
-    const mp4Buffer = readFileSync(outMp4);
     return {
-      mp4Buffer,
+      mp4Buffer: readFileSync(outMp4),
+      thumbnailPng,
       durationMs: finalDurationMs,
       width,
       height,
+      sceneCount: 1,
       audioMastered,
       loudness,
     };

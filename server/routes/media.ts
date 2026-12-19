@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { createReadStream, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import type { EngineId, PipelineRun } from '../../src/types.ts';
@@ -13,6 +13,16 @@ import {
   NETFLIX_EN,
   SHORTS_MOBILE,
 } from '../../src/lib/narratecue/subtitles.ts';
+import {
+  computeRenderCacheHash,
+  getCachedMp4Path,
+  getCachedThumbPath,
+  getRunMediaManifest,
+  saveRunMediaArtifact,
+  type MediaAspect,
+} from '../media/mediaVault.ts';
+import { buildSceneStoryboard } from '../media/sceneRenderer.ts';
+import { alignCaptionSegmentsToDuration } from '../media/sfxAndTiming.ts';
 import {
   masterVoiceoverWav,
   measureLoudness,
@@ -309,7 +319,7 @@ export function createMediaRouter(): Router {
     }
   });
 
-  // NarrateCue Real FFmpeg Broadcast MP4 Renderer (H.264 + AAC + Burned-in ASS Captions + -14 LUFS Mastering)
+  // NarrateCue Multi-Scene FFmpeg Broadcast MP4 Renderer + Persistent Media Vault Cache
   router.post('/api/runs/:id/render-mp4', async (req, res) => {
     try {
       const state = loadStudioState();
@@ -318,14 +328,15 @@ export function createMediaRouter(): Router {
         res.status(404).json({ error: 'Pipeline run not found.' });
         return;
       }
-      const { wavBase64, aspect, addMusicBed, masterAudio } = (req.body ?? {}) as {
+      const { wavBase64, aspect, addMusicBed, masterAudio, force } = (req.body ?? {}) as {
         wavBase64?: string;
-        aspect?: '9:16' | '16:9';
+        aspect?: MediaAspect;
         addMusicBed?: boolean;
         masterAudio?: boolean;
+        force?: boolean;
       };
       const media = extractServerRunMediaMeta(run);
-      const chosenAspect: '9:16' | '16:9' = aspect === '16:9' ? '16:9' : '9:16';
+      const chosenAspect: MediaAspect = aspect === '16:9' ? '16:9' : '9:16';
 
       let wavBuffer: Buffer | undefined;
       let audioDurationMs: number | undefined;
@@ -342,13 +353,60 @@ export function createMediaRouter(): Router {
         }
       }
 
+      const estimatedMs =
+        audioDurationMs ??
+        Math.max(8_000, Math.min(75_000, media.scriptText.split(/\s+/).filter(Boolean).length * 360));
+      const scenes = buildSceneStoryboard(run, estimatedMs);
+      const cacheHash = computeRenderCacheHash({
+        scriptText: media.scriptText,
+        title: media.title,
+        aspect: chosenAspect,
+        revision: run.revision ?? 1,
+        hasVoiceover: Boolean(wavBuffer),
+        voiceoverBytes: wavBuffer?.length ?? 0,
+        addMusicBed: addMusicBed !== false,
+        masterAudio: masterAudio !== false,
+        sceneCount: scenes.length,
+      });
+
+      const slug = safeFileSlug(media.title);
+
+      // Serve cached MP4 from Media Vault when contentHash matches and force !== true
+      if (!force) {
+        const existingManifest = getRunMediaManifest(run.id);
+        const cached = existingManifest?.variants[chosenAspect];
+        const cachedPath = cached?.contentHash === cacheHash ? getCachedMp4Path(run.id, chosenAspect) : null;
+        if (cached && cachedPath) {
+          res.setHeader('Content-Type', 'video/mp4');
+          res.setHeader(
+            'Content-Disposition',
+            `attachment; filename="zerorun-${slug}-${chosenAspect.replace(':', 'x')}.mp4"`
+          );
+          res.setHeader('X-ZeroRun-Duration-Ms', String(cached.durationMs));
+          res.setHeader('X-ZeroRun-Audio-Mastered', cached.audioMastered ? '1' : '0');
+          res.setHeader('X-ZeroRun-Scene-Count', String(cached.sceneCount));
+          res.setHeader('X-ZeroRun-Cache-Hit', '1');
+          if (cached.loudness) {
+            res.setHeader('X-ZeroRun-Loudness-Lufs', String(cached.loudness.lufs));
+          }
+          res.send(readFileSync(cachedPath));
+          return;
+        }
+      }
+
+      const alignedSegments = alignCaptionSegmentsToDuration(
+        media.scriptText,
+        estimatedMs,
+        media.segments
+      );
       const shaped = buildShapedSubtitlesFromScript({
         scriptText: media.scriptText,
-        segments: media.segments,
-        durationMs: audioDurationMs,
+        segments: alignedSegments,
+        durationMs: estimatedMs,
         profile: chosenAspect === '9:16' ? SHORTS_MOBILE : NETFLIX_EN,
       });
 
+      const syncedScenes = buildSceneStoryboard(run, shaped.durationMs);
       const assContent = buildBroadcastAss({
         subtitles: shaped.subtitles,
         title: media.title,
@@ -356,6 +414,12 @@ export function createMediaRouter(): Router {
         durationMs: shaped.durationMs,
         aspect: chosenAspect,
         accentHex: media.accentHex,
+        sceneCallouts: syncedScenes.map((s) => ({
+          startMs: s.startMs,
+          endMs: s.endMs,
+          beatLabel: s.beatLabel,
+          headline: s.headline,
+        })),
       });
 
       const rendered = await renderBroadcastMp4({
@@ -367,9 +431,29 @@ export function createMediaRouter(): Router {
         wavBuffer,
         masterAudio: masterAudio !== false,
         addMusicBed: addMusicBed !== false,
+        scenes: syncedScenes,
+        addTransitionSfx: true,
       });
 
-      const slug = safeFileSlug(media.title);
+      try {
+        saveRunMediaArtifact({
+          runId: run.id,
+          aspect: chosenAspect,
+          mp4Buffer: rendered.mp4Buffer,
+          thumbnailPng: rendered.thumbnailPng,
+          assContent,
+          durationMs: rendered.durationMs,
+          width: rendered.width,
+          height: rendered.height,
+          sceneCount: rendered.sceneCount,
+          audioMastered: rendered.audioMastered,
+          loudness: rendered.loudness,
+          contentHash: cacheHash,
+        });
+      } catch {
+        // Non-fatal: still return freshly rendered MP4 even if disk cache write fails
+      }
+
       res.setHeader('Content-Type', 'video/mp4');
       res.setHeader(
         'Content-Disposition',
@@ -377,6 +461,8 @@ export function createMediaRouter(): Router {
       );
       res.setHeader('X-ZeroRun-Duration-Ms', String(rendered.durationMs));
       res.setHeader('X-ZeroRun-Audio-Mastered', rendered.audioMastered ? '1' : '0');
+      res.setHeader('X-ZeroRun-Scene-Count', String(rendered.sceneCount));
+      res.setHeader('X-ZeroRun-Cache-Hit', '0');
       if (rendered.loudness) {
         res.setHeader('X-ZeroRun-Loudness-Lufs', String(rendered.loudness.lufs));
       }
@@ -386,6 +472,69 @@ export function createMediaRouter(): Router {
         error: error instanceof Error ? error.message : 'Broadcast MP4 render failed.',
       });
     }
+  });
+
+  // Media Vault: inspect cached renders for a run
+  router.get('/api/runs/:id/media', (req, res) => {
+    const manifest = getRunMediaManifest(req.params.id);
+    if (!manifest) {
+      res.json({ available: false, runId: req.params.id, variants: {} });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ available: true, ...manifest });
+  });
+
+  // Media Vault: stream cached MP4 with HTTP Range (206 Partial Content) for native <video> scrubbing
+  router.get('/api/runs/:id/media/mp4', (req, res) => {
+    const aspect: MediaAspect = req.query.aspect === '16:9' ? '16:9' : '9:16';
+    const mp4Path = getCachedMp4Path(req.params.id, aspect);
+    if (!mp4Path) {
+      res.status(404).json({ error: 'Cached MP4 not found for this run. Render it first.' });
+      return;
+    }
+    const stat = statSync(mp4Path);
+    const total = stat.size;
+    const range = req.headers.range;
+
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+
+    if (range) {
+      const match = /^bytes=(\d+)-(\d*)$/.exec(range);
+      if (!match) {
+        res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+        return;
+      }
+      const start = Number(match[1]);
+      const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+      if (start >= total || start > end) {
+        res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+        return;
+      }
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Content-Length', String(end - start + 1));
+      createReadStream(mp4Path, { start, end }).pipe(res);
+      return;
+    }
+
+    res.setHeader('Content-Length', String(total));
+    createReadStream(mp4Path).pipe(res);
+  });
+
+  // Media Vault: serve cached scene-0 PNG thumbnail
+  router.get('/api/runs/:id/media/thumb', (req, res) => {
+    const aspect: MediaAspect = req.query.aspect === '16:9' ? '16:9' : '9:16';
+    const thumbPath = getCachedThumbPath(req.params.id, aspect);
+    if (!thumbPath) {
+      res.status(404).json({ error: 'Cached thumbnail not found.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(readFileSync(thumbPath));
   });
 
   return router;
