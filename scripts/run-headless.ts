@@ -20,7 +20,10 @@ import {
   SHORTS_MOBILE,
 } from '../src/lib/narratecue/subtitles.ts';
 import { executeEnginePipeline } from '../server/geminiAgents.ts';
+import { buildSceneStoryboard } from '../server/media/sceneRenderer.ts';
+import { alignCaptionSegmentsToDuration } from '../server/media/sfxAndTiming.ts';
 import { renderBroadcastMp4 } from '../server/narratecue/broadcastMix.ts';
+import { wavDurationMs } from '../server/narratecue/wavTools.ts';
 import { synthesizeStudioVoiceover } from '../server/ttsService.ts';
 import { fetchHackerNewsTrends, fetchRedditTrends } from '../server/trendsProxy.ts';
 import {
@@ -99,6 +102,7 @@ async function renderStagedVideo(params: {
   if (!scriptText.trim()) return {};
 
   let wavBuffer: Buffer | undefined;
+  let measuredDurationMs: number | undefined;
   try {
     const tts = await synthesizeStudioVoiceover({
       text: scriptText,
@@ -107,44 +111,67 @@ async function renderStagedVideo(params: {
       engineId: run.engineId,
     });
     wavBuffer = Buffer.from(tts.audioBase64, 'base64');
+    try {
+      measuredDurationMs = wavDurationMs(wavBuffer);
+    } catch {
+      measuredDurationMs = undefined;
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn(`[headless] Gemini TTS skipped (${msg.slice(0, 120)}); rendering with ambient bed.`);
   }
 
   const words = scriptText.trim().split(/\s+/).filter(Boolean).length;
-  const estimatedDurationMs = Math.max(8_000, Math.min(75_000, Math.round(words * 360)));
+  const targetDurationMs =
+    measuredDurationMs ?? Math.max(8_000, Math.min(75_000, Math.round(words * 360)));
+  const alignedSegments = alignCaptionSegmentsToDuration(
+    scriptText,
+    targetDurationMs,
+    art.kind === 'satire-commentary' ? art.captionSegments : undefined
+  );
   const shaped = buildShapedSubtitlesFromScript({
     scriptText,
-    segments: art.kind === 'satire-commentary' ? art.captionSegments : undefined,
-    durationMs: estimatedDurationMs,
+    segments: alignedSegments,
+    durationMs: targetDurationMs,
     profile: SHORTS_MOBILE,
   });
+  const scenes = buildSceneStoryboard(run, shaped.durationMs);
   const cd = art.creativeDirection;
   const assContent = buildBroadcastAss({
     subtitles: shaped.subtitles,
     title: run.topicTitle,
     subtitleTag: `${run.sourceCommunity} · ZERORUN`,
-    durationMs: estimatedDurationMs,
+    durationMs: shaped.durationMs,
     aspect: '9:16',
     accentHex: cd?.palette?.accentPrimary || '#10B981',
+    sceneCallouts: scenes.map((s) => ({
+      startMs: s.startMs,
+      endMs: s.endMs,
+      beatLabel: s.beatLabel,
+      headline: s.headline,
+    })),
   });
 
   const rendered = await renderBroadcastMp4({
     assContent,
-    durationMs: estimatedDurationMs,
+    durationMs: shaped.durationMs,
     aspect: '9:16',
     bgHex: cd?.palette?.bgPrimary || '#070B14',
     accentHex: cd?.palette?.accentPrimary || '#10B981',
     wavBuffer,
     masterAudio: true,
     addMusicBed: true,
+    scenes,
+    addTransitionSfx: true,
   });
 
   const videoPath = path.join(outputDir, `clip_${index}.mp4`);
   const assPath = path.join(outputDir, `clip_${index}.ass`);
   fs.writeFileSync(videoPath, rendered.mp4Buffer);
   fs.writeFileSync(assPath, assContent, 'utf-8');
+  if (rendered.thumbnailPng) {
+    fs.writeFileSync(path.join(outputDir, `clip_${index}_thumb.png`), rendered.thumbnailPng);
+  }
   return { videoPath, assPath };
 }
 

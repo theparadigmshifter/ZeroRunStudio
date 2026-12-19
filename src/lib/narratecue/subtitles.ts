@@ -398,6 +398,13 @@ function hexToAssColor(hex: string | undefined, fallback = '&H0000E6FF'): string
  * Adapted from NarrateCue shared/shorts.ts (`buildShortAss`) to support both
  * 9:16 vertical Shorts (720x1280) and 16:9 widescreen (1280x720).
  */
+export interface AssSceneCallout {
+  startMs: number;
+  endMs: number;
+  beatLabel: string;
+  headline?: string;
+}
+
 export function buildBroadcastAss(params: {
   subtitles: Subtitle[];
   title?: string;
@@ -405,6 +412,7 @@ export function buildBroadcastAss(params: {
   durationMs: number;
   aspect?: '9:16' | '16:9';
   accentHex?: string;
+  sceneCallouts?: AssSceneCallout[];
 }): string {
   const isVertical = (params.aspect ?? '9:16') === '9:16';
   const playResX = isVertical ? 720 : 1280;
@@ -417,6 +425,10 @@ export function buildBroadcastAss(params: {
   const titleMarginV = isVertical ? 140 : 62;
   const tagFontSize = isVertical ? 24 : 24;
   const tagMarginV = isVertical ? 88 : 28;
+  const beatFontSize = isVertical ? 22 : 22;
+  const beatMarginV = isVertical ? 470 : 210;
+  const focalFontSize = isVertical ? 34 : 36;
+  const focalMarginV = isVertical ? 520 : 250;
 
   const totalMs = Math.max(1000, Math.round(params.durationMs));
 
@@ -437,10 +449,31 @@ export function buildBroadcastAss(params: {
     );
   }
 
+  const sceneEvents: string[] = [];
+  for (const callout of params.sceneCallouts ?? []) {
+    const start = Math.max(0, callout.startMs);
+    const end = Math.min(totalMs, Math.max(start + 200, callout.endMs));
+    if (callout.beatLabel?.trim()) {
+      sceneEvents.push(
+        `Dialogue: 1,${assClock(start)},${assClock(end)},BeatTag,,0,0,0,,${assText(
+          `[ ${callout.beatLabel.trim().toUpperCase()} ]`
+        )}`
+      );
+    }
+    if (callout.headline?.trim()) {
+      const wrappedFocal =
+        breakLines(callout.headline.trim(), isVertical ? 26 : 42, 2)?.join('\n') ??
+        callout.headline.trim().slice(0, 64);
+      sceneEvents.push(
+        `Dialogue: 1,${assClock(start)},${assClock(end)},Focal,,0,0,0,,${assText(wrappedFocal)}`
+      );
+    }
+  }
+
   const captionEvents = params.subtitles.map((s) => {
     const start = Math.max(0, s.startMs);
     const end = Math.min(totalMs, Math.max(start + 120, s.endMs));
-    return `Dialogue: 0,${assClock(start)},${assClock(end)},Speech,,0,0,0,,${assText(
+    return `Dialogue: 2,${assClock(start)},${assClock(end)},Speech,,0,0,0,,${assText(
       s.lines.join('\n')
     )}`;
   });
@@ -458,10 +491,13 @@ export function buildBroadcastAss(params: {
     `Style: Speech,DejaVu Sans,${captionFontSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,3.5,1.5,2,48,48,${captionMarginV},1`,
     `Style: Title,DejaVu Sans,${titleFontSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,3,1,8,56,56,${titleMarginV},1`,
     `Style: Badge,DejaVu Sans,${tagFontSize},${accentAss},${accentAss},&H00000000,&H80000000,1,0,0,0,100,100,1.5,0,1,2,1,8,56,56,${tagMarginV},1`,
+    `Style: BeatTag,DejaVu Sans,${beatFontSize},${accentAss},${accentAss},&H00000000,&H80000000,1,0,0,0,100,100,2,0,1,2,1,2,56,56,${beatMarginV},1`,
+    `Style: Focal,DejaVu Sans,${focalFontSize},&H00F8FAFC,&H00F8FAFC,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2.5,1,5,64,64,${focalMarginV},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
     ...headerEvents,
+    ...sceneEvents,
     ...captionEvents,
     '',
   ].join('\n');
