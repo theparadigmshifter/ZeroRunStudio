@@ -27,6 +27,7 @@ import type {
   TrendCandidate,
 } from './types.ts';
 import {
+  DEFAULT_CUSTOM_ENGINES,
   getAllStudioEngines,
   isBuiltInEngineId,
   stripEngineCodePrefix,

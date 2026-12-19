@@ -1,4 +1,9 @@
-import type { CaptionSegment, CreativeDirection, VisualStylePillar } from '../../types.ts';
+import type {
+  CaptionSegment,
+  CreativeDirection,
+  SceneVisualCue,
+  VisualStylePillar,
+} from '../../types.ts';
 
 export type StyleOverride = 'director' | VisualStylePillar;
 
