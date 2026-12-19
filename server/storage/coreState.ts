@@ -6,12 +6,13 @@ import type {
   CaptionSegment,
   HistoryEntry,
   PipelineRun,
+  ReviewStatus,
   StudioConfig,
   StudioState,
   WinnerEntry,
 } from '../../src/types.ts';
 import { computeSocialConnectionSummary, getPublicSocialGates } from '../socialGates.ts';
-import { mergeCoreClientEngines } from '../../src/lib/engineRegistry.ts';
+import { DEFAULT_CUSTOM_ENGINES, mergeCoreClientEngines } from '../../src/lib/engineRegistry.ts';
 import {
   DEFAULT_ROADMAP_ESTIMATES,
   ENRICHED_DEFAULT_ROADMAP_ITEMS,
@@ -70,7 +71,7 @@ function clampAiBudget(input?: Partial<AiBudgetConfig>, fallback: AiBudgetConfig
   };
 }
 
-function normalizePipelineRun(run: PipelineRun, voiceName: string): PipelineRun {
+export function normalizePipelineRun(run: PipelineRun, voiceName: string): PipelineRun {
   const defaultStatus: ReviewStatus =
     run.reviewStatus ?? (run.status === 'aborted' ? 'draft' : 'needs_review');
   const isVideo =

@@ -1,5 +1,10 @@
 import type { PipelineRun, ReviewStatus, StudioState } from '../../src/types.ts';
-import { loadStudioState, rebuildCaptionSegments, saveStudioState } from './coreState.ts';
+import {
+  loadStudioState,
+  normalizePipelineRun,
+  rebuildCaptionSegments,
+  saveStudioState,
+} from './coreState.ts';
 
 export function updateRunReviewStatus(
   runId: string,

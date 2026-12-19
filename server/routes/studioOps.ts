@@ -4,9 +4,13 @@ import { readdirSync, statSync } from 'fs';
 import { join } from 'path';
 import type {
   AgentRoomDepartment,
+  EngineId,
   InterviewMessage,
+  MusicDistributionState,
+  MusicReleaseRecord,
   RecruitApplicant,
   StudioOptimizeRequest,
+  VibeCheckpoint,
 } from '../../src/types.ts';
 import type { IdeaModelOptionId } from '../../src/lib/ideaModels.ts';
 import {

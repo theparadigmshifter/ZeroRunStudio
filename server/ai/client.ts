@@ -14,10 +14,13 @@ import {
   loadStudioState,
 } from '../stateStore.ts';
 import {
+  assertDailyAiBudget,
   estimatePaidEquivalentUsd,
   FALLBACK_MODEL,
   formatGeminiError,
+  getGeminiClient,
   isDailyQuotaError,
+  isFreeTierStrictMode,
   isHighDemandError,
   isPaidFallbackEnabled,
   isTransientError,
