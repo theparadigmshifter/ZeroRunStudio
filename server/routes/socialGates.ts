@@ -27,7 +27,7 @@ function buildQueueDeps(): ProcessPublishDeps {
       return {
         run: state.runs.find((r) => r.id === runId),
         config: state.config,
-        socialGates: state.socialGates,
+        socialGates: state.socialGates ?? [],
         history: state.history,
       };
     },
@@ -152,10 +152,11 @@ export function createSocialGatesRouter(): Router {
         res.status(404).json({ error: 'Pipeline run not found.' });
         return;
       }
+      const gates = state.socialGates ?? [];
       const resolvedGateId: SocialGateId | undefined =
         gateId ??
-        state.socialGates.find((g) => g.id === 'uploadPost' && g.connected)?.id ??
-        state.socialGates.find((g) => g.connected)?.id;
+        gates.find((g) => g.id === 'uploadPost' && g.connected)?.id ??
+        gates.find((g) => g.connected)?.id;
       if (!resolvedGateId) {
         res.status(400).json({ error: 'No connected publishing gate found to enqueue.' });
         return;

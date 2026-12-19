@@ -166,14 +166,14 @@ describe('Upload-Post unified publishing client', () => {
     let capturedUrl = '';
     let capturedAuth: string | null = null;
     let capturedIdempotency: string | null = null;
-    let capturedForm: FormData | null = null;
+    let capturedForm: unknown = null;
 
     const mockFetch = (async (input: string | URL, init?: RequestInit) => {
       capturedUrl = String(input);
       const headers = new Headers(init?.headers);
       capturedAuth = headers.get('Authorization');
       capturedIdempotency = headers.get('Idempotency-Key');
-      capturedForm = init?.body as FormData;
+      capturedForm = init?.body ?? null;
       return new Response(
         JSON.stringify({
           success: true,
@@ -199,9 +199,9 @@ describe('Upload-Post unified publishing client', () => {
     assert.equal(capturedAuth, 'Apikey up_key');
     assert.equal(capturedIdempotency, 'idem-run-100');
     assert.ok(capturedForm instanceof FormData);
-    assert.equal((capturedForm as FormData).get('user'), 'zerorun');
-    assert.deepEqual((capturedForm as FormData).getAll('platform[]'), ['youtube', 'instagram']);
-    assert.ok((capturedForm as FormData).get('video') instanceof Blob);
+    assert.equal(capturedForm.get('user'), 'zerorun');
+    assert.deepEqual(capturedForm.getAll('platform[]'), ['youtube', 'instagram']);
+    assert.ok(capturedForm.get('video') instanceof Blob);
     assert.equal(res.mode, 'video');
     assert.equal(res.requestId, 'req_vid_999');
     assert.equal(res.externalUrl, 'https://youtube.com/shorts/abc123');

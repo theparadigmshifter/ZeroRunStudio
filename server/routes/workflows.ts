@@ -402,9 +402,10 @@ export function createWorkflowsRouter(): Router {
           history: updatedState.history,
           requireConnectedGate: true,
         });
+        const gates = updatedState.socialGates ?? [];
         const preferredGate =
-          updatedState.socialGates.find((g) => g.id === 'uploadPost' && g.connected) ??
-          updatedState.socialGates.find((g) => g.connected);
+          gates.find((g) => g.id === 'uploadPost' && g.connected) ??
+          gates.find((g) => g.connected);
         if (preDelivery.canPublish && preferredGate) {
           const enqueued = await enqueuePublishJob({
             runId: run.id,
