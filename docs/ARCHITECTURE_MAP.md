@@ -1,0 +1,61 @@
+# ZeroRunStudio — Architecture Map (Token-Lean Index)
+
+> Read this map first at the start of every sprint instead of scanning the full repository.
+> Verification gate: `npm run verify` (`tsc --noEmit && npm test && vite build`).
+
+## 1. End-to-End Content Flow
+`Scout (trendsProxy)` → `Generate (server/ai/engines)` → `Critic & Director Gate (server/ai/director)` → `Human Review & Lock (server/storage/runContentMutations)` → `Pre-Delivery Validation (src/lib/deliveryValidation)` → `Audio/Subtitle/MP4 Assembly (server/narratecue + ttsService)` → `Publish Dispatch (server/socialGates)` → `Analytics Tuner (scripts/tune_winners)`
+
+## 2. Backend Directory Map (`server.ts` + `server/`)
+- **`server.ts`** (~98L): Express bootstrap, JSON middleware, mounts all 8 routers, Vite dev middleware / `dist/` static server.
+- **`server/routes/`** (Express Routers):
+  - `state.ts`: `/api/state`, `/api/state/config`, `/api/state/winners*`, `/api/state/history*`, `/api/usage`
+  - `runs.ts`: `/api/runs/:id/{review,content,lifecycle,online,steps,artifact}`, `/api/runs/trash/empty`, `DELETE /api/runs/:id`
+  - `media.ts`: `/api/voiceover/synthesize`, `/api/audio/{qc,master}`, `/api/runs/:id/{export-zip,render-mp4}`
+  - `socialGates.ts`: `/api/social-gates`, `/:id/connect`, `/:id`, `/:id/dispatch`
+  - `trendsAndIdeas.ts`: `/api/trends/{scout,ideas}`, `/api/ideas/field`, `/api/reference/suggest-packs`, `/api/ai/rewrite`
+  - `workflows.ts`: `/api/agents/run`, `/api/engines/run-stream` (SSE), `/api/workflow/run` (SSE)
+  - `privateDocs.ts`: `/api/private-docs*`, `/api/private-roadmap-mockup*` (gitignored `.data/private-docs`)
+  - `studioOps.ts`: `/api/studio/{recruit*,health*,optimize,bug-report}`, `/api/roadmap/*`, `/api/drive/triage`, `/api/music/*`, `/api/vibe/*`
+- **`server/ai/`** (re-exported via thin barrel `server/geminiAgents.ts`):
+  - `quotaPolicy.ts`: Gemini client, model constants, retry/transient/quota classification, cooldown locks, budget ceilings, duplicate guards.
+  - `client.ts`: `callJsonAgent`, production dial resolver, text/caption helpers, re-exports `quotaPolicy`.
+  - `director.ts`: `runProfessionalScriptwriterAgent`, `runCreativeDirectorAgent`, visual palettes/motifs.
+  - `engines/`: `index.ts` (`executeEnginePipeline`), `satire.ts`, `vintageComic.ts`, `trendJacking.ts`, `seoDirectory.ts`, `referenceChain.ts`.
+  - `assist/`: `ideas.ts`, `inspirationAndRewrite.ts`, `recruiting.ts`, `roadmapAudit.ts`, `driveMusicHealth.ts`.
+- **`server/storage/` & `server/seeds/`** (re-exported via thin barrel `server/stateStore.ts`):
+  - `storage/atomicJson.ts`: `writeJsonAtomicSync` (temp file + rename), `readJsonSafeSync`, `enqueueFileWrite` serializer.
+  - `storage/coreState.ts`: `loadStudioState`, `saveStudioState`, config/winners/history/usage/today-count CRUD.
+  - `storage/runContentMutations.ts`: review status, content edits, step trace edits, artifact patching.
+  - `storage/runLifecycle.ts`: archive/trash/delete/empty-trash, online publication tracking.
+  - `storage/quotaLocks.ts`: persisted `.data/model-quota-locks.json`.
+  - `storage/extensionStores.ts`: music distribution chain & Vibe checkpoints persistence.
+  - `seeds/defaultRoadmap.ts` & `seeds/defaultStudioData.ts`: static default seeds.
+- **`server/narratecue/`** (Broadcast Audio & Media Assembly):
+  - `broadcastMix.ts`: two-pass EBU R128 `-14 LUFS` voice bus, sidechain-ducked bed, `renderBroadcastMp4`.
+  - `wavTools.ts`: PCM16 WAV builder/reader, duration, silence trim, FFmpeg pitch-preserving stretch.
+  - `zip.ts`: zero-dependency PKZIP archive builder with zip-slip protection.
+- **Standalone Backend Services:**
+  - `server/socialGates.ts`: gate verification, secret storage (`.data/social-gates.json`), dispatchers.
+  - `server/trendsProxy.ts`: zero-key Reddit/Lemmy/HN trend scouting + `computeTopicHash` 48h dedup.
+  - `server/ttsService.ts`: Gemini 3.8 Flash / Flash-Lite TTS synthesis + usage telemetry.
+  - `server/studioOps.ts`: 0-token health audit, safe asset pruner, bug report builder.
+
+## 3. Shared Domain Contracts (`src/lib/` & `src/types.ts`)
+- `src/types.ts`: Canonical shared domain types for client and server.
+- `src/lib/deliveryValidation.ts`: Canonical Pre-Delivery Validation Engine (`block` / `review` / `pass`) shared by UI & server.
+- `src/lib/engineRegistry.ts`: Built-in + custom engine definitions.
+- `src/lib/studioQuotaMath.ts`: Daily token/call quota & roadmap workload math.
+- `src/lib/narratecue/{subtitles,audioQc,pronunciation}.ts`: Pure browser+Node broadcast caption/DSP/TTS helpers.
+- `src/lib/firebaseSync.ts` & `firestore.rules` & `security_spec.md`: Tenant-isolated Firestore sync & security rules.
+
+## 4. Automation, CI & Tests
+- **Tests (`tests/*.test.ts`):** Run via `npm test` (zero-dep Node 22 `node:test`).
+- **CI (`.github/workflows/ci.yml`):** Runs `npm run verify` on push/PR.
+- **Scheduled Pipelines (`.github/workflows/`):** `engine-pipeline.yml` (to be unified onto TS CLI in Sprint 2), `weekly-analytics-tune.yml` (to be upgraded in Sprint 5).
+- **Sprint Specs (`docs/sprints/`):** `TEMPLATE.md` + `SPRINT-XX.md`.
+
+## 5. Locked Architectural Decisions
+1. Side-studio modules (`VibeSelectha / JUCE`, `ParadigmShifter DnB`, `PersonalClientMockup`) stay inside ZeroRunStudio behind an isolated `src/modules/` feature toggle (Sprint 6).
+2. Primary multi-platform publishing bus is **Upload-Post** unified API (Sprint 4).
+3. Primary runtime is **local + GitHub Actions** ($0/mo); Cloud Run deployment remains a future roadmap item.
