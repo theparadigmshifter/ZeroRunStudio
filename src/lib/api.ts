@@ -1079,4 +1079,191 @@ export async function fetchStudioBugReportApi(): Promise<StudioBugReportPayload>
   return (await resp.json()) as StudioBugReportPayload;
 }
 
+export interface PublishQueueJobDto {
+  id: string;
+  idempotencyKey: string;
+  runId: string;
+  gateId: SocialGateId;
+  platforms?: string[];
+  aspect?: '9:16' | '16:9';
+  scheduledFor?: string;
+  status: 'queued' | 'dispatching' | 'published' | 'failed' | 'canceled';
+  attempts: number;
+  maxAttempts: number;
+  nextAttemptAt?: string;
+  lastError?: string;
+  statusMessage?: string;
+  requestId?: string;
+  externalUrl?: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+}
 
+export interface UploadPostQuotaDto {
+  usedThisMonth: number;
+  freeTierMonthlyCap: number;
+  remaining: number;
+  warning: boolean;
+  monthKey: string;
+}
+
+export interface PublishQueueResponseDto {
+  jobs: PublishQueueJobDto[];
+  uploadPostQuota?: UploadPostQuotaDto;
+}
+
+export async function fetchPublishQueueApi(): Promise<PublishQueueResponseDto> {
+  const resp = await fetch('/api/publish-queue');
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Failed to load publish queue (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as PublishQueueResponseDto;
+}
+
+export async function enqueuePublishJobApi(params: {
+  runId: string;
+  gateId?: SocialGateId;
+  platforms?: string[];
+  aspect?: '9:16' | '16:9';
+  scheduledFor?: string;
+  dispatchNow?: boolean;
+}): Promise<{ job: PublishQueueJobDto; deduplicated: boolean; uploadPostQuota?: UploadPostQuotaDto }> {
+  const resp = await fetch('/api/publish-queue/enqueue', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Failed to enqueue publish job (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as {
+    job: PublishQueueJobDto;
+    deduplicated: boolean;
+    uploadPostQuota?: UploadPostQuotaDto;
+  };
+}
+
+export async function processPublishQueueApi(): Promise<{
+  processed: PublishQueueJobDto[];
+  jobs: PublishQueueJobDto[];
+  uploadPostQuota?: UploadPostQuotaDto;
+}> {
+  const resp = await fetch('/api/publish-queue/process', { method: 'POST' });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Failed to process publish queue (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as {
+    processed: PublishQueueJobDto[];
+    jobs: PublishQueueJobDto[];
+    uploadPostQuota?: UploadPostQuotaDto;
+  };
+}
+
+export async function cancelPublishJobApi(
+  jobId: string,
+  reason = 'Canceled by operator'
+): Promise<{ job: PublishQueueJobDto; jobs: PublishQueueJobDto[] }> {
+  const resp = await fetch(`/api/publish-queue/${encodeURIComponent(jobId)}/cancel`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Failed to cancel publish job (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as { job: PublishQueueJobDto; jobs: PublishQueueJobDto[] };
+}
+
+export interface RunCachedMediaDto {
+  cached: boolean;
+  mp4Url?: string;
+  thumbUrl?: string;
+  aspect?: string;
+  renderedAt?: string;
+}
+
+export async function checkRunCachedMediaApi(runId: string): Promise<RunCachedMediaDto> {
+  const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}/media`);
+  if (!resp.ok) return { cached: false };
+  return (await resp.json()) as RunCachedMediaDto;
+}
+
+export interface CriticCalibrationBucketDto {
+  scoreBucket: string;
+  runCount: number;
+  avgPerformanceScore: number;
+  avgViews: number;
+  avgEngagementPct: number;
+}
+
+export interface AnalyticsCalibrationResponseDto {
+  calibration: {
+    sampleSize: number;
+    pearsonR: number | null;
+    hitRatePct: number | null;
+    buckets: CriticCalibrationBucketDto[];
+    verdict: string;
+  };
+  evaluatedRunCount: number;
+  skippedLowTrafficCount: number;
+  winnerCount: number;
+  lessonCount: number;
+  tunedAt: string;
+}
+
+export async function fetchAnalyticsCalibrationApi(
+  minViews = 50
+): Promise<AnalyticsCalibrationResponseDto> {
+  const resp = await fetch(`/api/analytics/calibration?minViews=${encodeURIComponent(String(minViews))}`);
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Failed to load Critic calibration (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as AnalyticsCalibrationResponseDto;
+}
+
+export async function runAnalyticsTuneApi(params?: {
+  dryRun?: boolean;
+  syncLive?: boolean;
+  minViews?: number;
+}): Promise<{
+  ok: boolean;
+  dryRun: boolean;
+  syncedPostCount: number;
+  syncErrors: string[];
+  result: {
+    evaluatedRunCount: number;
+    skippedLowTrafficCount: number;
+    promotedWinners: unknown[];
+    addedLessons: unknown[];
+    calibration: AnalyticsCalibrationResponseDto['calibration'];
+  };
+}> {
+  const resp = await fetch('/api/analytics/tune', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params ?? {}),
+  });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Analytics self-tuner failed (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as {
+    ok: boolean;
+    dryRun: boolean;
+    syncedPostCount: number;
+    syncErrors: string[];
+    result: {
+      evaluatedRunCount: number;
+      skippedLowTrafficCount: number;
+      promotedWinners: unknown[];
+      addedLessons: unknown[];
+      calibration: AnalyticsCalibrationResponseDto['calibration'];
+    };
+  };
+}

@@ -56,18 +56,31 @@
 ## 3. Shared Domain Contracts (`src/lib/` & `src/types.ts`)
 - `src/types.ts`: Canonical shared domain types for client and server.
 - `src/lib/deliveryValidation.ts`: Canonical Pre-Delivery Validation Engine (`block` / `review` / `pass`) shared by UI & server.
+- `src/lib/revisionDiff.ts`: Zero-dep LCS line/sentence diff & `PipelineRun` revision comparison helper.
 - `src/lib/engineRegistry.ts`: Built-in + custom engine definitions.
 - `src/lib/studioQuotaMath.ts`: Daily token/call quota & roadmap workload math.
 - `src/lib/narratecue/{subtitles,audioQc,pronunciation}.ts`: Pure browser+Node broadcast caption/DSP/TTS helpers.
-- `src/lib/firebaseSync.ts` & `firestore.rules` & `security_spec.md`: Tenant-isolated Firestore sync & security rules.
+- `src/lib/firebaseSync.ts` (thin 31L barrel) → `src/lib/firebase/{sanitizers,workspaceSync,sideModulesSync}.ts` + `firestore.rules` + `security_spec.md`.
 
-## 4. Automation, CI & Tests
+## 4. Frontend Directory Map (`src/App.tsx`, `src/modules/`, `src/components/`)
+- **`src/App.tsx`**: Lean shell with lazy-loaded workspace views, `StudioErrorBoundary` (`components/layout/StudioErrorBoundary.tsx`), nav config (`components/layout/studioNavConfig.ts`), and `Side Modules (N/3)` toggle drawer.
+- **`src/modules/`** (Isolated Optional Side-Studio Feature Toggles — off by default for clean core navigation):
+  - `moduleRegistry.ts`: `vibeSelectha`, `paradigmShifterDnb`, `personalClientMockup` toggle flags, localStorage persistence, engine filter helpers.
+  - `lazyModules.tsx`: Code-split `React.lazy` entrypoints (`LazyVibeSelecthaLivePanel`, `LazyJucePluginKitPanel`, `LazyParadigmShifterChainPanel`, `LazyPersonalClientMockupView`, `LazyLiveStorefrontMockup`).
+  - `ModuleToggleDrawer.tsx`: 1-click toggle drawer accessible from sidebar footer.
+- **Modularized Core Panels:**
+  - `components/ReviewPublishQueuePanel.tsx`: Unified Review & Diff Queue (batch approve/archive, side-by-side script diff, cached Media Vault MP4 playback, live Upload-Post/CMS publish queue + monthly quota bar, Critic vs. Performance calibration & self-tuner controls).
+  - `components/EnginePreviews.tsx` (thin 9L barrel) → `components/previews/{shared,Engine1Preview,Engine2Preview,Engine3Preview,Engine4Preview}.tsx`.
+  - `components/VideoPlaybackSuite.tsx` + `components/playback/playbackCanvas.ts` (canvas motif presets & caption helpers).
+  - `components/RoadmapPanel.tsx` + `components/roadmap/roadmapConstants.ts` (turnaround presets, quota constants, priority scoring).
+
+## 5. Automation, CI & Tests
 - **Tests (`tests/*.test.ts`):** Run via `npm test` (zero-dep Node 22 `node:test`).
 - **CI (`.github/workflows/ci.yml`):** Runs `npm run verify` on push/PR.
 - **Scheduled Pipelines (`.github/workflows/`):** `engine-pipeline.yml` (unified onto `scripts/run-headless.ts` with `auto` engine rotation, `dailyPostCap` cap, and `unlisted` staging), `weekly-analytics-tune.yml` (Node 22 zero-dep `scripts/tune-winners.ts` pulling Upload-Post/YouTube live metrics, calibrating Critic scoring, and committing updated `data/winners.json`).
 - **Sprint Specs (`docs/sprints/`):** `TEMPLATE.md` + `SPRINT-XX.md`.
 
-## 5. Locked Architectural Decisions
-1. Side-studio modules (`VibeSelectha / JUCE`, `ParadigmShifter DnB`, `PersonalClientMockup`) stay inside ZeroRunStudio behind an isolated `src/modules/` feature toggle (Sprint 6).
-2. Primary multi-platform publishing bus is **Upload-Post** unified API (Sprint 4).
+## 6. Locked Architectural Decisions
+1. Side-studio modules (`VibeSelectha / JUCE`, `ParadigmShifter DnB`, `PersonalClientMockup`) live inside ZeroRunStudio behind isolated `src/modules/` lazy feature toggles (Shipped in Sprint 6).
+2. Primary multi-platform publishing bus is **Upload-Post** unified API (Shipped in Sprint 4).
 3. Primary runtime is **local + GitHub Actions** ($0/mo); Cloud Run deployment remains a future roadmap item.
