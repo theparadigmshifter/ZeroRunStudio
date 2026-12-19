@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "8db809b27267",
+    "title": "New versions of CockroachDB are going to be closed source",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-19T06:57:01.793620+00:00"
+  },
+  {
+    "topicHash": "1322c665d928",
+    "title": "Expanding our safeguards on AI research",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-19T06:56:38.866278+00:00"
+  },
+  {
+    "topicHash": "19bfae515af0",
+    "title": "Three bugs in Anthropic's verified Rattle parser",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-19T06:56:18.227924+00:00"
+  },
+  {
     "topicHash": "64f81dffb263",
     "title": "Muse Glimmer 1.5",
     "engineId": "satire-commentary",
