@@ -5,7 +5,9 @@ import type {
   QualityTier,
   TrendCandidate,
 } from '../../src/types.ts';
+import { evaluatePreDeliveryReport } from '../../src/lib/deliveryValidation.ts';
 import { executeEnginePipeline } from '../geminiAgents.ts';
+import { enqueuePublishJob, type PublishJob } from '../queue/publishQueue.ts';
 import { computeSocialConnectionSummary } from '../socialGates.ts';
 import {
   countRunsToday,
@@ -391,15 +393,37 @@ export function createWorkflowsRouter(): Router {
       const updatedState = recordPipelineRun(run);
       const directorApproved = run.reviewStatus === 'approved';
 
+      let publishJob: PublishJob | undefined;
+      if (directorApproved && socialSummary.isEffectivelyActive) {
+        const preDelivery = evaluatePreDeliveryReport({
+          run,
+          config: updatedState.config,
+          socialGates: updatedState.socialGates,
+          history: updatedState.history,
+          requireConnectedGate: true,
+        });
+        const preferredGate =
+          updatedState.socialGates.find((g) => g.id === 'uploadPost' && g.connected) ??
+          updatedState.socialGates.find((g) => g.connected);
+        if (preDelivery.canPublish && preferredGate) {
+          const enqueued = await enqueuePublishJob({
+            runId: run.id,
+            gateId: preferredGate.id,
+          });
+          publishJob = enqueued.job;
+        }
+      }
+
       sendEvent({
         type: 'complete',
         progress: 100,
         step: directorApproved
-          ? socialSummary.isEffectivelyActive
-            ? 'Workflow Complete · Creative Director Auto-Approved & Queued for Publishing'
+          ? publishJob
+            ? `Workflow Complete · Approved & Enqueued (${publishJob.gateId} · ${publishJob.id})`
             : 'Workflow Complete · Creative Director Auto-Approved (Draft-Only · No Channels Connected)'
           : 'Workflow Complete · Creative Director Held Output for Manual Review',
         run,
+        publishJob,
         state: updatedState,
       });
       res.end();

@@ -8,6 +8,16 @@ import type {
   SocialGateId,
   SocialGateStatus,
 } from '../src/types.ts';
+import { getCachedMp4Path, type MediaAspect } from './media/mediaVault.ts';
+import {
+  buildUploadPostQuotaSummary,
+  dispatchToUploadPost,
+  fetchUploadPostStatus,
+  parseUploadPostPlatforms,
+  verifyUploadPostCredentials,
+  type UploadPostQuotaSummary,
+} from './publishers/uploadPost.ts';
+import { countMonthlyDispatches } from './queue/publishQueue.ts';
 import { writeJsonAtomicSync } from './storage/atomicJson.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -25,6 +35,36 @@ interface GateDefinition {
 }
 
 export const SOCIAL_GATE_DEFINITIONS: GateDefinition[] = [
+  {
+    id: 'uploadPost',
+    label: 'Upload-Post Unified Bus (22 Platforms)',
+    category: 'creator_cms',
+    engines: 'All Engines · 1-Call Video & Text Delivery (YouTube, IG, X, Threads, LinkedIn, Bluesky...)',
+    authType: 'API Key + Profile User',
+    docsHint:
+      'Recommended unified publishing bus (Free tier: 2 profiles, 10 uploads/mo). Paste your Upload-Post API Key, Profile username, and comma-separated target platforms.',
+    fields: [
+      {
+        key: 'apiKey',
+        label: 'Upload-Post API Key',
+        placeholder: 'eyJ... or up_live_...',
+        secret: true,
+        required: true,
+      },
+      {
+        key: 'profileUser',
+        label: 'Upload-Post Profile Username (`user`)',
+        placeholder: 'zerorun-studio',
+        required: true,
+      },
+      {
+        key: 'defaultPlatforms',
+        label: 'Default Target Platforms (comma-separated)',
+        placeholder: 'youtube,instagram,x,threads',
+      },
+    ],
+    envVars: ['UPLOAD_POST_API_KEY'],
+  },
   {
     id: 'youtubeShorts',
     label: 'YouTube Data API v3',
@@ -424,7 +464,16 @@ export async function connectAndVerifySocialGate(
   let accountLabel = 'Verified Connection';
 
   try {
-    if (id === 'youtubeShorts') {
+    if (id === 'uploadPost') {
+      const verified = await verifyUploadPostCredentials({
+        credentials: {
+          apiKey: creds.apiKey,
+          profileUser: creds.profileUser,
+          defaultPlatforms: creds.defaultPlatforms,
+        },
+      });
+      accountLabel = verified.accountLabel;
+    } else if (id === 'youtubeShorts') {
       let token = creds.accessToken ?? '';
       if (!token && creds.refreshToken && creds.clientId && creds.clientSecret) {
         const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
@@ -681,18 +730,84 @@ function buildRunPostPayload(run: PipelineRun): { title: string; bodyText: strin
   };
 }
 
+export function getUploadPostQuotaSummary(): UploadPostQuotaSummary {
+  const used = countMonthlyDispatches('uploadPost');
+  return buildUploadPostQuotaSummary(used);
+}
+
+export async function checkUploadPostJobStatus(requestId: string): Promise<Record<string, unknown>> {
+  const stored = loadStoredGates();
+  const apiKey = stored.uploadPost?.credentials?.apiKey || process.env.UPLOAD_POST_API_KEY || '';
+  if (!apiKey) {
+    throw new Error('Upload-Post is not connected.');
+  }
+  return fetchUploadPostStatus({ apiKey, requestId });
+}
+
 export async function dispatchRunToGate(
   id: SocialGateId,
-  run: PipelineRun
-): Promise<{ status: string; externalUrl?: string }> {
+  run: PipelineRun,
+  options?: {
+    platforms?: string[];
+    aspect?: MediaAspect;
+    idempotencyKey?: string;
+    scheduledDate?: string;
+  }
+): Promise<{ status: string; externalUrl?: string; requestId?: string }> {
   const stored = loadStoredGates();
   const rec = stored[id];
-  if (!rec?.connected || !rec.credentials) {
+  const envUploadPostKey = id === 'uploadPost' ? process.env.UPLOAD_POST_API_KEY?.trim() : '';
+  const envUploadPostUser = id === 'uploadPost' ? process.env.UPLOAD_POST_USER?.trim() : '';
+
+  const creds: Record<string, string> | undefined =
+    rec?.connected && rec.credentials
+      ? rec.credentials
+      : envUploadPostKey && envUploadPostUser
+        ? {
+            apiKey: envUploadPostKey,
+            profileUser: envUploadPostUser,
+            defaultPlatforms: process.env.UPLOAD_POST_PLATFORMS || 'youtube,x',
+          }
+        : undefined;
+
+  if (!creds) {
     throw new Error(`${id} is not connected with verified credentials.`);
   }
 
-  const creds = rec.credentials;
   const payload = buildRunPostPayload(run);
+
+  if (id === 'uploadPost') {
+    const isVideoEngine =
+      run.artifact.kind === 'satire-commentary' || run.artifact.kind === 'vintage-comic';
+    const aspect: MediaAspect = options?.aspect ?? '9:16';
+    const cachedMp4Path = isVideoEngine ? getCachedMp4Path(run.id, aspect) : null;
+    const mp4Buffer = cachedMp4Path ? fs.readFileSync(cachedMp4Path) : undefined;
+    const platforms = parseUploadPostPlatforms(
+      options?.platforms?.length ? options.platforms : creds.defaultPlatforms,
+      isVideoEngine ? ['youtube', 'instagram'] : ['x', 'threads']
+    );
+    const monthlyUsed = countMonthlyDispatches('uploadPost');
+    const result = await dispatchToUploadPost({
+      credentials: {
+        apiKey: creds.apiKey,
+        profileUser: creds.profileUser,
+        defaultPlatforms: creds.defaultPlatforms,
+      },
+      title: payload.title,
+      description: payload.bodyText,
+      platforms,
+      mp4Buffer,
+      filename: `zerorun-${run.id}-${aspect.replace(':', 'x')}.mp4`,
+      scheduledDate: options?.scheduledDate,
+      idempotencyKey: options?.idempotencyKey,
+      monthlyUsed,
+    });
+    return {
+      status: result.status,
+      externalUrl: result.externalUrl,
+      requestId: result.requestId,
+    };
+  }
 
   if (id === 'webhookBridge') {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
