@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -33,9 +33,13 @@ import type {
 import { resolveStudioEngine } from '../lib/engineRegistry.ts';
 import { resolveRoadmapClientId } from '../lib/roadmapClients.ts';
 import { ClientRoadmapPanel } from './ClientRoadmapPanel.tsx';
-import { ParadigmShifterChainPanel } from './ParadigmShifterChainPanel.tsx';
-import { VibeSelecthaLivePanel } from './VibeSelecthaLivePanel.tsx';
-import { JucePluginKitPanel } from './JucePluginKitPanel.tsx';
+import {
+  LazyJucePluginKitPanel,
+  LazyParadigmShifterChainPanel,
+  LazyVibeSelecthaLivePanel,
+  ModuleLoadingFallback,
+} from '../modules/lazyModules.tsx';
+import type { StudioModuleFlags, StudioModuleId } from '../modules/moduleRegistry.ts';
 import { DEFAULT_VIBE_MASTER_PARAMS } from '../lib/vibeSelectha/playbook.ts';
 import {
   deleteMusicOutreachFromCloud,
@@ -116,6 +120,8 @@ interface EngineWorkspaceProps {
   onOpenCastingRoom?: () => void;
   onEditEngine?: (engine: RevenueEngineDefinition) => void;
   onOpenMainRoadmapForClient?: (clientId: string) => void;
+  moduleFlags?: StudioModuleFlags;
+  onEnableModule?: (id: StudioModuleId) => void;
 }
 
 export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
@@ -133,6 +139,8 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
   onOpenCastingRoom,
   onEditEngine,
   onOpenMainRoadmapForClient,
+  moduleFlags,
+  onEnableModule,
 }) => {
   const isParadigmShifter = engineId === 'paradigm-shifter-dnb';
   const isSonicArchitects = engineId === 'sonic-architects';
@@ -647,31 +655,53 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
       )}
 
       {isParadigmShifter && musicTab === 'chain' ? (
-        <ParadigmShifterChainPanel
-          ownerUid={ownerUid}
-          onLoadCloudMusicState={
-            ownerUid ? () => loadMusicDistributionFromCloud(ownerUid) : undefined
-          }
-          onSyncReleaseCloud={
-            ownerUid ? (rel) => syncMusicReleaseToCloud(ownerUid, rel) : undefined
-          }
-          onDeleteReleaseCloud={
-            ownerUid ? (id) => deleteMusicReleaseFromCloud(ownerUid, id) : undefined
-          }
-          onSyncOutreachCloud={
-            ownerUid ? (target) => syncMusicOutreachToCloud(ownerUid, target) : undefined
-          }
-          onDeleteOutreachCloud={
-            ownerUid ? (id) => deleteMusicOutreachFromCloud(ownerUid, id) : undefined
-          }
-          onSendHookToContentEngine={(title, snippet) => {
-            setTopicTitle(title);
-            setTopicSnippet(snippet);
-            setSourceCommunity('Paradigm Shifter Release Pack');
-            setViewMode('start');
-            setMusicTab('content');
-          }}
-        />
+        moduleFlags && !moduleFlags.paradigmShifterDnb ? (
+          <div className="rounded-lg border border-slate-800 bg-[#111827] p-6 text-center space-y-3">
+            <p className="text-sm font-semibold text-slate-200">
+              ParadigmShifter DnB Label Chain module is currently disabled.
+            </p>
+            <p className="text-xs text-slate-400">
+              Isolated under <code className="font-mono text-slate-300">src/modules/</code> to keep core navigation lean.
+            </p>
+            {onEnableModule && (
+              <button
+                type="button"
+                onClick={() => onEnableModule('paradigmShifterDnb')}
+                className="rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                Enable ParadigmShifter DnB Module
+              </button>
+            )}
+          </div>
+        ) : (
+          <Suspense fallback={<ModuleLoadingFallback label="Loading ParadigmShifter DnB Label Chain…" />}>
+            <LazyParadigmShifterChainPanel
+              ownerUid={ownerUid}
+              onLoadCloudMusicState={
+                ownerUid ? () => loadMusicDistributionFromCloud(ownerUid) : undefined
+              }
+              onSyncReleaseCloud={
+                ownerUid ? (rel) => syncMusicReleaseToCloud(ownerUid, rel) : undefined
+              }
+              onDeleteReleaseCloud={
+                ownerUid ? (id) => deleteMusicReleaseFromCloud(ownerUid, id) : undefined
+              }
+              onSyncOutreachCloud={
+                ownerUid ? (target) => syncMusicOutreachToCloud(ownerUid, target) : undefined
+              }
+              onDeleteOutreachCloud={
+                ownerUid ? (id) => deleteMusicOutreachFromCloud(ownerUid, id) : undefined
+              }
+              onSendHookToContentEngine={(title, snippet) => {
+                setTopicTitle(title);
+                setTopicSnippet(snippet);
+                setSourceCommunity('Paradigm Shifter Release Pack');
+                setViewMode('start');
+                setMusicTab('content');
+              }}
+            />
+          </Suspense>
+        )
       ) : (isParadigmShifter && musicTab === 'roadmap') ||
         (isSonicArchitects && sonicTab === 'roadmap') ||
         (isOtherClientEngine && customClientTab === 'roadmap') ? (
@@ -682,26 +712,67 @@ export const EngineWorkspace: React.FC<EngineWorkspaceProps> = ({
           onOpenMasterRoadmap={onOpenMainRoadmapForClient}
         />
       ) : isSonicArchitects && sonicTab === 'vibe-live' ? (
-        <VibeSelecthaLivePanel
-          masterParams={vibeMasterParams}
-          onChangeMasterParams={setVibeMasterParams}
-          checkpoints={vibeCheckpoints}
-          onSaveCheckpoint={handleSaveVibeCheckpoint}
-          onDeleteCheckpoint={handleDeleteVibeCheckpoint}
-          onJumpToJuceKit={() => setSonicTab('juce-kit')}
-          onSendMarketingAngle={(title, snippet) => {
-            setTopicTitle(title);
-            setTopicSnippet(snippet);
-            setSourceCommunity('Vibe Selectha Live Session');
-            setViewMode('start');
-            setSonicTab('content');
-          }}
-        />
+        moduleFlags && !moduleFlags.vibeSelectha ? (
+          <div className="rounded-lg border border-slate-800 bg-[#111827] p-6 text-center space-y-3">
+            <p className="text-sm font-semibold text-slate-200">
+              VibeSelectha / JUCE DSP Lab module is currently disabled.
+            </p>
+            <p className="text-xs text-slate-400">
+              Isolated under <code className="font-mono text-slate-300">src/modules/</code> to keep core navigation lean.
+            </p>
+            {onEnableModule && (
+              <button
+                type="button"
+                onClick={() => onEnableModule('vibeSelectha')}
+                className="rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                Enable VibeSelectha / JUCE Module
+              </button>
+            )}
+          </div>
+        ) : (
+          <Suspense fallback={<ModuleLoadingFallback label="Loading VibeSelectha Live Synth…" />}>
+            <LazyVibeSelecthaLivePanel
+              masterParams={vibeMasterParams}
+              onChangeMasterParams={setVibeMasterParams}
+              checkpoints={vibeCheckpoints}
+              onSaveCheckpoint={handleSaveVibeCheckpoint}
+              onDeleteCheckpoint={handleDeleteVibeCheckpoint}
+              onJumpToJuceKit={() => setSonicTab('juce-kit')}
+              onSendMarketingAngle={(title, snippet) => {
+                setTopicTitle(title);
+                setTopicSnippet(snippet);
+                setSourceCommunity('Vibe Selectha Live Session');
+                setViewMode('start');
+                setSonicTab('content');
+              }}
+            />
+          </Suspense>
+        )
       ) : isSonicArchitects && sonicTab === 'juce-kit' ? (
-        <JucePluginKitPanel
-          masterParams={vibeMasterParams}
-          checkpoints={vibeCheckpoints}
-        />
+        moduleFlags && !moduleFlags.vibeSelectha ? (
+          <div className="rounded-lg border border-slate-800 bg-[#111827] p-6 text-center space-y-3">
+            <p className="text-sm font-semibold text-slate-200">
+              VibeSelectha / JUCE DSP Lab module is currently disabled.
+            </p>
+            {onEnableModule && (
+              <button
+                type="button"
+                onClick={() => onEnableModule('vibeSelectha')}
+                className="rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                Enable VibeSelectha / JUCE Module
+              </button>
+            )}
+          </div>
+        ) : (
+          <Suspense fallback={<ModuleLoadingFallback label="Loading JUCE C++ Plugin Kit…" />}>
+            <LazyJucePluginKitPanel
+              masterParams={vibeMasterParams}
+              checkpoints={vibeCheckpoints}
+            />
+          </Suspense>
+        )
       ) : (
         <>
       {activeHiredForEngine.length > 0 && (

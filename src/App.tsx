@@ -1,27 +1,19 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
-  Activity,
+  Boxes,
   Check,
   ChevronDown,
   ChevronUp,
-  Compass,
   Download,
-  Film,
-  Flame,
-  FolderGit2,
   GripVertical,
-  HardDrive,
   Home,
-  Map,
   Menu,
   Pencil,
-  Plug,
   Plus,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
-  UserPlus,
   X,
 } from 'lucide-react';
 import type {
@@ -77,8 +69,35 @@ import type {
   MockupOrder,
   PersonalClientMockupData,
 } from './components/PersonalClientMockupView.tsx';
+import { StudioErrorBoundary } from './components/layout/StudioErrorBoundary.tsx';
+import {
+  DEFAULT_FALLBACK_STATE,
+  OPEN_TABS_STORAGE_KEY,
+  STATIC_NAV_ITEMS,
+  buildViewHref,
+  loadInitialOpenTabs,
+  readViewFromUrl,
+  type StaticStudioView,
+  type StudioView,
+} from './components/layout/studioNavConfig.ts';
+import { ModuleToggleDrawer } from './modules/ModuleToggleDrawer.tsx';
+import { LazyLiveStorefrontMockup } from './modules/lazyModules.tsx';
+import {
+  countEnabledModules,
+  filterEnginesByModules,
+  loadStudioModuleFlags,
+  saveStudioModuleFlags,
+  toggleStudioModule,
+  type StudioModuleFlags,
+  type StudioModuleId,
+} from './modules/moduleRegistry.ts';
 
 // Lazy-loaded heavy secondary workspace views for snappier initial load & smaller main bundle
+const ReviewPublishQueuePanel = lazy(() =>
+  import('./components/ReviewPublishQueuePanel.tsx').then((m) => ({
+    default: m.ReviewPublishQueuePanel,
+  }))
+);
 const TrendScoutPanel = lazy(() =>
   import('./components/TrendScoutPanel.tsx').then((m) => ({ default: m.TrendScoutPanel }))
 );
@@ -103,178 +122,6 @@ const GoogleDrivePanel = lazy(() =>
 const GithubKitPanel = lazy(() =>
   import('./components/GithubKitPanel.tsx').then((m) => ({ default: m.GithubKitPanel }))
 );
-const LiveStorefrontMockup = lazy(() =>
-  import('./components/LiveStorefrontMockup.tsx').then((m) => ({ default: m.LiveStorefrontMockup }))
-);
-
-type StaticStudioView =
-  | 'overview'
-  | 'scout'
-  | 'playback-suite'
-  | 'casting-room'
-  | 'roadmap'
-  | 'social-gates'
-  | 'ledgers'
-  | 'google-drive'
-  | 'github-kit';
-
-type StudioView = StaticStudioView | EngineId;
-
-const STATIC_NAV_ITEMS: Array<{
-  id: StaticStudioView;
-  label: string;
-  group: 'command' | 'deploy';
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: 'overview', label: 'Overview & Library', group: 'command', icon: Activity },
-  { id: 'scout', label: 'Live Trend Scout', group: 'command', icon: Compass },
-  { id: 'playback-suite', label: 'Video Playback Suite', group: 'command', icon: Film },
-  { id: 'casting-room', label: 'Casting & Crew', group: 'command', icon: UserPlus },
-  { id: 'roadmap', label: 'App Roadmap', group: 'command', icon: Map },
-  { id: 'social-gates', label: 'Social & CMS Gates', group: 'deploy', icon: Plug },
-  { id: 'ledgers', label: 'Ledgers & AI Usage', group: 'deploy', icon: Flame },
-  { id: 'google-drive', label: 'Google Drive', group: 'deploy', icon: HardDrive },
-  { id: 'github-kit', label: 'GitHub Actions Kit', group: 'deploy', icon: FolderGit2 },
-];
-
-const OPEN_TABS_STORAGE_KEY = 'zerorun_open_workspace_tabs_v1';
-
-function buildViewHref(view: StudioView): string {
-  return `?view=${encodeURIComponent(view)}`;
-}
-
-function readViewFromUrl(): StudioView {
-  try {
-    const raw = new URLSearchParams(window.location.search).get('view')?.trim();
-    if (raw) return raw as StudioView;
-  } catch {
-    // Ignore URL parsing errors
-  }
-  return 'overview';
-}
-
-function loadInitialOpenTabs(initialView: StudioView): StudioView[] {
-  try {
-    const raw = localStorage.getItem(OPEN_TABS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        const cleaned = parsed
-          .filter((v): v is StudioView => typeof v === 'string' && v.trim().length > 0)
-          .slice(0, 12);
-        if (cleaned.length > 0) {
-          return cleaned.includes(initialView)
-            ? cleaned
-            : [...cleaned, initialView].slice(-12);
-        }
-      }
-    }
-  } catch {
-    // Ignore storage issues
-  }
-  return initialView === 'overview' ? ['overview'] : ['overview', initialView];
-}
-
-const DEFAULT_FALLBACK_STATE: StudioState = {
-  config: {
-    killSwitchActive: false,
-    dailyPostCap: 3,
-    cronJitterMinutes: 18,
-    cronIntervalHours: 6,
-    subreddits: ['GTA6', 'gaming', 'nvidia', 'todayilearned'],
-    affiliates: {
-      amazonTag: 'zerorun-20',
-      humblePartnerUrl: 'https://www.humblebundle.com/?partner=zerorun',
-      beehiivNewsletterUrl: 'https://zerorun-dispatch.beehiiv.com/subscribe',
-      printfulStoreUrl: 'https://zerorun-prints.gumroad.com',
-      startupWaitlistUrl: 'https://yourstartup.example.com/waitlist',
-    },
-    voiceName: 'en-US-ChristopherNeural',
-    voiceRate: '+8%',
-    revenueGoals: {
-      monthlyGoalUsd: 1500,
-      earningsByEngine: {
-        satireCommentary: 0,
-        vintageComic: 0,
-        trendJacking: 0,
-        seoDirectory: 0,
-      },
-      customEngineEarnings: {},
-      projectionScenario: 'base',
-      avgViewsPerPost: 4500,
-      blendedRpmUsd: 2.4,
-    },
-    socialAutoPost: {
-      masterEnabled: false,
-      youtubeShorts: false,
-      xTwitter: false,
-      threads: false,
-      tiktok: false,
-      beehiivNewsletter: false,
-    },
-    aiBudget: {
-      dailyCallLimit: 200,
-      dailyTokenLimit: 500000,
-      monthlyHardUsdCeiling: 0,
-      paidFallbackOnFreeFail: true,
-      leanTokenMode: true,
-    },
-    roadmapItems: [],
-    customEngines: DEFAULT_CUSTOM_ENGINES,
-    engineOverrides: {},
-    engineOrder: [],
-  },
-  winners: [],
-  history: [],
-  runs: [],
-  socialGates: [],
-  aiUsageLog: [],
-};
-
-interface ErrorBoundaryState {
-  hasError: boolean;
-  message: string;
-}
-
-class StudioErrorBoundary extends React.Component<
-  { children: React.ReactNode },
-  ErrorBoundaryState
-> {
-  constructor(props: { children: React.ReactNode }) {
-    super(props);
-    this.state = { hasError: false, message: '' };
-  }
-
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, message: error.message || 'Render error' };
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return (
-        <div className="mx-auto my-12 max-w-lg rounded-lg border border-red-500/40 bg-[#111827] p-6 text-slate-100">
-          <h2 className="text-base font-semibold text-red-300">Studio Panel Recovery</h2>
-          <p className="mt-1 text-xs text-slate-400">{this.state.message}</p>
-          <button
-            type="button"
-            onClick={() => {
-              try {
-                localStorage.removeItem('zerorun_studio_state_mirror_v1');
-              } catch {
-                // ignore
-              }
-              window.location.reload();
-            }}
-            className="mt-4 rounded-md bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
-          >
-            Reset Local Cache & Reload
-          </button>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
 
 export default function App() {
   const [standalonePreview, setStandalonePreview] = useState<boolean>(() => {
@@ -285,6 +132,16 @@ export default function App() {
     }
   });
   const [standaloneMockup, setStandaloneMockup] = useState<PersonalClientMockupData | null>(null);
+  const [moduleFlags, setModuleFlags] = useState<StudioModuleFlags>(() => loadStudioModuleFlags());
+  const [modulesDrawerOpen, setModulesDrawerOpen] = useState(false);
+
+  const handleToggleModule = useCallback((id: StudioModuleId) => {
+    setModuleFlags((prev) => saveStudioModuleFlags(toggleStudioModule(prev, id)));
+  }, []);
+
+  const handleEnableModule = useCallback((id: StudioModuleId) => {
+    setModuleFlags((prev) => (prev[id] ? prev : saveStudioModuleFlags({ ...prev, [id]: true })));
+  }, []);
 
   useEffect(() => {
     if (!standalonePreview) return;
@@ -590,7 +447,7 @@ export default function App() {
     [runCloudTask]
   );
 
-  const studioEngines = getAllStudioEngines(state.config);
+  const studioEngines = filterEnginesByModules(getAllStudioEngines(state.config), moduleFlags);
   const activeEngineDef = studioEngines.find((e) => e.id === activeView);
   const currentNavLabel =
     STATIC_NAV_ITEMS.find((item) => item.id === activeView)?.label ??
@@ -1131,6 +988,19 @@ export default function App() {
         </div>
 
         <div className="border-t border-slate-800 p-4 space-y-3">
+          <button
+            type="button"
+            onClick={() => setModulesDrawerOpen(true)}
+            className="flex w-full items-center justify-between rounded-md border border-slate-800 bg-[#111827] px-3 py-2 text-xs font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100 transition-colors"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Boxes className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Side Modules</span>
+            </span>
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+              {countEnabledModules(moduleFlags)}/3
+            </span>
+          </button>
           <div className="flex items-center justify-between text-xs">
             <span className="text-slate-400">Daily Quota</span>
             <span className="font-mono text-slate-200 tabular-nums">
@@ -1396,6 +1266,16 @@ export default function App() {
                   }
                   onLogBugToRoadmap={handlePromoteDriveIdeaToRoadmap}
                 />
+              ) : activeView === 'review-queue' ? (
+                <ReviewPublishQueuePanel
+                  state={state}
+                  onStateUpdate={handleStateUpdate}
+                  onOpenPlaybackRun={(runId) => {
+                    setSelectedPlaybackRunId(runId);
+                    setActiveView('playback-suite');
+                  }}
+                  onOpenSocialGates={() => setActiveView('social-gates')}
+                />
               ) : activeView === 'scout' ? (
                 <TrendScoutPanel
                   config={state.config}
@@ -1432,6 +1312,7 @@ export default function App() {
                   onSaveConfig={handleSaveConfig}
                   onStateUpdate={handleStateUpdate}
                   onOpenCastingRoom={() => setActiveView('casting-room')}
+                  personalClientMockupEnabled={moduleFlags.personalClientMockup}
                 />
               ) : activeView === 'social-gates' ? (
                 <SocialGatesPanel
@@ -1480,6 +1361,8 @@ export default function App() {
                     setRoadmapClientFilter(clientId);
                     setActiveView('roadmap');
                   }}
+                  moduleFlags={moduleFlags}
+                  onEnableModule={handleEnableModule}
                 />
               )}
             </Suspense>
@@ -1500,9 +1383,16 @@ export default function App() {
         onStateUpdate={handleStateUpdate}
       />
 
-      {standalonePreview && standaloneMockup?.storefront && (
+      <ModuleToggleDrawer
+        open={modulesDrawerOpen}
+        flags={moduleFlags}
+        onToggle={handleToggleModule}
+        onClose={() => setModulesDrawerOpen(false)}
+      />
+
+      {moduleFlags.personalClientMockup && standalonePreview && standaloneMockup?.storefront && (
         <Suspense fallback={null}>
-          <LiveStorefrontMockup
+          <LazyLiveStorefrontMockup
             data={standaloneMockup}
             onOrderPlaced={handleStandaloneOrderPlaced}
             onSwitchToManager={() => exitStandalonePreview('roadmap')}
