@@ -8,6 +8,7 @@ import type {
   SocialGateId,
   SocialGateStatus,
 } from '../src/types.ts';
+import { writeJsonAtomicSync } from './storage/atomicJson.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const GATES_FILE = path.join(DATA_DIR, 'social-gates.json');
@@ -294,8 +295,7 @@ function loadStoredGates(): StoredGatesMap {
 }
 
 function saveStoredGates(map: StoredGatesMap): void {
-  ensureDataDir();
-  fs.writeFileSync(GATES_FILE, JSON.stringify(map, null, 2), 'utf-8');
+  writeJsonAtomicSync(GATES_FILE, map);
 }
 
 function assertSafeExternalHttpsUrl(rawUrl: string): string {
