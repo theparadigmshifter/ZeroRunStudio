@@ -1,16 +1,20 @@
-import json
-import os
+"""Deprecated stub — superseded in Sprint 05 by `scripts/tune-winners.ts`.
+
+Run `npm run tune` or `node scripts/tune-winners.ts [--dry-run] [--min-views=50]`.
+"""
+
+import subprocess
+import sys
 
 
-def main():
-    winners_path = "data/winners.json"
-    if not os.path.exists(winners_path):
-        print("No winners.json found.")
-        return
-    with open(winners_path, "r", encoding="utf-8") as f:
-        winners = json.load(f)
-    print(f"Verified {len(winners)} few-shot winning hooks active for next week's runs.")
+def main() -> int:
+    print(
+        "[deprecated] scripts/tune_winners.py has been replaced by scripts/tune-winners.ts; forwarding...",
+        file=sys.stderr,
+    )
+    proc = subprocess.run(["node", "scripts/tune-winners.ts", *sys.argv[1:]], check=False)
+    return proc.returncode
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

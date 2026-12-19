@@ -4,6 +4,17 @@ on:
   schedule:
     - cron: '15 3 * * 0'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Evaluate metrics & output tuning-report.json without committing data/winners.json'
+        required: false
+        default: false
+        type: boolean
+      min_views:
+        description: 'Minimum views required before a published run influences winners/lessons'
+        required: false
+        default: '50'
+        type: string
 
 permissions:
   contents: write
@@ -16,20 +27,34 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
         with:
-          python-version: '3.11'
+          node-version: '22'
 
-      - name: Install Python dependencies
-        run: pip install -r requirements.txt
-
-      - name: Pull retention metrics and update winners.json
+      - name: Pull Upload-Post / YouTube metrics & tune few-shot winners
         env:
+          UPLOAD_POST_API_KEY: ${{ secrets.UPLOAD_POST_API_KEY }}
+          YOUTUBE_ACCESS_TOKEN: ${{ secrets.YOUTUBE_ACCESS_TOKEN }}
           YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
-        run: python scripts/tune_winners.py
+        run: |
+          ARGS="--min-views=${{ inputs.min_views || '50' }}"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS="${ARGS} --dry-run"
+          fi
+          node scripts/tune-winners.ts ${ARGS}
+
+      - name: Upload tuning calibration report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-tuning-report
+          path: output/tuning-report.json
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Commit updated winners.json
+        if: ${{ inputs.dry_run != true }}
         run: |
           git config user.name "zerorun-bot"
           git config user.email "bot@users.noreply.github.com"

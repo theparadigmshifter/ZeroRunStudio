@@ -4,15 +4,16 @@
 > Verification gate: `npm run verify` (`tsc --noEmit && npm test && vite build`).
 
 ## 1. End-to-End Content Flow
-`Scout (trendsProxy)` → `Generate (server/ai/engines)` → `Critic & Director Gate (server/ai/director)` → `Human Review & Lock (server/storage/runContentMutations)` → `Pre-Delivery Validation (src/lib/deliveryValidation)` → `Audio/Subtitle/MP4 Assembly (server/narratecue + ttsService)` → `Publish Dispatch (server/socialGates)` → `Analytics Tuner (scripts/tune_winners)`
+`Scout (trendsProxy)` → `Generate (server/ai/engines)` → `Critic & Director Gate (server/ai/director)` → `Human Review & Lock (server/storage/runContentMutations)` → `Pre-Delivery Validation (src/lib/deliveryValidation)` → `Audio/Subtitle/MP4 Assembly (server/narratecue + media + ttsService)` → `Publish Queue & Upload-Post Bus (server/queue + server/publishers)` → `Closed-Loop Analytics & Self-Tuner (server/analytics + scripts/tune-winners)`
 
 ## 2. Backend Directory Map (`server.ts` + `server/`)
-- **`server.ts`** (~98L): Express bootstrap, JSON middleware, mounts all 8 routers, Vite dev middleware / `dist/` static server.
+- **`server.ts`** (~107L): Express bootstrap, JSON middleware, safety/rate-limit middleware, mounts all 9 routers, Vite dev middleware / `dist/` static server.
 - **`server/routes/`** (Express Routers):
   - `state.ts`: `/api/state`, `/api/state/config`, `/api/state/winners*`, `/api/state/history*`, `/api/usage`
   - `runs.ts`: `/api/runs/:id/{review,content,lifecycle,online,steps,artifact}`, `/api/runs/trash/empty`, `DELETE /api/runs/:id`
   - `media.ts`: `/api/voiceover/synthesize`, `/api/audio/{qc,master}`, `/api/runs/:id/{export-zip,render-mp4}`, `/api/runs/:id/media{,/mp4,/thumb}` (Media Vault + HTTP Range streaming)
   - `socialGates.ts`: `/api/social-gates*`, `/api/social-gates/uploadPost/status/:requestId`, `/api/publish-queue{,/enqueue,/process,/:jobId/cancel}`
+  - `analytics.ts`: `GET /api/analytics/calibration`, `POST /api/analytics/ingest`, `POST /api/analytics/tune`
   - `trendsAndIdeas.ts`: `/api/trends/{scout,ideas}`, `/api/ideas/field`, `/api/reference/suggest-packs`, `/api/ai/rewrite`
   - `workflows.ts`: `/api/agents/run`, `/api/engines/run-stream` (SSE), `/api/workflow/run` (SSE)
   - `privateDocs.ts`: `/api/private-docs*`, `/api/private-roadmap-mockup*` (gitignored `.data/private-docs`)
@@ -38,11 +39,15 @@
   - `media/sceneRenderer.ts`: `buildSceneStoryboard` (CreativeDirection beats + ComicPanels) & zero-dep procedural cinema PNG renderer.
   - `media/sfxAndTiming.ts`: measured-duration caption alignment & procedural scene-cut whoosh/sub-hit SFX WAV synth.
   - `media/mediaVault.ts`: persistent `.data/renders/<runId>/` MP4/thumb/ASS vault with content-hash cache invalidation.
+- **`server/analytics/`** (Closed-Loop Metrics & Self-Tuning Memory):
+  - `analytics/metricsIngestor.ts`: `extractYouTubeVideoId`, `fetchUploadPostAnalytics` (`GET /api/uploadposts/post-analytics/<request_id>`), `fetchYouTubeVideoStats` (batch Data API v3), `resolveYouTubeAccessToken`, `syncLiveMetricsForRuns`.
+  - `analytics/selfTuner.ts`: `computePerformanceScore`, `computeCriticCalibration` (Pearson `r`, hit rate, score buckets), `evaluateAndTuneWinners` (auto-promotes top-quartile hooks to `winners.json`, logs bottom-quartile underperformers to `rejectedLessons`).
 - **Standalone Backend Services, Queue & Middleware:**
   - `server/publishers/uploadPost.ts`: Upload-Post unified 22-platform REST client (`POST /api/upload` multipart MP4, `POST /api/upload_text`, `GET /api/uploadposts/me`, `GET /api/uploadposts/status`, `Idempotency-Key`, free-tier 10/mo quota tracker).
   - `server/queue/publishQueue.ts`: Durable `.data/publish-queue.json` queue with idempotency, exponential backoff retries, Pre-Delivery Gate validation, and Kill-Switch freeze.
   - `server/middleware/safety.ts`: Optional `STUDIO_API_TOKEN` auth, cross-site browser mutation origin guard, sliding-window heavy-endpoint rate limiter.
   - `server/automation/headlessRunner.ts` + `scripts/run-headless.ts`: Unified TypeScript headless runner (`npm run headless`) enforcing `dailyPostCap`, 4-engine auto-rotation, Kill-Switch, dry-run planning, and `unlisted`/`private` staging.
+  - `scripts/tune-winners.ts`: Zero-dep Node 22 weekly self-tuning CLI (`npm run tune`) replacing legacy `scripts/tune_winners.py`.
   - `server/socialGates.ts`: gate verification, secret storage (`.data/social-gates.json`), dispatchers (Upload-Post + direct CMS/social gates).
   - `server/trendsProxy.ts`: zero-key Reddit/Lemmy/HN trend scouting + `computeTopicHash` 48h dedup.
   - `server/ttsService.ts`: Gemini 3.8 Flash / Flash-Lite TTS synthesis + usage telemetry.
@@ -59,7 +64,7 @@
 ## 4. Automation, CI & Tests
 - **Tests (`tests/*.test.ts`):** Run via `npm test` (zero-dep Node 22 `node:test`).
 - **CI (`.github/workflows/ci.yml`):** Runs `npm run verify` on push/PR.
-- **Scheduled Pipelines (`.github/workflows/`):** `engine-pipeline.yml` (unified onto `scripts/run-headless.ts` with `auto` engine rotation, `dailyPostCap` cap, and `unlisted` staging), `weekly-analytics-tune.yml` (to be upgraded in Sprint 5).
+- **Scheduled Pipelines (`.github/workflows/`):** `engine-pipeline.yml` (unified onto `scripts/run-headless.ts` with `auto` engine rotation, `dailyPostCap` cap, and `unlisted` staging), `weekly-analytics-tune.yml` (Node 22 zero-dep `scripts/tune-winners.ts` pulling Upload-Post/YouTube live metrics, calibrating Critic scoring, and committing updated `data/winners.json`).
 - **Sprint Specs (`docs/sprints/`):** `TEMPLATE.md` + `SPRINT-XX.md`.
 
 ## 5. Locked Architectural Decisions
