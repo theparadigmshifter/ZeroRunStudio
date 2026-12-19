@@ -1,5 +1,26 @@
 [
   {
+    "topicHash": "64f81dffb263",
+    "title": "Muse Glimmer 1.5",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-19T00:51:17.207763+00:00"
+  },
+  {
+    "topicHash": "69e798329477",
+    "title": "GPT\u2011Live\u20111.2 with full-duplex video",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-19T00:50:55.116386+00:00"
+  },
+  {
+    "topicHash": "b2154e4510a4",
+    "title": "Anna's Archive Torrent Swarm Triage",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-19T00:50:30.051090+00:00"
+  },
+  {
     "topicHash": "f87ec07cfd1c",
     "title": "Gemini Helium",
     "engineId": "satire-commentary",
