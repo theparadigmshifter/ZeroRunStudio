@@ -36,7 +36,7 @@ function makeSatireRun(params: {
     id: params.id,
     engineId: 'satire-commentary',
     topicTitle: params.topicTitle,
-    topicSource: 'reddit',
+    sourceCommunity: 'r/technology',
     topicHash: `hash-${params.id}`,
     status: 'passed',
     createdAt: nowIso,

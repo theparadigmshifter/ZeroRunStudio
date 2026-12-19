@@ -171,7 +171,7 @@ function buildSyntheticRunFromExternalMetric(rec: ExternalMetricRecord, nowIso: 
     id: rec.runId,
     engineId,
     topicTitle: title,
-    topicSource: 'published_metrics',
+    sourceCommunity: 'published_metrics',
     topicHash: rec.runId,
     status: 'passed',
     createdAt: nowIso,
