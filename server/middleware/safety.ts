@@ -195,6 +195,7 @@ const HEAVY_ENDPOINT_PATTERNS = [
   /^\/api\/runs\/[^/]+\/render-mp4$/,
   /^\/api\/social-gates\/[^/]+\/dispatch$/,
   /^\/api\/publish-queue\/(enqueue|process)$/,
+  /^\/api\/analytics\/tune$/,
 ];
 
 /** Default rate limiter protecting expensive AI generation, FFmpeg rendering, and external dispatch. */

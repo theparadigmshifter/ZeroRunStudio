@@ -338,6 +338,12 @@ function saveStoredGates(map: StoredGatesMap): void {
   writeJsonAtomicSync(GATES_FILE, map);
 }
 
+/** Server-only credential lookup for internal routes/workers; never return raw secrets to clients. */
+export function getStoredGateCredentials(id: SocialGateId): Record<string, string> {
+  const stored = loadStoredGates();
+  return { ...(stored[id]?.credentials ?? {}) };
+}
+
 function assertSafeExternalHttpsUrl(rawUrl: string): string {
   const parsed = new URL(rawUrl.trim());
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {

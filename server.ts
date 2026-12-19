@@ -5,6 +5,7 @@ import {
   createApiSafetyMiddleware,
   createHeavyEndpointRateLimiter,
 } from './server/middleware/safety.ts';
+import { createAnalyticsRouter } from './server/routes/analytics.ts';
 import { createMediaRouter } from './server/routes/media.ts';
 import { createPrivateDocsRouter } from './server/routes/privateDocs.ts';
 import { createRunsRouter } from './server/routes/runs.ts';
@@ -28,6 +29,7 @@ async function startServer() {
   app.use(createRunsRouter());
   app.use(createMediaRouter());
   app.use(createSocialGatesRouter());
+  app.use(createAnalyticsRouter());
   app.use(createTrendsAndIdeasRouter());
   app.use(createWorkflowsRouter());
   app.use(createPrivateDocsRouter());
