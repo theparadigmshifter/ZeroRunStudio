@@ -737,23 +737,28 @@ export const ReviewPublishQueuePanel: React.FC<ReviewPublishQueuePanelProps> = (
                 Upload-Post Free-Tier Monthly Quota
               </div>
               {quota ? (
-                <div className="flex items-center gap-3">
-                  <div className="h-2 w-44 overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className={`h-full ${
-                        quota.warning ? 'bg-amber-400' : 'bg-emerald-400'
-                      }`}
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          Math.round((quota.usedThisMonth / Math.max(1, quota.freeTierMonthlyCap)) * 100)
-                        )}%`,
-                      }}
-                    />
+                <div className="space-y-1">
+                  <div className="flex items-center gap-3">
+                    <div className="h-2 w-44 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className={`h-full ${
+                          quota.warning ? 'bg-amber-400' : 'bg-emerald-400'
+                        }`}
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round((quota.usedThisMonth / Math.max(1, quota.freeLimit)) * 100)
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="font-mono text-[11px] text-slate-300">
+                      {quota.usedThisMonth} / {quota.freeLimit} dispatches ({quota.remaining} left this month)
+                    </span>
                   </div>
-                  <span className="font-mono text-[11px] text-slate-300">
-                    {quota.usedThisMonth} / {quota.freeTierMonthlyCap} dispatches ({quota.monthKey})
-                  </span>
+                  {quota.warning && (
+                    <p className="text-[11px] text-amber-300">{quota.warning}</p>
+                  )}
                 </div>
               ) : (
                 <p className="text-[11px] text-slate-400">Quota loads with publish queue.</p>

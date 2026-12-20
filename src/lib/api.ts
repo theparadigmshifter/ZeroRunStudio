@@ -1102,10 +1102,9 @@ export interface PublishQueueJobDto {
 
 export interface UploadPostQuotaDto {
   usedThisMonth: number;
-  freeTierMonthlyCap: number;
+  freeLimit: number;
   remaining: number;
-  warning: boolean;
-  monthKey: string;
+  warning: string | null;
 }
 
 export interface PublishQueueResponseDto {
@@ -1187,10 +1186,56 @@ export interface RunCachedMediaDto {
   renderedAt?: string;
 }
 
+/** Normalizes the `GET /api/runs/:id/media` manifest payload into a flat UI preview DTO. */
+export function normalizeRunMediaManifestResponse(raw: unknown): RunCachedMediaDto {
+  if (!raw || typeof raw !== 'object') return { cached: false };
+  const payload = raw as {
+    available?: boolean;
+    cached?: boolean;
+    mp4Url?: string;
+    thumbUrl?: string;
+    aspect?: string;
+    renderedAt?: string;
+    variants?: Record<
+      string,
+      { mp4Url?: string; thumbUrl?: string; aspect?: string; renderedAt?: string } | undefined
+    >;
+  };
+
+  if (payload.variants && typeof payload.variants === 'object') {
+    const chosen =
+      payload.variants['9:16'] ??
+      payload.variants['16:9'] ??
+      Object.values(payload.variants).find((v) => Boolean(v?.mp4Url));
+    if (payload.available !== false && chosen?.mp4Url) {
+      return {
+        cached: true,
+        mp4Url: chosen.mp4Url,
+        thumbUrl: chosen.thumbUrl,
+        aspect: chosen.aspect ?? '9:16',
+        renderedAt: chosen.renderedAt,
+      };
+    }
+    return { cached: false };
+  }
+
+  if (payload.cached && payload.mp4Url) {
+    return {
+      cached: true,
+      mp4Url: payload.mp4Url,
+      thumbUrl: payload.thumbUrl,
+      aspect: payload.aspect,
+      renderedAt: payload.renderedAt,
+    };
+  }
+  return { cached: false };
+}
+
 export async function checkRunCachedMediaApi(runId: string): Promise<RunCachedMediaDto> {
   const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}/media`);
   if (!resp.ok) return { cached: false };
-  return (await resp.json()) as RunCachedMediaDto;
+  const raw: unknown = await resp.json().catch(() => null);
+  return normalizeRunMediaManifestResponse(raw);
 }
 
 export interface CriticCalibrationBucketDto {
