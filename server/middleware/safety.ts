@@ -5,6 +5,33 @@ const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
+/** Returns true only for local loopback bind addresses (`127.0.0.1`, `localhost`, `::1`). */
+export function isLoopbackBindHost(host: string): boolean {
+  const normalized = String(host ?? '').trim().toLowerCase();
+  return LOOPBACK_HOSTS.has(normalized);
+}
+
+/**
+ * Resolves the Express listen host (default `127.0.0.1`) and fails closed on startup
+ * if configured to bind a non-loopback interface (e.g. `0.0.0.0`) without `STUDIO_API_TOKEN`.
+ */
+export function resolveSafeServerBind(env: NodeJS.ProcessEnv = process.env): {
+  host: string;
+  isLoopback: boolean;
+} {
+  const host = (env.HOST ?? '').trim() || '127.0.0.1';
+  const isLoopback = isLoopbackBindHost(host);
+  const apiToken = (env.STUDIO_API_TOKEN ?? '').trim();
+
+  if (!isLoopback && !apiToken) {
+    throw new Error(
+      `Refusing to bind ZeroRun Studio to non-loopback host "${host}" without STUDIO_API_TOKEN configured. Set STUDIO_API_TOKEN or bind HOST=127.0.0.1.`
+    );
+  }
+
+  return { host, isLoopback };
+}
+
 /** Extracts normalized `scheme://host[:port]` origin string, or null if invalid. */
 export function normalizeOrigin(raw: string | undefined): string | null {
   if (!raw || typeof raw !== 'string') return null;

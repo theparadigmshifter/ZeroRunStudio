@@ -4,6 +4,22 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
+PLACEHOLDER_AMAZON_TAGS = {"", "zerorun-20", "yourtag-20", "example-20"}
+FTC_AMAZON_DISCLOSURE = "As an Amazon Associate I earn from qualifying purchases."
+
+
+def build_video_description(hook: str, amazon_tag: str) -> str:
+    """Builds a compliant Shorts description without placeholder affiliate links."""
+    base = (hook or "").strip()
+    cleaned_tag = (amazon_tag or "").strip()
+    if cleaned_tag.lower() in PLACEHOLDER_AMAZON_TAGS:
+        return base
+    affiliate_block = (
+        f"Gear & picks: https://www.amazon.com/?tag={cleaned_tag}\n"
+        f"{FTC_AMAZON_DISCLOSURE}"
+    )
+    return f"{base}\n\n{affiliate_block}" if base else affiliate_block
+
 
 def main():
     token_raw = os.environ.get("YOUTUBE_TOKEN_JSON")
@@ -22,14 +38,14 @@ def main():
         print("KILL_SWITCH env active. Aborting YouTube upload.")
         return
 
-    amazon_tag = "zerorun-20"
+    amazon_tag = ""
     if os.path.exists("config/engine_config.json"):
         with open("config/engine_config.json", "r", encoding="utf-8") as f:
             cfg = json.load(f)
             if cfg.get("killSwitchActive"):
                 print("Kill-Switch active in config/engine_config.json. Aborting YouTube upload.")
                 return
-            amazon_tag = cfg.get("affiliates", {}).get("amazonTag", amazon_tag)
+            amazon_tag = cfg.get("affiliates", {}).get("amazonTag", "")
             social_cfg = cfg.get("socialAutoPost", {})
             if social_cfg and (
                 not social_cfg.get("masterEnabled", True)
@@ -43,6 +59,10 @@ def main():
         requested_privacy = "unlisted"
 
     for item in items:
+        if item.get("quarantined") or item.get("audioMissing"):
+            print(f"Skipping quarantined run {item.get('runId')} (missing audio / failed QC).")
+            continue
+
         video_path = item.get("videoPath")
         if not video_path or not os.path.exists(video_path):
             continue
@@ -54,34 +74,25 @@ def main():
         if requested_privacy == "public" and review_status in ("approved", "locked"):
             privacy = "public"
 
+        description = build_video_description(item.get("hook", ""), amazon_tag)
         body = {
             "snippet": {
                 "title": (item.get("title") or item["topic"]["title"])[:95],
-                "description": f"{item.get('hook', '')}\n\nGear & deals: https://www.amazon.com/?tag={amazon_tag}",
+                "description": description,
                 "categoryId": "20",
             },
-            "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False},
+            "status": {
+                "privacyStatus": privacy,
+                "selfDeclaredMadeForKids": False,
+                "containsSyntheticMedia": True,
+            },
         }
         media = MediaFileUpload(video_path, chunksize=-1, resumable=True)
         resp = youtube.videos().insert(
             part="snippet,status", body=body, media_body=media
         ).execute()
         video_id = resp["id"]
-        print(f"Uploaded YouTube Short ({privacy}): https://youtube.com/shorts/{video_id}")
-
-        youtube.commentThreads().insert(
-            part="snippet",
-            body={
-                "snippet": {
-                    "videoId": video_id,
-                    "topLevelComment": {
-                        "snippet": {
-                            "textOriginal": f"Full setup & picks: https://www.amazon.com/?tag={amazon_tag}"
-                        }
-                    },
-                }
-            },
-        ).execute()
+        print(f"Uploaded YouTube Short ({privacy}, synthetic-disclosed): https://youtube.com/shorts/{video_id}")
 
 
 if __name__ == "__main__":

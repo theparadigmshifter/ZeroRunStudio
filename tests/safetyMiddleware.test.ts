@@ -6,6 +6,8 @@ import {
   createHeavyEndpointRateLimiter,
   createRateLimiter,
   isAllowedOrigin,
+  isLoopbackBindHost,
+  resolveSafeServerBind,
 } from '../server/middleware/safety.ts';
 
 function runMiddleware(
@@ -162,5 +164,39 @@ describe('server/middleware/safety rate limiter', () => {
 
     // Lightweight GET endpoints are never blocked by the heavy limiter
     assert.equal(runMiddleware(heavy, { method: 'GET', path: '/api/state' }).nextCalled, true);
+  });
+});
+
+describe('server/middleware/safety fail-closed server bind host guard', () => {
+  it('recognizes loopback bind hosts and rejects wildcard/LAN interfaces', () => {
+    assert.equal(isLoopbackBindHost('127.0.0.1'), true);
+    assert.equal(isLoopbackBindHost('localhost'), true);
+    assert.equal(isLoopbackBindHost('::1'), true);
+    assert.equal(isLoopbackBindHost('[::1]'), true);
+    assert.equal(isLoopbackBindHost('0.0.0.0'), false);
+    assert.equal(isLoopbackBindHost('::'), false);
+    assert.equal(isLoopbackBindHost('192.168.1.42'), false);
+  });
+
+  it('defaults to 127.0.0.1 and throws on startup if bound non-loopback without STUDIO_API_TOKEN', () => {
+    const def = resolveSafeServerBind({});
+    assert.equal(def.host, '127.0.0.1');
+    assert.equal(def.isLoopback, true);
+
+    assert.throws(
+      () => resolveSafeServerBind({ HOST: '0.0.0.0' }),
+      /STUDIO_API_TOKEN/
+    );
+    assert.throws(
+      () => resolveSafeServerBind({ HOST: '0.0.0.0', STUDIO_API_TOKEN: '   ' }),
+      /STUDIO_API_TOKEN/
+    );
+
+    const safeLan = resolveSafeServerBind({
+      HOST: '0.0.0.0',
+      STUDIO_API_TOKEN: 'prod-token-123',
+    });
+    assert.equal(safeLan.host, '0.0.0.0');
+    assert.equal(safeLan.isLoopback, false);
   });
 });
