@@ -1,5 +1,12 @@
 [
   {
+    "topicHash": "37a97da2c2f0",
+    "title": "I got a live feed of everyone's Gemini chat titles",
+    "engineId": "seo-directory",
+    "status": "passed",
+    "loggedAt": "2026-12-21T01:16:42.700Z"
+  },
+  {
     "topicHash": "5c166464da04",
     "title": "Block Anthropic traffic from your websites",
     "engineId": "trend-jacking",
