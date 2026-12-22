@@ -1,5 +1,12 @@
 [
   {
+    "topicHash": "902f147cd7c1",
+    "title": "\"I can't give you that tokenizer\"",
+    "engineId": "seo-directory",
+    "status": "passed",
+    "loggedAt": "2026-12-22T12:50:46.720Z"
+  },
+  {
     "topicHash": "e43cf47e5294",
     "title": "Opus 5.6 and Sonnet 5.6",
     "engineId": "trend-jacking",
