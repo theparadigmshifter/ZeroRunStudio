@@ -1,5 +1,12 @@
 [
   {
+    "topicHash": "e43cf47e5294",
+    "title": "Opus 5.6 and Sonnet 5.6",
+    "engineId": "trend-jacking",
+    "status": "passed",
+    "loggedAt": "2026-12-22T00:50:37.569Z"
+  },
+  {
     "topicHash": "22bafb77a816",
     "title": "CD Projekt Red adds modders to Cyberpunk 2077 credits 'who contributed to foundations, tooling, or documentation of modding our game'",
     "engineId": "vintage-comic",
