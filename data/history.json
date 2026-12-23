@@ -1,5 +1,12 @@
 [
   {
+    "topicHash": "ece3d6096177",
+    "title": "Cloudflare's Responsible AI page stops saying they don't train LLMs on your data",
+    "engineId": "trend-jacking",
+    "status": "passed",
+    "loggedAt": "2026-12-23T12:58:40.441Z"
+  },
+  {
     "topicHash": "ce481c2bd975",
     "title": "Nvidia Reinstates Jensen Huang as CEO",
     "engineId": "vintage-comic",
