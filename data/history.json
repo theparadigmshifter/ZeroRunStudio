@@ -1,5 +1,12 @@
 [
   {
+    "topicHash": "15f888d07219",
+    "title": "Tell HN: Claude Is Stopping My Everything",
+    "engineId": "seo-directory",
+    "status": "passed",
+    "loggedAt": "2026-12-23T18:48:51.730Z"
+  },
+  {
     "topicHash": "ece3d6096177",
     "title": "Cloudflare's Responsible AI page stops saying they don't train LLMs on your data",
     "engineId": "trend-jacking",
