@@ -85,11 +85,26 @@ function parseArgs(argv: string[]): CliArgs {
   return { engine, maxTopics, qualityTier, dryRun, skipRender, privacyStatus };
 }
 
+const GEMINI_VOICE_CATALOG = new Set(['Puck', 'Charon', 'Fenrir', 'Kore', 'Zephyr'] as const);
+type GeminiVoiceId = 'Puck' | 'Charon' | 'Fenrir' | 'Kore' | 'Zephyr';
+
+function resolveGeminiVoice(preferred: string | undefined, isComic: boolean): GeminiVoiceId {
+  if (preferred && GEMINI_VOICE_CATALOG.has(preferred as GeminiVoiceId)) {
+    return preferred as GeminiVoiceId;
+  }
+  return isComic ? 'Charon' : 'Puck';
+}
+
 async function renderStagedVideo(params: {
   run: PipelineRun;
   outputDir: string;
   index: number;
-}): Promise<{ videoPath?: string; assPath?: string }> {
+}): Promise<{
+  videoPath?: string;
+  assPath?: string;
+  audioMissing?: boolean;
+  quarantineReason?: string;
+}> {
   const { run, outputDir, index } = params;
   const art = run.artifact;
   const scriptText =
@@ -103,14 +118,19 @@ async function renderStagedVideo(params: {
 
   let wavBuffer: Buffer | undefined;
   let measuredDurationMs: number | undefined;
+  const preferredVoice = art.kind === 'satire-commentary' ? art.ttsVoice : undefined;
+  const voiceName = resolveGeminiVoice(preferredVoice, art.kind === 'vintage-comic');
   try {
     const tts = await synthesizeStudioVoiceover({
       text: scriptText,
       tierId: 'gemini-flash-lite-tts',
-      voiceName: art.kind === 'vintage-comic' ? 'Charon' : 'Puck',
+      voiceName,
       engineId: run.engineId,
     });
     wavBuffer = Buffer.from(tts.audioBase64, 'base64');
+    if (wavBuffer.length < 1024) {
+      throw new Error('Synthesized voiceover buffer was unexpectedly empty.');
+    }
     try {
       measuredDurationMs = wavDurationMs(wavBuffer);
     } catch {
@@ -118,7 +138,13 @@ async function renderStagedVideo(params: {
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`[headless] Gemini TTS skipped (${msg.slice(0, 120)}); rendering with ambient bed.`);
+    console.warn(
+      `[headless] Gemini TTS failed (${msg.slice(0, 140)}); quarantining run instead of rendering voiceless MP4.`
+    );
+    return {
+      audioMissing: true,
+      quarantineReason: `TTS synthesis failed (${msg.slice(0, 140)})`,
+    };
   }
 
   const words = scriptText.trim().split(/\s+/).filter(Boolean).length;

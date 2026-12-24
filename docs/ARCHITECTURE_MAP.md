@@ -42,7 +42,8 @@
   - `media/mediaVault.ts`: persistent `.data/renders/<runId>/` MP4/thumb/ASS vault with content-hash cache invalidation.
 - **`server/analytics/`** (Closed-Loop Metrics & Self-Tuning Memory):
   - `analytics/metricsIngestor.ts`: `extractYouTubeVideoId`, `fetchUploadPostAnalytics` (`GET /api/uploadposts/post-analytics/<request_id>`), `fetchYouTubeVideoStats` (batch Data API v3), `resolveYouTubeAccessToken`, `syncLiveMetricsForRuns`.
-  - `analytics/selfTuner.ts`: `computePerformanceScore`, `computeCriticCalibration` (Pearson `r`, hit rate, score buckets), `evaluateAndTuneWinners` (auto-promotes top-quartile hooks to `winners.json`, logs bottom-quartile underperformers to `rejectedLessons`).
+  - `analytics/selfTuner.ts`: `computePerformanceScore`, `computeCriticCalibration` (Pearson `r`, hit rate, score buckets), `selectVerifiedFewShotWinners` (evidence-only LLM prompt filter), `evaluateAndTuneWinners` (auto-promotes verified top-quartile hooks to `winners.json`, logs bottom-quartile underperformers to `rejectedLessons`).
+  - `analytics/manualMetrics.ts` + `scripts/log-metrics.ts`: Zero-dep `npm run log-metrics` CLI recording real 48h YouTube Studio metrics to `data/published_metrics.json` and promoting ONLY Shorts clearing the retention gate (`>= 100 views`, `>= 65%` Viewed vs. Swiped, `>= 70%` Avg View %) into `data/winners.json`.
 - **`server/treasury/`** (Realized Revenue Ledger & Guarded Growth):
   - `treasury/webhookVerify.ts`: HMAC-SHA256 signature verification (Stripe w/ replay window, Gumroad, Beehiiv) + payout normalizers + CSV parser.
   - `treasury/treasuryLedger.ts`: Atomic `.data/treasury-ledger.json` store, idempotent event dedup, penny-exact profit splits (default 70% Owner / 30% Reinvest), realized engine earnings sync.
@@ -50,17 +51,18 @@
 - **Standalone Backend Services, Queue & Middleware:**
   - `server/publishers/uploadPost.ts`: Upload-Post unified 22-platform REST client (`POST /api/upload` multipart MP4, `POST /api/upload_text`, `GET /api/uploadposts/me`, `GET /api/uploadposts/status`, `Idempotency-Key`, free-tier 10/mo quota tracker).
   - `server/queue/publishQueue.ts`: Durable `.data/publish-queue.json` queue with idempotency, exponential backoff retries, Pre-Delivery Gate validation, and Kill-Switch freeze.
-  - `server/middleware/safety.ts`: Optional `STUDIO_API_TOKEN` auth (HMAC-signed webhooks exempt), cross-site browser mutation origin guard, sliding-window heavy-endpoint rate limiter.
-  - `server/automation/headlessRunner.ts` + `scripts/run-headless.ts`: Unified TypeScript headless runner (`npm run headless`) enforcing `dailyPostCap`, 4-engine auto-rotation, Kill-Switch, dry-run planning, and `unlisted`/`private` staging.
+  - `server/middleware/safety.ts`: Fail-closed server bind guard (`resolveSafeServerBind` defaults `HOST=127.0.0.1`, refuses non-loopback binding without `STUDIO_API_TOKEN`), optional `STUDIO_API_TOKEN` auth (HMAC-signed webhooks exempt), cross-site browser mutation origin guard, sliding-window heavy-endpoint rate limiter.
+  - `server/automation/headlessRunner.ts` + `scripts/run-headless.ts`: Unified TypeScript headless runner (`npm run headless`) enforcing `dailyPostCap`, `lockedEngine` (1-niche validation lock), deterministic pre-LLM niche relevance filter (`isTopicRelevantToNiche`), fail-closed Gemini TTS quarantine (`output/quarantined_runs.json`), Kill-Switch, dry-run planning, and `unlisted`/`private` staging.
+  - `scripts/publish_youtube.py`: Compliant YouTube Shorts stager (`containsSyntheticMedia=True`, skips quarantined runs, no auto-comment spam, blocks placeholder affiliate tags & enforces FTC disclosure).
   - `scripts/tune-winners.ts`: Zero-dep Node 22 weekly self-tuning CLI (`npm run tune`) replacing legacy `scripts/tune_winners.py`.
   - `server/socialGates.ts`: gate verification, secret storage (`.data/social-gates.json`), dispatchers (Upload-Post + direct CMS/social gates).
   - `server/trendsProxy.ts`: zero-key Reddit/Lemmy/HN trend scouting + `computeTopicHash` 48h dedup.
-  - `server/ttsService.ts`: Gemini 3.8 Flash / Flash-Lite TTS synthesis + usage telemetry.
+  - `server/ttsService.ts`: Gemini 3.8 Flash / Flash-Lite TTS synthesis + usage telemetry (`Puck` / `Charon` / `Fenrir` / `Kore` / `Zephyr`).
   - `server/studioOps.ts`: 0-token health audit, safe asset pruner, bug report builder.
 
 ## 3. Shared Domain Contracts (`src/lib/` & `src/types.ts`)
-- `src/types.ts`: Canonical shared domain types for client and server.
-- `src/lib/deliveryValidation.ts`: Canonical Pre-Delivery Validation Engine (`block` / `review` / `pass`) shared by UI & server.
+- `src/types.ts`: Canonical shared domain types for client and server (including `WinnerVerifiedMetrics`).
+- `src/lib/deliveryValidation.ts`: Canonical Pre-Delivery Validation Engine (`block` / `review` / `pass`) shared by UI & server (hard-blocks placeholder affiliate tags on active outbound gates).
 - `src/lib/revisionDiff.ts`: Zero-dep LCS line/sentence diff & `PipelineRun` revision comparison helper.
 - `src/lib/engineRegistry.ts`: Built-in + custom engine definitions.
 - `src/lib/studioQuotaMath.ts`: Daily token/call quota & roadmap workload math.
@@ -82,10 +84,11 @@
 ## 5. Automation, CI & Tests
 - **Tests (`tests/*.test.ts`):** Run via `npm test` (zero-dep Node 22 `node:test`).
 - **CI (`.github/workflows/ci.yml`):** Runs `npm run verify` on push/PR.
-- **Scheduled Pipelines (`.github/workflows/`):** `engine-pipeline.yml` (unified onto `scripts/run-headless.ts` with `auto` engine rotation, `dailyPostCap` cap, and `unlisted` staging), `weekly-analytics-tune.yml` (Node 22 zero-dep `scripts/tune-winners.ts` pulling Upload-Post/YouTube live metrics, calibrating Critic scoring, and committing updated `data/winners.json`).
-- **Sprint Specs (`docs/sprints/`):** `TEMPLATE.md` + `SPRINT-XX.md`.
+- **Workflow Pipelines (`.github/workflows/`):** `engine-pipeline.yml` (`workflow_dispatch`-only during 30-day 1-niche validation, default `satire-commentary`, read-only permissions with artifact upload and zero bot commits to `main`), `weekly-analytics-tune.yml` (Node 22 zero-dep `scripts/tune-winners.ts` pulling Upload-Post/YouTube live metrics, calibrating Critic scoring, and updating `data/winners.json`).
+- **Sprint Specs (`docs/sprints/`):** `TEMPLATE.md` + `SPRINT-00.md` .. `SPRINT-08.md`.
 
 ## 6. Locked Architectural Decisions
 1. Side-studio modules (`VibeSelectha / JUCE`, `ParadigmShifter DnB`, `PersonalClientMockup`) live inside ZeroRunStudio behind isolated `src/modules/` lazy feature toggles (Shipped in Sprint 6).
 2. Primary multi-platform publishing bus is **Upload-Post** unified API (Shipped in Sprint 4).
 3. Primary runtime is **local + GitHub Actions** ($0/mo); Cloud Run deployment remains a future roadmap item.
+4. 30-Day 1-Niche Demand Validation Lock: `satire-commentary` locked onto PC Gaming / GPU / Tech Hype with evidence-only `winners.json` (`npm run log-metrics`) and `workflow_dispatch`-only CI (Shipped in Sprint 8).

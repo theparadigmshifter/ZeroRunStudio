@@ -183,7 +183,7 @@ describe('deliveryValidation', () => {
     assert.ok(humanApproved.findings.some((f) => f.id === 'critic-score' && f.severity === 'review'));
   });
 
-  it('flags placeholder affiliate config and recent 48h duplicate hashes as review items', () => {
+  it('hard-blocks placeholder affiliate config on active outbound gates and warns on local draft staging', () => {
     const recentHistory: HistoryEntry[] = [
       {
         topicHash: 'abc123def456',
@@ -193,21 +193,40 @@ describe('deliveryValidation', () => {
         loggedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
       },
     ];
-    const report = evaluatePreDeliveryReport({
+    const placeholderConfig = makeConfig({
+      affiliates: {
+        amazonTag: 'zerorun-20',
+        humblePartnerUrl: '',
+        beehiivNewsletterUrl: '',
+        printfulStoreUrl: '',
+        startupWaitlistUrl: 'https://yourstartup.example.com/waitlist',
+      },
+    });
+
+    const outboundReport = evaluatePreDeliveryReport({
       run: makeSatireRun(),
-      config: makeConfig({
-        affiliates: {
-          amazonTag: 'zerorun-20',
-          humblePartnerUrl: '',
-          beehiivNewsletterUrl: '',
-          printfulStoreUrl: '',
-          startupWaitlistUrl: 'https://yourstartup.example.com/waitlist',
-        },
-      }),
+      config: placeholderConfig,
       socialGates: [CONNECTED_GATE],
       history: recentHistory,
+      requireConnectedGate: true,
     });
-    assert.ok(report.findings.some((f) => f.id === 'affiliate-placeholder' && f.severity === 'review'));
-    assert.ok(report.findings.some((f) => f.id === 'duplicate-window' && f.severity === 'review'));
+    assert.equal(outboundReport.canPublish, false);
+    assert.ok(
+      outboundReport.findings.some((f) => f.id === 'affiliate-placeholder' && f.severity === 'block')
+    );
+    assert.ok(
+      outboundReport.findings.some((f) => f.id === 'duplicate-window' && f.severity === 'review')
+    );
+
+    const draftReport = evaluatePreDeliveryReport({
+      run: makeSatireRun(),
+      config: placeholderConfig,
+      socialGates: [],
+      history: recentHistory,
+      requireConnectedGate: false,
+    });
+    assert.ok(
+      draftReport.findings.some((f) => f.id === 'affiliate-placeholder' && f.severity === 'review')
+    );
   });
 });

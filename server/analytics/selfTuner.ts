@@ -259,6 +259,26 @@ export function computeCriticCalibration(samples: RunPerformanceSample[]): Criti
 }
 
 /**
+ * Filters `winners.json` to ONLY entries backed by verified real-world retention metrics
+ * so unverified seed placeholders never poison LLM few-shot prompts.
+ */
+export function selectVerifiedFewShotWinners(
+  winners: WinnerEntry[],
+  engineId: EngineId,
+  limit = 4
+): WinnerEntry[] {
+  return winners
+    .filter(
+      (w) =>
+        w.engineId === engineId &&
+        w.verified !== false &&
+        Boolean(w.verifiedMetrics) &&
+        Number(w.verifiedMetrics?.views ?? 0) > 0
+    )
+    .slice(0, limit);
+}
+
+/**
  * Core closed-loop self-tuner:
  * - Promotes top-quartile high-performing runs into `winners.json`.
  * - Logs bottom-quartile underperformers into `rejectedLessons` memory.
@@ -332,6 +352,15 @@ export function evaluateAndTuneWinners(params: {
         criticScore: Math.max(8, Math.min(10, Math.round(s.criticScore))),
         notes: `Auto-promoted from live analytics: ${s.views.toLocaleString('en-US')} views, ${s.engagementRatePct}% eng${retentionPart} (perf ${s.performanceScore}/100).`,
         addedAt: nowIso,
+        verified: true,
+        verifiedMetrics: {
+          views: s.views,
+          viewedVsSwipedPct: 0,
+          avgViewPct: typeof s.avgViewPct === 'number' ? s.avgViewPct : 0,
+          subsGained: 0,
+          source: 'upload_post_api',
+          loggedAt: nowIso,
+        },
       };
       promotedWinners.push(entry);
       existingWinnerIds.add(autoId);
