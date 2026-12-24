@@ -1,5 +1,12 @@
 [
   {
+    "topicHash": "6ecea3edcf7b",
+    "title": "Shellvetica",
+    "engineId": "trend-jacking",
+    "status": "passed",
+    "loggedAt": "2026-12-24T18:38:05.334Z"
+  },
+  {
     "topicHash": "9d380bcb1641",
     "title": "TIL about Detroit Electric",
     "engineId": "vintage-comic",
