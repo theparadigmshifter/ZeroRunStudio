@@ -1,5 +1,12 @@
 [
   {
+    "topicHash": "964d06674f9a",
+    "title": "TIL about the Toronto circus riot. When a Toronto brothel was visited by local firemen and clowns at the same time, the resulting fights and mayhem lead to the entire Toronto Police force being fired",
+    "engineId": "vintage-comic",
+    "status": "passed",
+    "loggedAt": "2026-12-28T12:47:42.707Z"
+  },
+  {
     "topicHash": "1cd9fa6918df",
     "title": "Nvidia releases open-source GPU kernel modules",
     "engineId": "satire-commentary",
