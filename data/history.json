@@ -1,5 +1,12 @@
 [
   {
+    "topicHash": "ce481c2bd975",
+    "title": "Nvidia Reinstates Jensen Huang as CEO",
+    "engineId": "satire-commentary",
+    "status": "passed",
+    "loggedAt": "2026-12-30T18:58:28.887Z"
+  },
+  {
     "topicHash": "418c892eb56d",
     "title": "A 26-year-old glibc bug that gives you root without a password",
     "engineId": "seo-directory",
