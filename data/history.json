@@ -1,5 +1,12 @@
 [
   {
+    "topicHash": "c54453f46847",
+    "title": "Unauthorized exfiltration from a testing environment",
+    "engineId": "trend-jacking",
+    "status": "passed",
+    "loggedAt": "2026-12-30T00:55:40.901Z"
+  },
+  {
     "topicHash": "8efb8643092c",
     "title": "I get like a dozen of these a day",
     "engineId": "vintage-comic",
