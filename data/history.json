@@ -1,5 +1,12 @@
 [
   {
+    "topicHash": "418c892eb56d",
+    "title": "A 26-year-old glibc bug that gives you root without a password",
+    "engineId": "seo-directory",
+    "status": "passed",
+    "loggedAt": "2026-12-30T12:48:29.554Z"
+  },
+  {
     "topicHash": "c54453f46847",
     "title": "Unauthorized exfiltration from a testing environment",
     "engineId": "trend-jacking",
