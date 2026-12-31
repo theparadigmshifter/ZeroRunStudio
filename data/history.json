@@ -1,5 +1,12 @@
 [
   {
+    "topicHash": "36bbbea47393",
+    "title": "Claude Sift Beacon Evidence",
+    "engineId": "seo-directory",
+    "status": "passed",
+    "loggedAt": "2026-12-31T18:45:37.421Z"
+  },
+  {
     "topicHash": "549b0f34c4df",
     "title": "Ladybird is now available for Windows",
     "engineId": "trend-jacking",
