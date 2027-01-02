@@ -38,6 +38,9 @@ export interface HeadlessConfigFile {
   voiceRate?: string;
   socialAutoPost?: Partial<StudioConfig['socialAutoPost']>;
   rotatingEngines?: BuiltInEngineId[];
+  lockedEngine?: BuiltInEngineId;
+  nicheAllowKeywords?: string[];
+  nicheBlockKeywords?: string[];
 }
 
 export interface StagedDeliverable {
@@ -60,6 +63,9 @@ export interface StagedDeliverable {
   videoPath?: string;
   assPath?: string;
   markdownPath?: string;
+  audioMissing?: boolean;
+  quarantined?: boolean;
+  quarantineReason?: string;
   amazonTag: string;
   validation: Pick<PreDeliveryReport, 'canPublish' | 'blockCount' | 'reviewCount' | 'passCount'>;
 }
@@ -88,10 +94,13 @@ export interface HeadlessRunSummary {
   loggedTodayBefore: number;
   remainingQuota: number;
   topicsScouted: number;
+  filteredOffNicheCount?: number;
   topicsSelected: number;
   passedCount: number;
   abortedCount: number;
+  quarantinedCount?: number;
   stagedDeliverables: StagedDeliverable[];
+  quarantinedDeliverables?: StagedDeliverable[];
   plannedTopics?: Array<{ title: string; community: string; topicHash: string }>;
   finishedAt: string;
 }
@@ -115,7 +124,41 @@ export interface HeadlessPipelineDeps {
     run: PipelineRun;
     outputDir: string;
     index: number;
-  }) => Promise<{ videoPath?: string; assPath?: string }>;
+  }) => Promise<{
+    videoPath?: string;
+    assPath?: string;
+    audioMissing?: boolean;
+    quarantineReason?: string;
+  }>;
+}
+
+/**
+ * Deterministic pre-LLM niche relevance filter.
+ * Drops off-niche topics (e.g. math proofs, CVEs, foreign bills) before burning Gemini quota.
+ */
+export function isTopicRelevantToNiche(
+  topic: Pick<TrendCandidate, 'title' | 'snippet' | 'community'>,
+  allowKeywords?: string[],
+  blockKeywords?: string[]
+): { relevant: boolean; reason?: string } {
+  const haystack = `${topic.title ?? ''} ${topic.snippet ?? ''} ${topic.community ?? ''}`.toLowerCase();
+
+  const blocks = (blockKeywords ?? []).map((k) => k.trim().toLowerCase()).filter(Boolean);
+  for (const kw of blocks) {
+    if (haystack.includes(kw)) {
+      return { relevant: false, reason: `blocked_keyword:${kw}` };
+    }
+  }
+
+  const allows = (allowKeywords ?? []).map((k) => k.trim().toLowerCase()).filter(Boolean);
+  if (allows.length > 0) {
+    const matched = allows.some((kw) => haystack.includes(kw));
+    if (!matched) {
+      return { relevant: false, reason: 'missing_allow_keyword' };
+    }
+  }
+
+  return { relevant: true };
 }
 
 /** Checks both GitHub/process env `KILL_SWITCH` and `config.killSwitchActive`. */
@@ -260,7 +303,8 @@ export async function runHeadlessPipeline(
   const history = readJsonSafeSync<HistoryEntry[]>(historyPath, []);
   const winners = readJsonSafeSync<WinnerEntry[]>(winnersPath, []);
 
-  const selectedEngine = selectNextEngine(opts.engine, history, rawCfg.rotatingEngines);
+  const requestedEngine = opts.engine ?? rawCfg.lockedEngine;
+  const selectedEngine = selectNextEngine(requestedEngine, history, rawCfg.rotatingEngines);
   const quota = computeRemainingDailyQuota(
     history,
     config.dailyPostCap,
@@ -272,6 +316,12 @@ export async function runHeadlessPipeline(
     if (!opts.dryRun) {
       ensureDirSync(outputDir);
       writeJsonAtomicSync(path.join(outputDir, 'ready_to_render.json'), summary.stagedDeliverables);
+      if ((summary.quarantinedDeliverables?.length ?? 0) > 0) {
+        writeJsonAtomicSync(
+          path.join(outputDir, 'quarantined_runs.json'),
+          summary.quarantinedDeliverables
+        );
+      }
       writeJsonAtomicSync(path.join(outputDir, 'headless-summary.json'), summary);
     }
     return summary;
@@ -287,10 +337,13 @@ export async function runHeadlessPipeline(
       loggedTodayBefore: quota.loggedToday,
       remainingQuota: quota.remainingCap,
       topicsScouted: 0,
+      filteredOffNicheCount: 0,
       topicsSelected: 0,
       passedCount: 0,
       abortedCount: 0,
+      quarantinedCount: 0,
       stagedDeliverables: [],
+      quarantinedDeliverables: [],
       finishedAt: now.toISOString(),
     });
   }
@@ -305,10 +358,13 @@ export async function runHeadlessPipeline(
       loggedTodayBefore: quota.loggedToday,
       remainingQuota: 0,
       topicsScouted: 0,
+      filteredOffNicheCount: 0,
       topicsSelected: 0,
       passedCount: 0,
       abortedCount: 0,
+      quarantinedCount: 0,
       stagedDeliverables: [],
+      quarantinedDeliverables: [],
       finishedAt: now.toISOString(),
     });
   }
@@ -316,8 +372,19 @@ export async function runHeadlessPipeline(
   const scouted = await deps.scoutTopics({ config, history, engineId: selectedEngine });
   const seenHashes = new Set<string>();
   const freshTopics: TrendCandidate[] = [];
+  let filteredOffNicheCount = 0;
+
   for (const item of [...scouted].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))) {
     if (item.isDuplicate || seenHashes.has(item.topicHash)) continue;
+    const relevance = isTopicRelevantToNiche(
+      item,
+      rawCfg.nicheAllowKeywords,
+      rawCfg.nicheBlockKeywords
+    );
+    if (!relevance.relevant) {
+      filteredOffNicheCount += 1;
+      continue;
+    }
     seenHashes.add(item.topicHash);
     freshTopics.push(item);
     if (freshTopics.length >= quota.allowedThisRun) break;
@@ -333,10 +400,13 @@ export async function runHeadlessPipeline(
       loggedTodayBefore: quota.loggedToday,
       remainingQuota: quota.remainingCap,
       topicsScouted: scouted.length,
+      filteredOffNicheCount,
       topicsSelected: 0,
       passedCount: 0,
       abortedCount: 0,
+      quarantinedCount: 0,
       stagedDeliverables: [],
+      quarantinedDeliverables: [],
       finishedAt: now.toISOString(),
     });
   }
@@ -350,10 +420,13 @@ export async function runHeadlessPipeline(
       loggedTodayBefore: quota.loggedToday,
       remainingQuota: quota.remainingCap,
       topicsScouted: scouted.length,
+      filteredOffNicheCount,
       topicsSelected: freshTopics.length,
       passedCount: 0,
       abortedCount: 0,
+      quarantinedCount: 0,
       stagedDeliverables: [],
+      quarantinedDeliverables: [],
       plannedTopics: freshTopics.map((t) => ({
         title: t.title,
         community: t.community,
@@ -367,6 +440,7 @@ export async function runHeadlessPipeline(
   const qualityTier: QualityTier = opts.qualityTier ?? 'standard';
   const updatedHistory: HistoryEntry[] = [...history];
   const stagedDeliverables: StagedDeliverable[] = [];
+  const quarantinedDeliverables: StagedDeliverable[] = [];
   let passedCount = 0;
   let abortedCount = 0;
 
@@ -417,15 +491,19 @@ export async function runHeadlessPipeline(
 
     let videoPath: string | undefined;
     let assPath: string | undefined;
+    let audioMissing = false;
+    let quarantineReason: string | undefined;
     const isVideoEngine =
       run.artifact.kind === 'satire-commentary' || run.artifact.kind === 'vintage-comic';
     if (isVideoEngine && !opts.skipRender && deps.renderVideo) {
       const media = await deps.renderVideo({ run, outputDir, index: i });
       videoPath = media.videoPath;
       assPath = media.assPath;
+      audioMissing = Boolean(media.audioMissing);
+      quarantineReason = media.quarantineReason;
     }
 
-    stagedDeliverables.push({
+    const deliverable: StagedDeliverable = {
       runId: run.id,
       status: run.status,
       reviewStatus: run.reviewStatus ?? 'needs_review',
@@ -445,14 +523,27 @@ export async function runHeadlessPipeline(
       videoPath,
       assPath,
       markdownPath,
+      ...(audioMissing
+        ? {
+            audioMissing: true,
+            quarantined: true,
+            quarantineReason: quarantineReason ?? 'Audio synthesis failed (TTS missing).',
+          }
+        : {}),
       amazonTag: config.affiliates.amazonTag,
       validation: {
-        canPublish: validation.canPublish,
-        blockCount: validation.blockCount,
+        canPublish: audioMissing ? false : validation.canPublish,
+        blockCount: validation.blockCount + (audioMissing ? 1 : 0),
         reviewCount: validation.reviewCount,
         passCount: validation.passCount,
       },
-    });
+    };
+
+    if (audioMissing) {
+      quarantinedDeliverables.push(deliverable);
+    } else {
+      stagedDeliverables.push(deliverable);
+    }
   }
 
   writeJsonAtomicSync(historyPath, updatedHistory.slice(0, 200));
@@ -465,10 +556,13 @@ export async function runHeadlessPipeline(
     loggedTodayBefore: quota.loggedToday,
     remainingQuota: Math.max(0, quota.remainingCap - (passedCount + abortedCount)),
     topicsScouted: scouted.length,
+    filteredOffNicheCount,
     topicsSelected: freshTopics.length,
     passedCount,
     abortedCount,
+    quarantinedCount: quarantinedDeliverables.length,
     stagedDeliverables,
+    quarantinedDeliverables,
     finishedAt: now.toISOString(),
   });
 }

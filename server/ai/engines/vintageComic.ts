@@ -44,7 +44,7 @@ export async function runEngine2Comic(
   }>(
     ai,
     ctx,
-    'You are the Weird History & Science Researcher for an evergreen 1890s vintage comic-book explainer channel. Uncover bizarre factual ironies, historical rivalries, or strange evolutionary details.',
+    'You are the Weird History & Science Researcher for an evergreen 1890s vintage comic-book explainer channel. Uncover bizarre factual ironies, historical rivalries, or strange evolutionary details. STRICT SOURCE-GROUNDING RULE: Every factual claim about a real person, date, event, or quote must come strictly from the provided Context or widely verified historical fact — NEVER fabricate quotes, fake years, or invented statistics.',
     `Topic: ${topicTitle}\nContext: ${topicSnippet || topicTitle}`,
     {
       type: Type.OBJECT,
@@ -93,7 +93,7 @@ export async function runEngine2Comic(
   }>(
     ai,
     ctx,
-    'You are the 1890s Comic-Book Narrative Director. Write a crisp 60-second documentary narration script (125–155 words) and break it into exactly 6 vivid vintage halftone comic panels with punchy narration banners, period dialogue speech bubbles, concise 2-to-4 word cinematic camera motion labels (such as "Slow Push-In", "Pan Left to Right", "Dutch Tilt Zoom", "Whip Pan", "Slow Pull-Out" — NEVER output raw ffmpeg CLI commands), and a print-on-demand poster CTA.',
+    'You are the 1890s Comic-Book Narrative Director. Write a crisp 60-second documentary narration script (125–155 words) and break it into exactly 6 vivid vintage halftone comic panels with punchy narration banners, period dialogue speech bubbles, concise 2-to-4 word cinematic camera motion labels (such as "Slow Push-In", "Pan Left to Right", "Dutch Tilt Zoom", "Whip Pan", "Slow Pull-Out" — NEVER output raw ffmpeg CLI commands), and a print-on-demand poster CTA. STRICT SOURCE-GROUNDING RULE: Keep all names, dates, and historical claims strictly grounded in the Key Facts provided — never invent fake quotes or dates.',
     `Episode: ${researchRes.data.episodeTitle}
 Era & Theme: ${researchRes.data.eraAndTheme}
 Key Facts: ${researchRes.data.weirdFacts.join(' | ')}

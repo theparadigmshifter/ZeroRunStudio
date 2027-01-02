@@ -575,6 +575,16 @@ export interface PipelineRun {
   createdAt: string;
 }
 
+export interface WinnerVerifiedMetrics {
+  views: number;
+  viewedVsSwipedPct: number;
+  avgViewPct: number;
+  subsGained: number;
+  source: 'youtube_studio_manual' | 'youtube_analytics_api' | 'upload_post_api';
+  videoUrl?: string;
+  loggedAt?: string;
+}
+
 export interface WinnerEntry {
   id: string;
   engineId: EngineId;
@@ -583,6 +593,8 @@ export interface WinnerEntry {
   criticScore: number;
   notes: string;
   addedAt: string;
+  verified?: boolean;
+  verifiedMetrics?: WinnerVerifiedMetrics;
 }
 
 export interface HistoryEntry {

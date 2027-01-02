@@ -8,6 +8,7 @@ import { writeJsonAtomicSync, readJsonSafeSync } from '../server/storage/atomicJ
 import {
   computeRemainingDailyQuota,
   isKillSwitchEngaged,
+  isTopicRelevantToNiche,
   resolveStagedPrivacy,
   ROTATING_CORE_ENGINES,
   runHeadlessPipeline,
@@ -276,6 +277,129 @@ describe('runHeadlessPipeline end-to-end guardrails', () => {
       assert.equal(persistedHistory[0].topicHash, 'abc123');
       assert.equal(fs.existsSync(path.join(outputDir, 'ready_to_render.json')), true);
       assert.equal(fs.existsSync(path.join(outputDir, 'headless-summary.json')), true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('drops off-niche topics before Gemini calls and honors lockedEngine', async () => {
+    const allow = ['gpu', 'nvidia', 'rtx', 'steam', 'gaming', 'fps'];
+    const block = ['cve-', 'parliament', 'theorem', 'proof'];
+
+    assert.equal(
+      isTopicRelevantToNiche(
+        { title: 'Nvidia RTX 5090 pricing hits new absurd record', snippet: 'PC gaming GPUs', community: 'r/nvidia' },
+        allow,
+        block
+      ).relevant,
+      true
+    );
+    assert.equal(
+      isTopicRelevantToNiche(
+        { title: 'New proof of a classical number theory theorem', snippet: 'arXiv math paper', community: 'Hacker News' },
+        allow,
+        block
+      ).relevant,
+      false
+    );
+    assert.equal(
+      isTopicRelevantToNiche(
+        { title: 'CVE-2026-9999 Nvidia driver privilege escalation', snippet: 'Security advisory', community: 'Hacker News' },
+        allow,
+        block
+      ).relevant,
+      false
+    );
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zerorun-hl-niche-'));
+    try {
+      const configPath = path.join(tmp, 'engine_config.json');
+      const historyPath = path.join(tmp, 'history.json');
+      const winnersPath = path.join(tmp, 'winners.json');
+      const outputDir = path.join(tmp, 'output');
+      writeJsonAtomicSync(configPath, {
+        killSwitchActive: false,
+        dailyPostCap: 2,
+        lockedEngine: 'satire-commentary',
+        nicheAllowKeywords: allow,
+        nicheBlockKeywords: block,
+      });
+      writeJsonAtomicSync(historyPath, []);
+      writeJsonAtomicSync(winnersPath, []);
+
+      const executedTitles: string[] = [];
+      const summary = await runHeadlessPipeline(
+        { configPath, historyPath, winnersPath, outputDir, engine: 'auto', maxTopics: 2, env: {} },
+        {
+          scoutTopics: async () => [
+            makeCandidate('off1', 'EU Parliament debates digital tax bill', 900, false),
+            makeCandidate('off2', 'CVE-2026-1234 in GPU firmware', 850, false),
+            makeCandidate('on1', 'Steam Deck 2 rumors and RTX GPU frame gen', 700, false),
+          ],
+          executeEngine: async ({ topicTitle }) => {
+            executedTitles.push(topicTitle);
+            return makePassedRun(topicTitle, 'on1');
+          },
+        }
+      );
+
+      assert.equal(summary.selectedEngine, 'satire-commentary');
+      assert.equal(summary.filteredOffNicheCount, 2);
+      assert.deepEqual(executedTitles, ['Steam Deck 2 rumors and RTX GPU frame gen']);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('quarantines TTS-failed runs and excludes them from ready_to_render.json', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zerorun-hl-tts-'));
+    try {
+      const now = new Date('2026-12-19T21:00:00.000Z');
+      const configPath = path.join(tmp, 'engine_config.json');
+      const historyPath = path.join(tmp, 'history.json');
+      const winnersPath = path.join(tmp, 'winners.json');
+      const outputDir = path.join(tmp, 'output');
+      writeJsonAtomicSync(configPath, { killSwitchActive: false, dailyPostCap: 2 });
+      writeJsonAtomicSync(historyPath, []);
+      writeJsonAtomicSync(winnersPath, []);
+
+      const summary = await runHeadlessPipeline(
+        {
+          configPath,
+          historyPath,
+          winnersPath,
+          outputDir,
+          engine: 'satire-commentary',
+          maxTopics: 1,
+          env: {},
+          now,
+        },
+        {
+          scoutTopics: async () => [makeCandidate('ttsfail1', 'GPU Hype Train', 500, false)],
+          executeEngine: async ({ topicTitle }) => makePassedRun(topicTitle, 'ttsfail1'),
+          renderVideo: async () => ({
+            audioMissing: true,
+            quarantineReason: 'Gemini TTS quota exhausted',
+          }),
+        }
+      );
+
+      assert.equal(summary.stagedDeliverables.length, 0);
+      assert.equal(summary.quarantinedCount, 1);
+      assert.equal(summary.quarantinedDeliverables?.[0].audioMissing, true);
+      assert.equal(summary.quarantinedDeliverables?.[0].quarantined, true);
+
+      const readyToRender = readJsonSafeSync<unknown[]>(
+        path.join(outputDir, 'ready_to_render.json'),
+        []
+      );
+      const quarantinedFile = readJsonSafeSync<Array<{ audioMissing?: boolean }>>(
+        path.join(outputDir, 'quarantined_runs.json'),
+        []
+      );
+      assert.equal(readyToRender.length, 0);
+      assert.equal(quarantinedFile.length, 1);
+      assert.equal(quarantinedFile[0].audioMissing, true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

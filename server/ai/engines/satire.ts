@@ -17,6 +17,10 @@ import {
   runCreativeDirectorAgent,
   runProfessionalScriptwriterAgent,
 } from '../director.ts';
+import { selectVerifiedFewShotWinners } from '../../analytics/selfTuner.ts';
+
+const SOURCE_GROUNDING_RULE =
+  'STRICT SOURCE-GROUNDING RULE: Every factual claim about a real person, company, product, price, spec, or event MUST come strictly from the provided Source Snippet. NEVER fabricate quotes, fake benchmarks, invented prices, or hallucinated dates. Comedic exaggeration is welcome ONLY when unmistakably framed as humor/metaphor, never disguised as a real fact.';
 
 export async function runEngine1Satire(
   ai: GoogleGenAI,
@@ -37,35 +41,54 @@ export async function runEngine1Satire(
 
   onStepProgress?.({
     progress: 50,
-    step: 'Agent 1 · Extracting Satirical Angle',
+    step: 'Agent 1 · Mining Viral Comedy Angle & Mid-Video Twist',
     detail: `Analyzing "${topicTitle.slice(0, 64)}"...`,
   });
 
-  // Step 1: Angle Extractor
+  // Step 1: Viral Comedy & Angle Architect
   const angleRes = await callJsonAgent<{
     angle: string;
     absurdityDetail: string;
     contrastPremise: string;
+    relatablePainPoint: string;
+    midVideoTwist: string;
   }>(
     ai,
     ctx,
-    'You are Agent 1 (Angle Extractor) in a deadpan gaming and tech satire writers room. Summarize the thread and isolate the single most absurd, ironic, or hyper-specific detail that exposes industry hype or gamer reality.',
-    `Source: ${sourceCommunity}\nTopic: ${topicTitle}\nContext: ${topicSnippet || topicTitle}`,
+    `You are Agent 1 (Viral Comedy & Angle Architect) for a sharp, funny, high-retention PC gaming & tech commentary Shorts channel. Your job is NOT to summarize news — it is to uncover the clever, hilarious human truth that makes gamers smirk, watch to the end, and argue in the comments. ${SOURCE_GROUNDING_RULE}`,
+    `Source: ${sourceCommunity}\nTopic: ${topicTitle}\nSource Snippet: ${topicSnippet || topicTitle}`,
     {
       type: Type.OBJECT,
       properties: {
-        angle: { type: Type.STRING, description: 'Sharp 1-sentence satirical thesis.' },
-        absurdityDetail: { type: Type.STRING, description: 'Hyper-specific ironic detail from the topic.' },
-        contrastPremise: { type: Type.STRING, description: 'Hype vs reality comparison point.' },
+        angle: {
+          type: Type.STRING,
+          description: 'Sharp 1-sentence clever comedic thesis that immediately hooks viewers.',
+        },
+        absurdityDetail: {
+          type: Type.STRING,
+          description: 'Hyper-specific ironic detail grounded strictly in the provided snippet.',
+        },
+        contrastPremise: {
+          type: Type.STRING,
+          description: 'Corporate marketing fantasy vs. real-world gamer/user experience.',
+        },
+        relatablePainPoint: {
+          type: Type.STRING,
+          description: 'Shared gamer/tech frustration everyone recognizes immediately.',
+        },
+        midVideoTwist: {
+          type: Type.STRING,
+          description: 'Second-half escalation or "wait, it gets better" comedic turn around second 15.',
+        },
       },
-      required: ['angle', 'absurdityDetail', 'contrastPremise'],
+      required: ['angle', 'absurdityDetail', 'contrastPremise', 'relatablePainPoint', 'midVideoTwist'],
     },
     ThinkingLevel.LOW
   );
 
   steps.push({
-    agentName: 'Agent 1 · Angle Extractor',
-    role: 'Isolates absurd industry irony and specific detail',
+    agentName: 'Agent 1 · Viral Comedy Architect',
+    role: 'Extracts clever comedic thesis, relatable pain point & mid-video twist',
     model: angleRes.model,
     latencyMs: angleRes.latencyMs,
     status: 'completed',
@@ -73,20 +96,44 @@ export async function runEngine1Satire(
     outputPayload: angleRes.data,
   });
 
-  const fewShotHooks = winners
-    .filter((w) => w.engineId === 'satire-commentary')
-    .slice(0, 4)
-    .map((w, idx) => `Winner ${idx + 1} (Score ${w.criticScore}/10): "${w.hook}"`)
+  // Evidence-only few-shot injection: only entries backed by real verified retention metrics
+  const verifiedWinners = selectVerifiedFewShotWinners(winners, 'satire-commentary', 4);
+  const fewShotHooks = verifiedWinners
+    .map((w, idx) => {
+      const m = w.verifiedMetrics;
+      const metricTag = m
+        ? `${m.views.toLocaleString('en-US')} views, ${m.viewedVsSwipedPct || 'n/a'}% stayed, ${m.avgViewPct}% avg view`
+        : `Score ${w.criticScore}/10`;
+      return `Verified Winner ${idx + 1} (${metricTag}): "${w.hook}"`;
+    })
     .join('\n');
 
-  // Step 2: Deadpan Scriptwriter (3 scripts under 115 words)
-  const writerPrompt = `Angle: ${angleRes.data.angle}
-Absurd Detail: ${angleRes.data.absurdityDetail}
-Contrast: ${angleRes.data.contrastPremise}
-Topic: ${topicTitle}
+  const avoidRules = (config.rejectedLessons ?? [])
+    .filter((l) => l.engineId === 'satire-commentary')
+    .slice(0, 4)
+    .map((l) => `- ${l.avoidRule}`)
+    .join('\n');
 
-${fewShotHooks ? `Reference high-performing hooks from winners.json:\n${fewShotHooks}\n` : ''}
-Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 words each). Each must start with a punchy 3-second opening hook, maintain deadpan wit, use sharp pop-culture or hardware parallels, and avoid generic AI clichés ("In today's fast-paced world", "buckle up", "let's dive in").`;
+  // Step 2: Clever Viral Commentary Writer (3 distinct high-retention comedic archetypes under 105 words)
+  const writerPrompt = `Topic: ${topicTitle}
+Source Snippet (ONLY factual source allowed): ${topicSnippet || topicTitle}
+Comedic Thesis: ${angleRes.data.angle}
+Grounded Absurd Detail: ${angleRes.data.absurdityDetail}
+Hype vs. Reality Contrast: ${angleRes.data.contrastPremise}
+Relatable Pain Point: ${angleRes.data.relatablePainPoint}
+Mid-Video Twist (~15s re-hook): ${angleRes.data.midVideoTwist}
+
+${fewShotHooks ? `Verified high-retention hooks from real published Shorts (study rhythm & curiosity gap, never copy verbatim):\n${fewShotHooks}\n` : ''}${avoidRules ? `Avoid these previously underperforming patterns:\n${avoidRules}\n` : ''}Write 3 genuinely funny, clever, high-retention 35–45 second Shorts commentary scripts (STRICTLY 75–105 words each — tight, punchy, spoken rhythm):
+- Draft 0 [Deadpan Roast & Escalation]: Dry, surgical wit that escalates the irony to a hilarious logical extreme.
+- Draft 1 [Relatable "Wait, Seriously?" Friend-in-Discord]: Sharp conversational energy with a punchy mid-video twist ("Oh, and here's the best part...") and a comment-sparking closer.
+- Draft 2 [Corporate-Speak Translator]: Translates slick PR buzzwords into blunt gamer truth with rapid rhythm and a clever loopable final line.
+
+NON-NEGOTIABLE VIRAL SHORTS CRAFT:
+1. 0–2s Pattern-Interrupt Hook (first 8–12 words): Drop the viewer straight into tension, irony, or a bold comedic observation. NEVER use intros ("So today", "Hey guys", "In today's world", "Let's talk about", "Buckle up").
+2. Spoken Rhythm: Mix short 5–10 word punchlines with tight setup beats. Write for the ear, not an essay.
+3. Mid-Video Re-Hook: Include a clear turn or escalation halfway through so viewers stay to the end.
+4. Closer Punch: End on a crisp zinger or deadpan question that makes viewers want to comment or rewatch.
+5. ${SOURCE_GROUNDING_RULE}`;
 
   const writerSchema = {
     type: Type.OBJECT,
@@ -96,8 +143,8 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
         items: {
           type: Type.OBJECT,
           properties: {
-            hook: { type: Type.STRING, description: 'First 3 seconds opening line.' },
-            script: { type: Type.STRING, description: 'Full spoken script under 115 words.' },
+            hook: { type: Type.STRING, description: 'First 2-3 seconds scroll-stopper opening line.' },
+            script: { type: Type.STRING, description: 'Full spoken viral commentary script (75–105 words).' },
           },
           required: ['hook', 'script'],
         },
@@ -108,30 +155,30 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
 
   onStepProgress?.({
     progress: 62,
-    step: 'Agent 2 · Writing 3 Deadpan Script Variations',
-    detail: `Angle locked: ${angleRes.data.angle.slice(0, 72)}`,
+    step: 'Agent 2 · Writing 3 Viral Clever Commentary Variations',
+    detail: `Thesis locked: ${angleRes.data.angle.slice(0, 72)}`,
   });
 
   const writerRes = await callJsonAgent<{ drafts: Array<{ hook: string; script: string }> }>(
     ai,
     ctx,
-    'You are Agent 2 (Deadpan Scriptwriter). You write razor-sharp, deadpan 45-second spoken commentary scripts with zero filler and zero enthusiastic YouTuber clichés.',
+    `You are Agent 2 (Viral Comedy & Commentary Writer). You craft clever, laugh-out-loud, hyper-watchable 40-second Shorts commentary scripts that feel like the sharpest, funniest friend in Discord — zero corporate filler, zero generic AI clichés, and 100% grounded in the source snippet. ${SOURCE_GROUNDING_RULE}`,
     writerPrompt,
     writerSchema,
     ThinkingLevel.MEDIUM
   );
 
   steps.push({
-    agentName: 'Agent 2 · Deadpan Scriptwriter',
-    role: 'Drafts 3 sub-115-word scripts with winners.json few-shot hooks',
+    agentName: 'Agent 2 · Viral Commentary Writer',
+    role: 'Drafts 3 distinct comedic archetypes (Deadpan, Relatable Story, PR Translator) under 105 words',
     model: writerRes.model,
     latencyMs: writerRes.latencyMs,
     status: 'completed',
-    summary: `Generated ${writerRes.data.drafts.length} deadpan script variations`,
+    summary: `Generated ${writerRes.data.drafts.length} clever commentary variations`,
     outputPayload: writerRes.data,
   });
 
-  // Step 3: The Ruthless Critic (Pass 1)
+  // Step 3: Ruthless Retention & Comedy Critic (Pass 1)
   const criticSchema = {
     type: Type.OBJECT,
     properties: {
@@ -142,7 +189,10 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
           properties: {
             draftIndex: { type: Type.INTEGER },
             score: { type: Type.INTEGER, description: 'Strict score from 1 to 10.' },
-            feedback: { type: Type.STRING, description: 'Specific critique of comedic sting and originality.' },
+            feedback: {
+              type: Type.STRING,
+              description: 'Specific critique of 0-2s scroll-stop hook, comedic sting, mid-video turn, closer, and factual grounding.',
+            },
           },
           required: ['draftIndex', 'score', 'feedback'],
         },
@@ -168,8 +218,8 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
     }>(
       ai,
       ctx,
-      'You are Agent 3 (The Ruthless Critic). Grade each script strictly from 1 to 10 on comedic sting, originality, and deadpan pacing. Be brutally honest: generic summaries get 4–6; genuine sharp satire earns 8–10. Never inflate scores.',
-      `Evaluate these 3 drafts for "${topicTitle}":\n\n${formatted}`,
+      `You are Agent 3 (Ruthless Retention & Comedy Critic). Grade each script strictly from 1 to 10 on: (1) 0–2s scroll-stop hook strength, (2) genuine comedic cleverness & originality (news summaries or generic snark cap at 5/10), (3) mid-video twist & tight spoken cadence under 105 words, (4) comment-worthy closer punch, and (5) STRICT SOURCE-GROUNDING — automatically penalize to <= 5/10 if ANY factual claim, quote, price, benchmark, or date was fabricated outside the provided source snippet. Never inflate scores.`,
+      `Source Snippet (ground truth):\n${topicSnippet || topicTitle}\n\nEvaluate these 3 drafts for "${topicTitle}":\n\n${formatted}`,
       criticSchema,
       ThinkingLevel.MEDIUM
     );
@@ -182,7 +232,7 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
         script: d.script,
         wordCount: countWords(d.script),
         criticScore: Math.max(1, Math.min(10, Math.round(ev?.score ?? 6))),
-        criticFeedback: ev?.feedback ?? 'Needs sharper comedic contrast.',
+        criticFeedback: ev?.feedback ?? 'Needs sharper comedic contrast and scroll-stop hook.',
         passNumber,
       };
     });
@@ -209,10 +259,10 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
 
   onStepProgress?.({
     progress: 72,
-    step: 'Agent 3 · Ruthless Critic Scoring Gate',
+    step: 'Agent 3 · Ruthless Retention & Comedy Critic Gate',
     detail: dialRuntime.skipRewriteLoop
       ? `Quick single-pass check (${dialRuntime.label} ${dialRuntime.dial}/100 · no rewrite loop)...`
-      : `Grading 3 script drafts against >= ${criticBar}/10 (${dialRuntime.label} ${dialRuntime.dial}/100)...`,
+      : `Grading 3 commentary drafts against >= ${criticBar}/10 (${dialRuntime.label} ${dialRuntime.dial}/100)...`,
   });
 
   const initialDrafts =
@@ -233,10 +283,10 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
   let runStatus: 'passed' | 'rewritten' | 'aborted' = passedPass1 ? 'passed' : 'aborted';
 
   steps.push({
-    agentName: 'Agent 3 · Ruthless Critic (Pass 1)',
+    agentName: 'Agent 3 · Retention & Comedy Critic (Pass 1)',
     role: dialRuntime.skipRewriteLoop
       ? `Fast single-pass grade (${dialRuntime.label} mode)`
-      : `Scores comedic sting 1–10; enforces >= ${criticBar} quality gate`,
+      : `Scores hook, comedy, pacing & source-grounding 1–10; enforces >= ${criticBar} gate`,
     model: pass1Critic.model,
     latencyMs: pass1Critic.latencyMs,
     status: passedPass1 ? 'completed' : 'rewrite_triggered',
@@ -253,10 +303,10 @@ Write 3 distinct 45-second YouTube Shorts / TikTok scripts (strictly under 115 w
     const rewriteRes = await callJsonAgent<{ drafts: Array<{ hook: string; script: string }> }>(
       ai,
       ctx,
-      'You are Agent 2 (Deadpan Scriptwriter) executing a mandatory Critic Rewrite. Fix every weakness identified by the Ruthless Critic, tighten the hook to 3 seconds, and cut every bland phrase.',
-      `Original Topic: ${topicTitle}\nAngle: ${angleRes.data.angle}\nTarget Score: >= ${criticBar}/10 (${dialRuntime.label})\nCritic Rejection Notes: ${pass1Critic.rewriteInstruction}\nWeak Drafts:\n${pass1Critic.mapped
+      `You are Agent 2 (Viral Comedy Writer) executing a mandatory Critic Rewrite. Fix every weakness flagged by the Critic: sharpen the 0–2s scroll-stopper, punch up the mid-video twist, land a memorable closer, cut every bland phrase, and keep every factual claim strictly grounded in the Source Snippet. ${SOURCE_GROUNDING_RULE}`,
+      `Original Topic: ${topicTitle}\nSource Snippet (ground truth): ${topicSnippet || topicTitle}\nComedic Thesis: ${angleRes.data.angle}\nTarget Score: >= ${criticBar}/10 (${dialRuntime.label})\nCritic Rejection Notes: ${pass1Critic.rewriteInstruction}\nWeak Drafts:\n${pass1Critic.mapped
         .map((d) => `- (${d.criticScore}/10) ${d.script} | Critique: ${d.criticFeedback}`)
-        .join('\n')}\n\nProduce 3 sharper, deadpan rewrites under 115 words each.`,
+        .join('\n')}\n\nProduce 3 sharper, funnier, strictly source-grounded rewrites (75–105 words each).`,
       writerSchema,
       ThinkingLevel.HIGH
     );

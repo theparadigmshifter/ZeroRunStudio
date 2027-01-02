@@ -13,6 +13,7 @@
     "test": "node --test \"tests/**/*.test.ts\"",
     "headless": "tsx scripts/run-headless.ts",
     "tune": "tsx scripts/tune-winners.ts",
+    "log-metrics": "node scripts/log-metrics.ts",
     "verify": "npm run lint && npm test && npm run build"
   },
   "dependencies": {

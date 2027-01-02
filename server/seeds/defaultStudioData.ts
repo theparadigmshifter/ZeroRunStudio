@@ -47,18 +47,18 @@ export const DEFAULT_SOCIAL_AUTO_POST = {
 
 export const DEFAULT_CONFIG: StudioConfig = {
   killSwitchActive: false,
-  dailyPostCap: 3,
+  dailyPostCap: 2,
   cronJitterMinutes: 18,
-  cronIntervalHours: 6,
-  subreddits: ['GTA6', 'gaming', 'nvidia', 'todayilearned'],
+  cronIntervalHours: 24,
+  subreddits: ['pcmasterrace', 'nvidia', 'gaming', 'hardware'],
   affiliates: {
-    amazonTag: 'zerorun-20',
-    humblePartnerUrl: 'https://www.humblebundle.com/?partner=zerorun',
-    beehiivNewsletterUrl: 'https://zerorun-dispatch.beehiiv.com/subscribe',
-    printfulStoreUrl: 'https://zerorun-prints.gumroad.com',
-    startupWaitlistUrl: 'https://yourstartup.example.com/waitlist',
+    amazonTag: '',
+    humblePartnerUrl: '',
+    beehiivNewsletterUrl: '',
+    printfulStoreUrl: '',
+    startupWaitlistUrl: '',
   },
-  voiceName: 'en-US-ChristopherNeural',
+  voiceName: 'Puck',
   voiceRate: '+8%',
   revenueGoals: DEFAULT_REVENUE_GOALS,
   socialAutoPost: DEFAULT_SOCIAL_AUTO_POST,
@@ -71,28 +71,11 @@ export const DEFAULT_CONFIG: StudioConfig = {
   rejectedLessons: [],
 };
 
-export const DEFAULT_WINNERS: WinnerEntry[] = [
-  {
-    id: 'win-seed-1',
-    engineId: 'satire-commentary',
-    hook: 'Rockstar just confirmed Vice City puddles reflect ray-traced flamingos, yet my 2019 GPU started sweating just reading the press release.',
-    scriptSnippet:
-      'Keep sentences clipped, contrast absurd marketing buzzwords against real gamer hardware pain, and land a dry final punchline.',
-    criticScore: 9,
-    notes: 'High retention on hardware vs trailer hype contrast',
-    addedAt: '2026-12-01T10:00:00.000Z',
-  },
-  {
-    id: 'win-seed-2',
-    engineId: 'trend-jacking',
-    hook: 'Every AI wrapper launch thread starts with "We rebuilt spreadsheets from first principles" and ends with a $49/mo Notion template.',
-    scriptSnippet:
-      'Call out industry tropes with surgical precision in under 210 characters—zero hashtags.',
-    criticScore: 9,
-    notes: 'Strong repost velocity on Hacker News / X crossovers',
-    addedAt: '2026-12-02T14:30:00.000Z',
-  },
-];
+/**
+ * Evidence-only few-shot memory: starts empty until real Shorts retention metrics
+ * clear the validation gate via `npm run log-metrics` or live analytics sync.
+ */
+export const DEFAULT_WINNERS: WinnerEntry[] = [];
 
 export function getDefaultMusicDistributionState(): MusicDistributionState {
   const nowIso = new Date().toISOString();

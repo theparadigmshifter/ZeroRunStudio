@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import {
   createApiSafetyMiddleware,
   createHeavyEndpointRateLimiter,
+  resolveSafeServerBind,
 } from './server/middleware/safety.ts';
 import { createAnalyticsRouter } from './server/routes/analytics.ts';
 import { createMediaRouter } from './server/routes/media.ts';
@@ -104,8 +105,9 @@ export class ErrorOverlay extends HTMLElement {}
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ZeroRun Studio server listening on http://0.0.0.0:${PORT}`);
+  const { host } = resolveSafeServerBind(process.env);
+  app.listen(PORT, host, () => {
+    console.log(`ZeroRun Studio server listening on http://${host}:${PORT}`);
   });
 }
 

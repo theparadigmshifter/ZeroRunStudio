@@ -237,17 +237,23 @@ export function evaluatePreDeliveryReport(params: {
     });
   }
 
-  // 8. Affiliate Endpoint Placeholder Check (Review)
+  // 8. Affiliate Endpoint Placeholder Check (Block on active outbound gate, Review for local draft)
+  const amazonTagNorm = (config.affiliates.amazonTag ?? '').trim().toLowerCase();
+  const waitlistUrlNorm = (config.affiliates.startupWaitlistUrl ?? '').trim().toLowerCase();
   const hasPlaceholderUrl =
-    config.affiliates.startupWaitlistUrl.includes('example.com') ||
-    config.affiliates.amazonTag === 'zerorun-20';
+    waitlistUrlNorm.includes('example.com') ||
+    amazonTagNorm === 'zerorun-20' ||
+    amazonTagNorm === 'yourtag-20';
   if (hasPlaceholderUrl) {
+    const isOutboundPublish = requireConnectedGate && connectedGates.length > 0;
     findings.push({
       id: 'affiliate-placeholder',
-      severity: 'review',
-      title: 'Default affiliate tag or example waitlist URL active',
+      severity: isOutboundPublish ? 'block' : 'review',
+      title: isOutboundPublish
+        ? 'Blocked: default affiliate tag or example.com URL active'
+        : 'Default affiliate tag or example waitlist URL active',
       detail:
-        'Replace default Amazon tag (zerorun-20) or example.com waitlist URL in Guardrails so outbound clicks credit your account.',
+        'Replace or clear default Amazon tag (zerorun-20) and example.com waitlist URL in Guardrails before outbound publishing so links remain FTC/Associates compliant.',
       targetAction: 'open_guardrails',
       actionLabel: 'Update Links',
     });

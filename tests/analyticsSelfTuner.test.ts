@@ -416,3 +416,196 @@ describe('selfTuner & Critic calibration', () => {
     assert.equal(second.nextLessons.length, first.nextLessons.length);
   });
 });
+
+describe('Sprint 08 evidence-only few-shot memory & manual metrics intake', () => {
+  it('selectVerifiedFewShotWinners excludes unverified seed rows and verified:false entries', async () => {
+    const { selectVerifiedFewShotWinners } = await import('../server/analytics/selfTuner.ts');
+    const winners: WinnerEntry[] = [
+      {
+        id: 'seed-unverified',
+        engineId: 'satire-commentary',
+        hook: 'Seed hook with no metrics',
+        scriptSnippet: 'Snippet',
+        criticScore: 9,
+        notes: 'Seed',
+        addedAt: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: 'explicit-false',
+        engineId: 'satire-commentary',
+        hook: 'Archived hook',
+        scriptSnippet: 'Snippet',
+        criticScore: 9,
+        notes: 'Archived',
+        addedAt: '2026-12-02T00:00:00Z',
+        verified: false,
+        verifiedMetrics: {
+          views: 5000,
+          viewedVsSwipedPct: 72,
+          avgViewPct: 81,
+          subsGained: 40,
+          source: 'youtube_studio_manual',
+        },
+      },
+      {
+        id: 'verified-real',
+        engineId: 'satire-commentary',
+        hook: 'Nvidia priced the 5090 like a used Honda Civic.',
+        scriptSnippet: 'Real verified Short script.',
+        criticScore: 9,
+        notes: 'Real 48h Short',
+        addedAt: '2026-12-19T00:00:00Z',
+        verified: true,
+        verifiedMetrics: {
+          views: 3200,
+          viewedVsSwipedPct: 71.5,
+          avgViewPct: 82.0,
+          subsGained: 42,
+          source: 'youtube_studio_manual',
+        },
+      },
+      {
+        id: 'other-engine-verified',
+        engineId: 'vintage-comic',
+        hook: 'In 1954 a comic book hero fought a literal parking meter.',
+        scriptSnippet: 'Comic script',
+        criticScore: 9,
+        notes: 'Other engine',
+        addedAt: '2026-12-19T00:00:00Z',
+        verified: true,
+        verifiedMetrics: {
+          views: 2500,
+          viewedVsSwipedPct: 68,
+          avgViewPct: 75,
+          subsGained: 25,
+          source: 'youtube_studio_manual',
+        },
+      },
+    ];
+
+    const selected = selectVerifiedFewShotWinners(winners, 'satire-commentary', 5);
+    assert.equal(selected.length, 1);
+    assert.equal(selected[0].id, 'verified-real');
+  });
+
+  it('recordManualShortMetrics logs all Shorts and only promotes entries clearing the retention gate', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const {
+      evaluateRetentionGate,
+      parseLogMetricsArgs,
+      recordManualShortMetrics,
+    } = await import('../server/analytics/manualMetrics.ts');
+    const { readJsonSafeSync } = await import('../server/storage/atomicJson.ts');
+
+    const failVerdict = evaluateRetentionGate({
+      views: 450,
+      viewedVsSwipedPct: 52.3,
+      avgViewPct: 61.0,
+      subsGained: 2,
+    });
+    assert.equal(failVerdict.passed, false);
+    assert.equal(failVerdict.reasons.length, 2);
+
+    const passVerdict = evaluateRetentionGate({
+      views: 1500,
+      viewedVsSwipedPct: 71.2,
+      avgViewPct: 78.5,
+      subsGained: 21,
+    });
+    assert.equal(passVerdict.passed, true);
+    assert.equal(passVerdict.subsPer1kViews, 14);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zerorun-metrics-'));
+    try {
+      const winnersPath = path.join(tmp, 'winners.json');
+      const metricsLogPath = path.join(tmp, 'published_metrics.json');
+
+      // 1) Below retention bar -> logged to published_metrics.json, NOT winners.json
+      const held = recordManualShortMetrics(
+        {
+          runId: 'short-01',
+          title: 'Weak Hook GPU Short',
+          hook: 'Today we are looking at GPU specs.',
+          views: 300,
+          viewedVsSwipedPct: 48,
+          avgViewPct: 55,
+          subsGained: 1,
+        },
+        { winnersPath, metricsLogPath }
+      );
+      assert.equal(held.promoted, false);
+      assert.equal(held.totalLoggedCount, 1);
+      assert.equal(held.totalWinnersCount, 0);
+      assert.equal(fs.existsSync(metricsLogPath), true);
+      assert.equal(readJsonSafeSync<WinnerEntry[]>(winnersPath, []).length, 0);
+
+      // 2) Clears retention bar -> promoted into winners.json with verified: true + verifiedMetrics
+      const promoted = recordManualShortMetrics(
+        {
+          runId: 'short-02',
+          title: 'RTX 5090 Power Cable Roast',
+          hook: 'My GPU now needs its own circuit breaker and a fire extinguisher.',
+          scriptSnippet: 'Deadpan hardware roast script.',
+          views: 2400,
+          viewedVsSwipedPct: 73.5,
+          avgViewPct: 84.2,
+          subsGained: 34,
+          videoUrl: 'https://youtube.com/shorts/abc123',
+        },
+        { winnersPath, metricsLogPath }
+      );
+      assert.equal(promoted.promoted, true);
+      assert.equal(promoted.updatedExistingWinner, false);
+      assert.equal(promoted.totalLoggedCount, 2);
+      assert.equal(promoted.totalWinnersCount, 1);
+
+      const savedWinners = readJsonSafeSync<WinnerEntry[]>(winnersPath, []);
+      assert.equal(savedWinners.length, 1);
+      assert.equal(savedWinners[0].verified, true);
+      assert.equal(savedWinners[0].verifiedMetrics?.source, 'youtube_studio_manual');
+      assert.equal(savedWinners[0].verifiedMetrics?.viewedVsSwipedPct, 73.5);
+      assert.equal(savedWinners[0].verifiedMetrics?.avgViewPct, 84.2);
+
+      // 3) Re-logging updated 7d stats for same runId updates in place without duplicating
+      const updated = recordManualShortMetrics(
+        {
+          runId: 'short-02',
+          title: 'RTX 5090 Power Cable Roast',
+          hook: 'My GPU now needs its own circuit breaker and a fire extinguisher.',
+          views: 4100,
+          viewedVsSwipedPct: 74.0,
+          avgViewPct: 85.1,
+          subsGained: 61,
+        },
+        { winnersPath, metricsLogPath }
+      );
+      assert.equal(updated.promoted, true);
+      assert.equal(updated.updatedExistingWinner, true);
+      assert.equal(updated.totalLoggedCount, 2);
+      assert.equal(updated.totalWinnersCount, 1);
+      assert.equal(readJsonSafeSync<WinnerEntry[]>(winnersPath, [])[0].verifiedMetrics?.views, 4100);
+
+      // 4) CLI argument parser supports both --flag=value and --flag value forms
+      const parsed = parseLogMetricsArgs([
+        '--hook',
+        'Test hook',
+        '--views=1200',
+        '--viewed-pct',
+        '70.5',
+        '--avg-view-pct=79.0',
+        '--subs=15',
+        '--dry-run',
+      ]);
+      assert.equal(parsed.dryRun, true);
+      assert.equal(parsed.input.hook, 'Test hook');
+      assert.equal(parsed.input.views, 1200);
+      assert.equal(parsed.input.viewedVsSwipedPct, 70.5);
+      assert.equal(parsed.input.avgViewPct, 79.0);
+      assert.equal(parsed.input.subsGained, 15);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
